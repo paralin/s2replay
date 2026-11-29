@@ -187,15 +187,15 @@ type timelineBuilder struct {
 	// melees and parries hold the melee attacks and parries until the player
 	// list is final; fighting watches each hero's melee and parry ability
 	// entities, read once a tick, and fightTick is the tick last read.
-	melees    []timelineMelee
-	parries   []timelineParry
-	stuns     []timelineStun
+	melees  []timelineMelee
+	parries []timelineParry
+	stuns   []timelineStun
 	// projectiles holds the projectiles until the player list is final, and
 	// flying finds each one in flight by its entity incarnation.
 	projectiles []timelineProjectile
 	flying      map[[2]int32]*TimelineProjectile
-	fighting  map[int32]*fightWatch
-	fightTick uint32
+	fighting    map[int32]*fightWatch
+	fightTick   uint32
 	// published counts the events of each kind, and the objects, that out
 	// already lists for the players it names.
 	published timelinePublished
