@@ -17,6 +17,13 @@ import (
 // in place. An entity whose class differs keeps its own serial and is
 // replaced. A carry holds for the rest of the output, so a later join back
 // into the same recording writes the same serial.
+//
+// The opening frame's handles name entities it creates later, as a zipline
+// node's connections name nodes at higher indexes, so every carry in the
+// frame is decided in a first pass before any handle is written. A handle
+// left at the second recording's serial while the client still holds the
+// first recording's entity resolves to nothing, and the client's zipline
+// rope setup dereferences that without a check.
 type serialCarry struct {
 	rw *s2replay.EntityRewriter
 	// src is the recording being written.
@@ -86,6 +93,11 @@ func (c *serialCarry) segment(src *demo) bool {
 // is matched against the entities live before it.
 func (c *serialCarry) frame(m *protocol.CSVCMsg_PacketEntities, cross bool) {
 	c.open(cross)
+	if cross {
+		// The match pass returns every serial unchanged, so it leaves m as
+		// it was.
+		must(c.rw.Rewrite(m, s2replay.EntityEdit{Create: c.match}))
+	}
 	c.edit(m)
 	c.prev = nil
 }
@@ -108,15 +120,24 @@ func (c *serialCarry) edit(m *protocol.CSVCMsg_PacketEntities) {
 	}))
 }
 
-func (c *serialCarry) create(index int32, class string, serial uint32) uint32 {
+// match carries a create in a join's opening frame onto the entity live at
+// its index before the frame when their classes match. It returns serial
+// unchanged.
+func (c *serialCarry) match(index int32, class string, serial uint32) uint32 {
 	key := carryKey{c.src, index, serial}
-	out, ok := c.carried[key]
+	if _, ok := c.carried[key]; ok {
+		return serial
+	}
+	if old, live := c.prev[index]; live && old.class == class {
+		c.carried[key] = old.serial
+	}
+	return serial
+}
+
+func (c *serialCarry) create(index int32, class string, serial uint32) uint32 {
+	out, ok := c.carried[carryKey{c.src, index, serial}]
 	if !ok {
 		out = serial
-		if old, live := c.prev[index]; live && old.class == class {
-			out = old.serial
-			c.carried[key] = out
-		}
 	}
 	c.live[index] = liveEntity{class, out}
 	return out
