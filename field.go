@@ -236,14 +236,17 @@ func (f *field) matchPath(parts []string, fp *fieldPath, pos, index int) bool {
 		if len(rest) < 2 || f.serializer == nil {
 			return false
 		}
+		// The element's index takes the slot after the table's own, and its
+		// fields the slot after that, as nameByPath reads them.
 		n, err := strconv.Atoi(rest[0])
 		if err != nil {
 			return false
 		}
-		fp.path[pos] = n
+		fp.path[pos+1] = n
 		fp.last = pos + 1
-		return f.serializer.findPath(rest[1:], fp, pos+1)
+		return f.serializer.findPath(rest[1:], fp, pos+2)
 	case fieldModelFixedArray, fieldModelVariableArray:
+		// The element's index takes the slot after the array's own.
 		if len(rest) != 1 {
 			return false
 		}
@@ -251,8 +254,8 @@ func (f *field) matchPath(parts []string, fp *fieldPath, pos, index int) bool {
 		if err != nil {
 			return false
 		}
-		fp.path[pos] = n
-		fp.last = pos
+		fp.path[pos+1] = n
+		fp.last = pos + 1
 		return true
 	case fieldModelSimple:
 		fp.last = pos
