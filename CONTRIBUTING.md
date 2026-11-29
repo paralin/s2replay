@@ -12,6 +12,10 @@ Build-tool binaries are pinned in `tools/` and built on demand into
 - `make lint` runs golangci-lint.
 - `make test` runs the Go test suite.
 
+`identity.go` holds a digest of the parser and analysis source, which
+`TestParserSourceDigestIsCurrent` checks. After changing either, run
+`go run ./scripts/parserdigest -write` and commit `identity.go` with the change.
+
 ## Commits
 
 Sign off every commit with `git commit -s` and use conventional commit
