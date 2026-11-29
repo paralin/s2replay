@@ -88,7 +88,7 @@ func TestMatchTimelineMatchesPostMatch(t *testing.T) {
 		if pl == nil {
 			t.Fatalf("player %d missing", rec.AccountID)
 		}
-		final := float64(pl.GetNetWorth()[samples-1])
+		final := float64(pl.GetNetWorth()[min(end, samples-1)])
 		if math.Abs(final-float64(rec.NetWorth)) > 0.02*float64(rec.NetWorth) {
 			t.Errorf("player %d ends with %.0f souls, post-match %d", rec.AccountID, final, rec.NetWorth)
 		}
