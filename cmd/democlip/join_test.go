@@ -6,59 +6,36 @@ import (
 	"github.com/paralin/s2replay/protocol"
 )
 
-// TestResetEntitiesKeepsMembershipStreamsSeparate checks that a retained
-// entity between two active indices cannot consume a base-frame slot.
-func TestResetEntitiesKeepsMembershipStreamsSeparate(t *testing.T) {
-	// Decode the wire packet rather than inspecting the inputs to its writer.
-	packet := resetEntities([]int32{1, 900}, []int32{4, 31}, 1363, 1364, 3072)
-	var frame protocol.CSVCMsg_PacketEntities
-	eachMsg(packet, func(kind uint32, body []byte) {
-		if kind == uint32(protocol.SVC_Messages_svc_PacketEntities) {
-			if err := frame.UnmarshalVT(body); err != nil {
-				t.Fatal(err)
-			}
-		}
-	})
-
-	// The clock and frame base are independent; only the active entries are inline.
-	if frame.GetDeltaFrom() != 1363 || frame.GetServerTick() != 1364 || frame.GetUpdatedEntries() != 2 {
-		t.Fatal("wrong reset tick, base, or inline count")
+// packet encodes one demo packet holding one net message.
+func packet(t *testing.T, kind uint32, msg interface{ MarshalVT() ([]byte, error) }) []byte {
+	body, err := msg.MarshalVT()
+	if err != nil {
+		t.Fatal(err)
 	}
-	inline := bitReader{buf: frame.GetEntityData()}
-	if inline.ubitvar() != 1 || inline.bits(2) != 3 || inline.ubitvar() != 898 || inline.bits(2) != 3 {
-		t.Fatal("inline removals must leave and delete indices 1 and 900")
+	var w bitWriter
+	w.ubitvar(kind)
+	w.varint(uint32(len(body)))
+	for _, b := range body {
+		w.bits(uint32(b), 8)
 	}
-
-	// The retained indices must be cleared, not added to the next frame.
-	deferred := frame.GetNonTransmittedEntities()
-	if deferred == nil || deferred.GetHeaderCount() != 2 {
-		t.Fatal("wrong non-transmitted clear count")
-	}
-	dormant := bitReader{buf: deferred.GetData()}
-	if dormant.ubitvar() != 4 || dormant.bits(1) != 0 || dormant.ubitvar() != 26 || dormant.bits(1) != 0 {
-		t.Fatal("non-transmitted updates must clear indices 4 and 31")
-	}
+	return w.finish()
 }
 
-// TestRewriteDoesNotUseClockAsFrameBase checks a clock-only tail after a reset.
+// TestRewriteDoesNotUseClockAsFrameBase checks a clock-only tail after an
+// entity frame.
 func TestRewriteDoesNotUseClockAsFrameBase(t *testing.T) {
 	// Write a frame, then a clock-only packet with a higher tick.
 	var frame uint32
 	identity := func(tick uint32) uint32 { return tick }
-	rewrite(resetEntities(nil, nil, 36, 39, 3072), keepAll, identity, &frame)
-	body, err := (&protocol.CNETMsg_Tick{Tick: ptr(uint32(42))}).MarshalVT()
-	if err != nil {
-		t.Fatal(err)
+	entities := &protocol.CSVCMsg_PacketEntities{
+		MaxEntries: ptr(int32(3072)), LegacyIsDelta: ptr(true),
+		DeltaFrom: ptr(int32(36)), ServerTick: ptr(uint32(39)),
 	}
-	var clock bitWriter
-	clock.ubitvar(uint32(protocol.NET_Messages_net_Tick))
-	clock.varint(uint32(len(body)))
-	for _, b := range body {
-		clock.bits(uint32(b), 8)
-	}
+	rewrite(packet(t, uint32(protocol.SVC_Messages_svc_PacketEntities), entities), keepAll, identity, &frame)
 
 	// A newer net_Tick cannot replace the last actual entity frame.
-	rewrite(clock.finish(), keepAll, identity, &frame)
+	clock := &protocol.CNETMsg_Tick{Tick: ptr(uint32(42))}
+	rewrite(packet(t, uint32(protocol.NET_Messages_net_Tick), clock), keepAll, identity, &frame)
 	if frame != 39 {
 		t.Fatalf("frame = %d, want 39", frame)
 	}

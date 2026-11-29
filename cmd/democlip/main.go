@@ -20,14 +20,12 @@ import (
 	"encoding/binary"
 	"flag"
 	"fmt"
-	"io"
 	"math"
 	"os"
 	"strconv"
 	"strings"
 
 	"github.com/klauspost/compress/snappy"
-	"github.com/paralin/s2replay"
 	"github.com/paralin/s2replay/protocol"
 )
 
@@ -312,16 +310,10 @@ func clip(segs []segment, opt options) []byte {
 		// backward, and it keeps one frame per game tick, so the prefix
 		// deltas need their own distinct ticks. Game ticks may run ahead of
 		// output ticks; the client seeks from each full packet's own tick.
+		// The client replaces its entities at the opening's full frame
+		// itself; deleting them first leaves it nothing to update in place.
 		var off int64
 		prev := max(game, entityFrame)
-		// Reset the old base before writing a different entity snapshot.
-		// The last clock packet can be newer than the last entity frame.
-		var active, inactive []int32
-		baseFrame := entityFrame
-		if i > 0 {
-			active, inactive = resetMembership(clip(segs[i-1:i], opt))
-			prev++
-		}
 		retick := func(old uint32) uint32 { return uint32(int64(old) + off) }
 		keep := keepAll
 		if opt.stripUserCmds {
@@ -386,9 +378,6 @@ func clip(segs []segment, opt options) []byte {
 				// with every string table rewritten to that moment, then the
 				// state messages since. The full packet follows, for seeks.
 				frame := rewrite(last.GetPacket().GetData(), keep, retick, &entityFrame)
-				if i > 0 && os.Getenv("DEMOCLIP_NORESET") == "" {
-					w.putPacket(open, resetEntities(active, inactive, baseFrame, prev, maxEntries(frame)))
-				}
 				// Both the live update and seek snapshot must use the same slots.
 				snapshot := tables.snapshot()
 				if len(segs) > 1 {
@@ -521,102 +510,6 @@ func rewrite(data []byte, keep func(uint32) bool, retick func(uint32) uint32, fr
 }
 
 func keepAll(uint32) bool { return true }
-
-// resetMembership returns active and retained non-world indices in wire order.
-// An inline removal must never consume a slot for an inactive index.
-func resetMembership(demo []byte) (active, inactive []int32) {
-	// Decode the previous clip as written, not its untrimmed source.
-	p, err := s2replay.NewParser(demo)
-	must(err)
-	for {
-		if _, err := p.NextMessage(); err != nil {
-			if err == io.EOF {
-				break
-			}
-			panic(err)
-		}
-	}
-	// Preserve the world and partition the other tracked indices by membership.
-	for i := int32(1); i < 1<<14; i++ {
-		entity := p.FindEntity(i)
-		if entity == nil {
-			continue
-		}
-		if entity.Active() {
-			active = append(active, i)
-		} else {
-			inactive = append(inactive, i)
-		}
-	}
-	return active, inactive
-}
-
-// maxEntries returns the max_entries of a packet's svc_PacketEntities.
-func maxEntries(data []byte) int32 {
-	var n int32
-	eachMsg(data, func(kind uint32, body []byte) {
-		if kind == uint32(protocol.SVC_Messages_svc_PacketEntities) {
-			m := &protocol.CSVCMsg_PacketEntities{}
-			must(m.UnmarshalVT(body))
-			n = m.GetMaxEntries()
-		}
-	})
-	return n
-}
-
-// resetEntities removes active frame members and clears the non-transmitted
-// membership of inactive entities. The client removes entities absent from both sets.
-func resetEntities(active, inactive []int32, from, tick uint32, max int32) []byte {
-	// Encode only members of the base frame in the inline removal stream.
-	ents := &bitWriter{}
-	last := int32(-1)
-	for _, e := range active {
-		ents.ubitvar(uint32(e - last - 1))
-		ents.bits(3, 2) // leave and delete
-		last = e
-	}
-
-	// Clear the inactive bits inherited from the base frame. This stream uses
-	// the same index deltas as the inline stream, followed by one membership bit.
-	var dormant bitWriter
-	last = -1
-	for _, e := range inactive {
-		dormant.ubitvar(uint32(e - last - 1))
-		dormant.bits(0, 1)
-		last = e
-	}
-	pe := &protocol.CSVCMsg_PacketEntities{
-		MaxEntries:             ptr(max),
-		UpdatedEntries:         ptr(int32(len(active))),
-		LegacyIsDelta:          ptr(true),
-		DeltaFrom:              ptr(int32(from)),
-		ServerTick:             ptr(tick),
-		EntityData:             ents.finish(),
-		NonTransmittedEntities: &protocol.CSVCMsg_PacketEntitiesNonTransmittedEntitiesT{
-			HeaderCount: ptr(int32(len(inactive))),
-			Data:        dormant.finish(),
-		},
-	}
-
-	// Send the clock and its matching entity delta together.
-	bw := &bitWriter{}
-	for _, m := range []struct {
-		kind uint32
-		msg  interface{ MarshalVT() ([]byte, error) }
-	}{
-		{uint32(protocol.NET_Messages_net_Tick), &protocol.CNETMsg_Tick{Tick: ptr(tick)}},
-		{uint32(protocol.SVC_Messages_svc_PacketEntities), pe},
-	} {
-		body, err := m.msg.MarshalVT()
-		must(err)
-		bw.ubitvar(m.kind)
-		bw.varint(uint32(len(body)))
-		for _, b := range body {
-			bw.bits(uint32(b), 8)
-		}
-	}
-	return bw.finish()
-}
 
 // firstTick returns the lowest game tick a packet carries in its net_Tick
 // and svc_PacketEntities, which need not agree.
