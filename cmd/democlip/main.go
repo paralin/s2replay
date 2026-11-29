@@ -11,7 +11,9 @@
 // packet and A follow at the same tick, then a full packet for seeks, then
 // the commands from A to B. Game ticks in net_Tick and svc_PacketEntities are
 // shifted per segment so they rise across every segment, because the client
-// stalls on a game tick that runs backward.
+// stalls on a game tick that runs backward. At a join onto another recording,
+// an entity that matches a live one by index and class keeps the live serial,
+// because the client keeps stale handles to a replaced entity (serialCarry).
 package main
 
 import (
@@ -293,9 +295,24 @@ func clip(segs []segment, opt options) []byte {
 	game := start - 1 // last game tick written
 	var entityFrame uint32
 	frames := 0
+	// A join of two recordings rewrites entity serials; other outputs copy
+	// entity data as it is.
+	var carry *serialCarry
+	for _, seg := range segs[1:] {
+		if seg.src != segs[0].src {
+			carry = newSerialCarry(segs[0].src)
+			break
+		}
+	}
 	for i, seg := range segs {
 		if seg.src.fingerprint() != fp {
 			panic(fmt.Sprintf("segment %d: send tables or classes differ from the first segment's", i))
+		}
+		var ents, opening func(*protocol.CSVCMsg_PacketEntities)
+		if carry != nil {
+			cross := carry.segment(seg.src)
+			ents = carry.edit
+			opening = func(m *protocol.CSVCMsg_PacketEntities) { carry.frame(m, cross) }
 		}
 		// The opening sits one tick before the segment's first tick and
 		// after the previous segment's last.
@@ -359,9 +376,7 @@ func clip(segs []segment, opt options) []byte {
 					if last != nil {
 						p := &protocol.CDemoPacket{}
 						must(p.UnmarshalVT(c.payload()))
-						if data := rewrite(p.GetData(), keepState, retick, &prefixFrame); len(data) > 0 {
-							prefix = append(prefix, data)
-						}
+						prefix = append(prefix, p.GetData())
 					}
 				}
 				continue
@@ -377,7 +392,7 @@ func clip(segs []segment, opt options) []byte {
 				// opening is one packet: the last full packet's entity frame
 				// with every string table rewritten to that moment, then the
 				// state messages since. The full packet follows, for seeks.
-				frame := rewrite(last.GetPacket().GetData(), keep, retick, &entityFrame)
+				frame := rewrite(last.GetPacket().GetData(), keep, retick, &entityFrame, opening)
 				// Both the live update and seek snapshot must use the same slots.
 				snapshot := tables.snapshot()
 				if len(segs) > 1 {
@@ -394,7 +409,12 @@ func clip(segs []segment, opt options) []byte {
 				payload, err := synth.MarshalVT()
 				must(err)
 				w.putPayload(protocol.EDemoCommands_DEM_FullPacket, open, payload)
-				for _, data := range prefix {
+				// The prefix's entity updates follow the frame they build on.
+				for _, raw := range prefix {
+					data := rewrite(raw, keepState, retick, &prefixFrame, ents)
+					if len(data) == 0 {
+						continue
+					}
 					if remappedBaseline {
 						requireNoBaselineUpdate(data, sourceBaselineID)
 					}
@@ -410,7 +430,7 @@ func clip(segs []segment, opt options) []byte {
 				if remappedBaseline {
 					requireNoBaselineUpdate(p.GetData(), sourceBaselineID)
 				}
-				w.putPacket(t, rewrite(p.GetData(), keep, track, &entityFrame))
+				w.putPacket(t, rewrite(p.GetData(), keep, track, &entityFrame, ents))
 				frames++
 			case protocol.EDemoCommands_DEM_FullPacket:
 				f := &protocol.CDemoFullPacket{}
@@ -419,7 +439,7 @@ func clip(segs []segment, opt options) []byte {
 					baselineSlots.align(f.GetStringTable())
 					requireNoBaselineUpdate(f.GetPacket().GetData(), sourceBaselineID)
 				}
-				f.Packet = &protocol.CDemoPacket{Data: rewrite(f.GetPacket().GetData(), keep, track, nil)}
+				f.Packet = &protocol.CDemoPacket{Data: rewrite(f.GetPacket().GetData(), keep, track, nil, ents)}
 				payload, err := f.MarshalVT()
 				must(err)
 				w.putPayload(c.kind, t, payload)
@@ -471,8 +491,9 @@ func (d *demo) serverStart() uint32 {
 // rewrite rewrites a packet's bit-packed message stream: it keeps each
 // message whose kind keep accepts, and moves the game ticks that net_Tick
 // and svc_PacketEntities carry through retick. If frame is non-nil, record
-// the latest entity frame written in an ordinary playback packet.
-func rewrite(data []byte, keep func(uint32) bool, retick func(uint32) uint32, frame *uint32) []byte {
+// the latest entity frame written in an ordinary playback packet. If ents is
+// non-nil, it edits each entity update in stream order.
+func rewrite(data []byte, keep func(uint32) bool, retick func(uint32) uint32, frame *uint32, ents func(*protocol.CSVCMsg_PacketEntities)) []byte {
 	bw := &bitWriter{}
 	eachMsg(data, func(kind uint32, body []byte) {
 		if !keep(kind) {
@@ -496,6 +517,9 @@ func rewrite(data []byte, keep func(uint32) bool, retick func(uint32) uint32, fr
 			if m.DeltaFrom != nil {
 				m.DeltaFrom = ptr(int32(retick(uint32(m.GetDeltaFrom()))))
 			}
+			if ents != nil {
+				ents(m)
+			}
 			var err error
 			body, err = m.MarshalVT()
 			must(err)
@@ -518,7 +542,7 @@ func firstTick(data []byte) uint32 {
 	rewrite(data, keepAll, func(t uint32) uint32 {
 		tick = min(tick, t)
 		return t
-	}, nil)
+	}, nil, nil)
 	return tick
 }
 

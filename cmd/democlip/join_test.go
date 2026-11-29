@@ -31,11 +31,11 @@ func TestRewriteDoesNotUseClockAsFrameBase(t *testing.T) {
 		MaxEntries: ptr(int32(3072)), LegacyIsDelta: ptr(true),
 		DeltaFrom: ptr(int32(36)), ServerTick: ptr(uint32(39)),
 	}
-	rewrite(packet(t, uint32(protocol.SVC_Messages_svc_PacketEntities), entities), keepAll, identity, &frame)
+	rewrite(packet(t, uint32(protocol.SVC_Messages_svc_PacketEntities), entities), keepAll, identity, &frame, nil)
 
 	// A newer net_Tick cannot replace the last actual entity frame.
 	clock := &protocol.CNETMsg_Tick{Tick: ptr(uint32(42))}
-	rewrite(packet(t, uint32(protocol.NET_Messages_net_Tick), clock), keepAll, identity, &frame)
+	rewrite(packet(t, uint32(protocol.NET_Messages_net_Tick), clock), keepAll, identity, &frame, nil)
 	if frame != 39 {
 		t.Fatalf("frame = %d, want 39", frame)
 	}
@@ -95,5 +95,58 @@ func TestBaselineSlotsGrowWithNewKeys(t *testing.T) {
 		items[1].GetStr() != "2" || len(items[1].Data) != 0 ||
 		items[2].GetStr() != "3" || items[2].Data[0] != 3 {
 		t.Fatalf("items = %v", items)
+	}
+}
+
+// TestSerialCarryAcrossRecordings joins recording b onto a, then b again,
+// then a again. The map entity at 1095 keeps a's serial in its create and in
+// a handle that names it; an entity whose class changed keeps its own.
+func TestSerialCarryAcrossRecordings(t *testing.T) {
+	a, b := &demo{}, &demo{}
+	c := &serialCarry{live: map[int32]liveEntity{}, carried: map[carryKey]uint32{}}
+	const vol = "CCitadelAudioProcessingVolumeOBB"
+	handle := func(index int32, serial uint32) uint32 { return uint32(index) | serial<<handleIndexBits }
+
+	c.segment(a)
+	c.open(false)
+	c.create(1095, vol, 420)
+	c.create(7, "CCitadelPlayerPawn", 10)
+
+	if !c.segment(b) {
+		t.Fatal("a join onto another recording is not a cross join")
+	}
+	c.open(true)
+	if s := c.create(1095, vol, 574); s != 420 {
+		t.Fatalf("create of 1095 wrote serial %d, want 420", s)
+	}
+	if s := c.create(7, "CNPC_Trooper", 11); s != 11 {
+		t.Fatalf("create of 7 with another class wrote serial %d, want 11", s)
+	}
+	c.prev = nil
+	if h := c.handle(handle(1095, 574)); h != handle(1095, 420) {
+		t.Fatalf("handle to 1095 is %#x, want %#x", h, handle(1095, 420))
+	}
+	if h := c.handle(handle(7, 11)); h != handle(7, 11) {
+		t.Fatalf("handle to 7 is %#x, want it unchanged", h)
+	}
+
+	// A later create at 1095 within b, after a delete, is a new incarnation.
+	delete(c.live, 1095)
+	if s := c.create(1095, vol, 575); s != 575 {
+		t.Fatalf("new incarnation wrote serial %d, want 575", s)
+	}
+
+	// Joining b again keeps the carry; joining back onto a keeps a's serial.
+	if c.segment(b) {
+		t.Fatal("a join within one recording is a cross join")
+	}
+	c.open(false)
+	if s := c.create(1095, vol, 574); s != 420 {
+		t.Fatalf("second b segment wrote serial %d, want 420", s)
+	}
+	c.segment(a)
+	c.open(true)
+	if s := c.create(1095, vol, 420); s != 420 {
+		t.Fatalf("back on a wrote serial %d, want 420", s)
 	}
 }
