@@ -18,10 +18,10 @@ func TestTimelineCastsAndFacing(t *testing.T) {
 	})
 
 	// Use two abilities, a jump and an unowned ability.
-	b.acceptAbilityCast(10, &s2replay.AbilityCastEvent{OwnerEntity: 7, ClassName: "CCitadel_Ability_Fireball", SubclassID: 55})
-	b.acceptAbilityCast(11, &s2replay.AbilityCastEvent{OwnerEntity: 7, ClassName: "CCitadel_Ability_Jump"})
-	b.acceptAbilityCast(12, &s2replay.AbilityCastEvent{OwnerEntity: 7, ClassName: "CCitadel_Ability_MeleeAttack"})
-	b.acceptAbilityCast(13, &s2replay.AbilityCastEvent{OwnerEntity: 99, ClassName: "CCitadel_Ability_Fireball"})
+	b.acceptAbilityCast(10, 0, &s2replay.AbilityCastEvent{OwnerEntity: 7, ClassName: "CCitadel_Ability_Fireball", SubclassID: 55})
+	b.acceptAbilityCast(11, 0, &s2replay.AbilityCastEvent{OwnerEntity: 7, ClassName: "CCitadel_Ability_Jump"})
+	b.acceptAbilityCast(12, 0, &s2replay.AbilityCastEvent{OwnerEntity: 7, ClassName: "CCitadel_Ability_MeleeAttack"})
+	b.acceptAbilityCast(13, 0, &s2replay.AbilityCastEvent{OwnerEntity: 99, ClassName: "CCitadel_Ability_Fireball"})
 	b.acceptTrooper(14, &s2replay.EntitySample{Entity: 200, EntitySerial: 4, Team: 2, HasPosition: true, PositionX: 5, PositionY: 6})
 
 	// Check what the builder kept.

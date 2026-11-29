@@ -74,6 +74,36 @@ func TestMatchTimelineMatchesPostMatch(t *testing.T) {
 			t.Fatalf("player %d took no trooper damage", pl.GetAccountId())
 		}
 	}
+	// Every hero melee attacks, of a known kind, and lands melee hits on
+	// heroes under its melee ability; some parries catch an attack.
+	attacks := make(map[uint32]int)
+	for _, m := range tl.GetMelees() {
+		if m.GetKind() == TimelineMeleeKind_TIMELINE_MELEE_KIND_UNKNOWN {
+			t.Fatalf("melee at %.1f s has no kind", m.GetSeconds())
+		}
+		attacks[m.GetPlayer()]++
+	}
+	meleeHits := 0
+	for _, h := range tl.GetHits() {
+		if id := tl.GetPlayers()[h.GetAttacker()].GetMeleeAbilityId(); id != 0 && h.GetAbilityId() == id {
+			meleeHits++
+		}
+	}
+	won := 0
+	for _, pa := range tl.GetParries() {
+		if pa.GetParried() {
+			won++
+		}
+	}
+	for i, pl := range tl.GetPlayers() {
+		if attacks[uint32(i)] == 0 || pl.GetMeleeAbilityId() == 0 {
+			t.Fatalf("player %d: %d melee attacks, melee ability %d", pl.GetAccountId(), attacks[uint32(i)], pl.GetMeleeAbilityId())
+		}
+	}
+	if meleeHits == 0 || won == 0 || won == len(tl.GetParries()) {
+		t.Fatalf("%d melee hits on heroes, %d of %d parries won", meleeHits, won, len(tl.GetParries()))
+	}
+	t.Logf("%d melee attacks, %d melee hits on heroes, %d of %d parries won", len(tl.GetMelees()), meleeHits, won, len(tl.GetParries()))
 	if tl.GetWinningTeam() != post.WinningTeam+entityTeamOffset {
 		t.Fatalf("winning team %d, post-match %d", tl.GetWinningTeam(), post.WinningTeam)
 	}

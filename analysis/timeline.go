@@ -184,6 +184,13 @@ type timelineBuilder struct {
 	// abilityCasts hold every ability use until the player list is final.
 	abilityCasts []timelineAbilityCast
 	purchases    []timelinePurchase
+	// melees and parries hold the melee attacks and parries until the player
+	// list is final; fighting watches each hero's melee and parry ability
+	// entities, read once a tick, and fightTick is the tick last read.
+	melees    []timelineMelee
+	parries   []timelineParry
+	fighting  map[int32]*fightWatch
+	fightTick uint32
 	// published counts the events of each kind, and the objects, that out
 	// already lists for the players it names.
 	published timelinePublished
@@ -191,7 +198,7 @@ type timelineBuilder struct {
 
 // timelinePublished counts the records already resolved into the output.
 type timelinePublished struct {
-	hits, casts, abilityCasts, purchases, objects int
+	hits, casts, abilityCasts, purchases, objects, melees, parries int
 }
 
 // timelinePlayer is a controller and its hero's latest state.
@@ -244,6 +251,41 @@ type timelinePurchase struct {
 	purchase *TimelinePurchase
 }
 
+type timelineMelee struct {
+	player *timelinePlayer
+	melee  *TimelineMelee
+}
+
+type timelineParry struct {
+	player *timelinePlayer
+	parry  *TimelineParry
+}
+
+// fightWatch is one hero's melee or parry ability entity. The replay shows
+// each melee attack as a new attack time on the melee entity, with the
+// attack's kind beside it, and each won parry as a success end time after the
+// parry's own start; the melee hit messages go only to the attacker's client
+// and are not in the replay.
+type fightWatch struct {
+	player *timelinePlayer
+	// triggered is the melee entity's last attack time, on the server clock.
+	triggered float32
+	// open is the parry still within parryWindow of its start, with its start
+	// on the server clock and the game time its window closes; nil when none.
+	open       *TimelineParry
+	openStart  float32
+	openClosed float64
+}
+
+// The melee and parry ability classes every hero has, and how long after a
+// parry starts a success still counts for it: the game's parry window is
+// under a second.
+const (
+	meleeClass  = "CCitadel_Ability_HoldMelee"
+	parryClass  = "CCitadel_Ability_MeleeParry"
+	parryWindow = 1.5
+)
+
 // timelineObject is a tracked map object and the entity serial that
 // identifies its incarnation.
 type timelineObject struct {
@@ -264,6 +306,12 @@ func (b *timelineBuilder) accept(ev s2replay.Event) {
 		}
 	}
 
+	// Read the watched melee and parry entities once a tick.
+	if ev.Tick != b.fightTick {
+		b.fightTick = ev.Tick
+		b.readFighting(t)
+	}
+
 	// Fold the event into the timeline.
 	switch ev.Type {
 	case s2replay.EventControllerSample:
@@ -279,7 +327,7 @@ func (b *timelineBuilder) accept(ev s2replay.Event) {
 			b.casts = append(b.casts, timelineCast{pl, &TimelineCast{Seconds: t, Ability: u.AbilityName}})
 		}
 	case s2replay.EventAbilityCast:
-		b.acceptAbilityCast(t, ev.AbilityCast)
+		b.acceptAbilityCast(t, ev.Entity, ev.AbilityCast)
 	case s2replay.EventTrooperSample:
 		b.acceptTrooper(t, ev.EntitySample)
 	case s2replay.EventPurchase:
@@ -352,10 +400,15 @@ func (b *timelineBuilder) acceptController(ev s2replay.Event) {
 // hero has for movement and melee, which the ability casts leave out.
 var quietAbilityClasses = []string{"Jump", "Dash", "Slide", "Melee", "ClimbRope", "Mantle", "ZipLine", "Sprint"}
 
-// acceptAbilityCast records an ability or item use by the hero that owns it.
-func (b *timelineBuilder) acceptAbilityCast(t float64, c *s2replay.AbilityCastEvent) {
+// acceptAbilityCast records an ability or item use by the hero that owns it,
+// and starts watching a hero's melee and parry entities.
+func (b *timelineBuilder) acceptAbilityCast(t float64, entity int32, c *s2replay.AbilityCastEvent) {
 	pl := b.byPawn[c.OwnerEntity]
-	if pl == nil || slices.ContainsFunc(quietAbilityClasses, func(part string) bool { return strings.Contains(c.ClassName, part) }) {
+	if pl == nil {
+		return
+	}
+	b.acceptFighting(t, entity, pl, c)
+	if slices.ContainsFunc(quietAbilityClasses, func(part string) bool { return strings.Contains(c.ClassName, part) }) {
 		return
 	}
 	cast := &TimelineAbilityCast{Seconds: t, ClassName: c.ClassName, AbilityId: c.SubclassID}
@@ -365,6 +418,63 @@ func (b *timelineBuilder) acceptAbilityCast(t float64, c *s2replay.AbilityCastEv
 		cast.CooldownEnd = t + float64(c.CooldownEnd-c.CooldownStart)
 	}
 	b.abilityCasts = append(b.abilityCasts, timelineAbilityCast{pl, cast})
+}
+
+// acceptFighting watches a hero's melee entity from its first use, and opens
+// a parry record for each parry use, whose result readFighting reads.
+func (b *timelineBuilder) acceptFighting(t float64, entity int32, pl *timelinePlayer, c *s2replay.AbilityCastEvent) {
+	// Only the melee and parry abilities.
+	if c.ClassName != meleeClass && c.ClassName != parryClass {
+		return
+	}
+	if b.fighting == nil {
+		b.fighting = make(map[int32]*fightWatch)
+	}
+	w := b.fighting[entity]
+	if w == nil {
+		w = &fightWatch{player: pl}
+		b.fighting[entity] = w
+	}
+
+	// The melee entity names the hero's melee hits; a parry opens its record.
+	if c.ClassName == meleeClass {
+		pl.row.MeleeAbilityId = c.SubclassID
+		b.readFighting(t)
+		return
+	}
+	w.open = &TimelineParry{Seconds: t}
+	w.openStart, w.openClosed = c.CooldownStart, t+parryWindow
+	b.parries = append(b.parries, timelineParry{pl, w.open})
+}
+
+// readFighting records each melee attack started since the last read, and
+// settles each open parry: won once the parry entity's success end passes
+// the parry's start, lost once its window closes.
+func (b *timelineBuilder) readFighting(t float64) {
+	for entity, w := range b.fighting {
+		e := b.parser.FindEntity(entity)
+		if e == nil {
+			continue
+		}
+
+		// A new attack time is a new melee attack, of the kind it shows.
+		if at, ok := e.Float32("m_flAttackTriggeredTime"); ok && at > w.triggered {
+			w.triggered = at
+			kind, _ := e.UInt32("m_eCurrentAttackType")
+			b.melees = append(b.melees, timelineMelee{w.player, &TimelineMelee{Seconds: t, Kind: TimelineMeleeKind(kind)}})
+		}
+
+		// A parry's success shows as a success end after its start.
+		if w.open == nil {
+			continue
+		}
+		if end, ok := e.Float32("m_flParrySuccessEndTime"); ok && end > w.openStart {
+			w.open.Parried = true
+			w.open = nil
+		} else if t > w.openClosed {
+			w.open = nil
+		}
+	}
 }
 
 // acceptTrooper records a lane trooper's position.
@@ -642,6 +752,7 @@ func (b *timelineBuilder) publish() *MatchTimeline {
 	if !slices.Equal(players, out.Players) {
 		out.Players = players
 		out.Hits, out.Casts, out.AbilityCasts, out.Purchases = nil, nil, nil, nil
+		out.Melees, out.Parries = nil, nil
 		*done = timelinePublished{objects: done.objects}
 	}
 
@@ -670,10 +781,22 @@ func (b *timelineBuilder) publish() *MatchTimeline {
 			out.Purchases = append(out.Purchases, pu.purchase)
 		}
 	}
+	for _, m := range b.melees[done.melees:] {
+		if m.player.kept() {
+			m.melee.Player = m.player.index
+			out.Melees = append(out.Melees, m.melee)
+		}
+	}
+	for _, pa := range b.parries[done.parries:] {
+		if pa.player.kept() {
+			pa.parry.Player = pa.player.index
+			out.Parries = append(out.Parries, pa.parry)
+		}
+	}
 	for _, o := range b.allObjects[done.objects:] {
 		out.Objects = append(out.Objects, o.row)
 	}
-	*done = timelinePublished{len(b.hits), len(b.casts), len(b.abilityCasts), len(b.purchases), len(b.allObjects)}
+	*done = timelinePublished{len(b.hits), len(b.casts), len(b.abilityCasts), len(b.purchases), len(b.allObjects), len(b.melees), len(b.parries)}
 	return out
 }
 

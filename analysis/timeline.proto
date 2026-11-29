@@ -46,6 +46,41 @@ message MatchTimeline {
   // tracks, or 0 when the timeline has none. Track sample k is at game time
   // k * track_step_seconds.
   double track_step_seconds = 14;
+  // Melees lists every melee attack the heroes started, in time order. A hit
+  // it landed on an enemy hero is in Hits under the attacker's
+  // melee_ability_id.
+  repeated TimelineMelee melees = 15;
+  // Parries lists every parry the heroes tried, in time order.
+  repeated TimelineParry parries = 16;
+}
+
+// TimelineMeleeKind is the kind of a melee attack, as the game's melee
+// ability names it when the attack starts.
+enum TimelineMeleeKind {
+  TIMELINE_MELEE_KIND_UNKNOWN = 0;
+  TIMELINE_MELEE_KIND_LIGHT = 1;
+  TIMELINE_MELEE_KIND_HEAVY = 2;
+  TIMELINE_MELEE_KIND_HEAVY_AIR = 3;
+}
+
+// TimelineMelee is one melee attack.
+message TimelineMelee {
+  // Seconds is the game time the attack started.
+  double seconds = 1;
+  // Player is the attacker's index.
+  uint32 player = 2;
+  // Kind is the attack's kind.
+  TimelineMeleeKind kind = 3;
+}
+
+// TimelineParry is one parry a hero tried.
+message TimelineParry {
+  // Seconds is the game time of the parry.
+  double seconds = 1;
+  // Player is the parrying player's index.
+  uint32 player = 2;
+  // Parried says it caught a melee attack.
+  bool parried = 3;
 }
 
 // TimelineClock is the match clock at one sample, recorded at the first
@@ -121,6 +156,9 @@ message TimelinePlayer {
   // TrooperDamageTaken is the health lost plus the damage absorbed from lane
   // troopers' attacks on the hero during each sample's step.
   repeated int32 trooper_damage_taken = 26;
+  // MeleeAbilityId is the hero's melee ability, which names the melee hits in
+  // the timeline's Hits, or 0 when the hero never melee attacked.
+  uint32 melee_ability_id = 27;
 }
 
 // TimelineTrack is one hero's movement, sampled often enough to redraw it: the

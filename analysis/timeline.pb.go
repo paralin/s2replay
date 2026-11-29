@@ -17,6 +17,47 @@ import (
 	json "github.com/aperturerobotics/protobuf-go-lite/json"
 )
 
+// TimelineMeleeKind is the kind of a melee attack, as the game's melee
+// ability names it when the attack starts.
+type TimelineMeleeKind int32
+
+const (
+	TimelineMeleeKind_TIMELINE_MELEE_KIND_UNKNOWN   TimelineMeleeKind = 0
+	TimelineMeleeKind_TIMELINE_MELEE_KIND_LIGHT     TimelineMeleeKind = 1
+	TimelineMeleeKind_TIMELINE_MELEE_KIND_HEAVY     TimelineMeleeKind = 2
+	TimelineMeleeKind_TIMELINE_MELEE_KIND_HEAVY_AIR TimelineMeleeKind = 3
+)
+
+// Enum value maps for TimelineMeleeKind.
+var (
+	TimelineMeleeKind_name = map[int32]string{
+		0: "TIMELINE_MELEE_KIND_UNKNOWN",
+		1: "TIMELINE_MELEE_KIND_LIGHT",
+		2: "TIMELINE_MELEE_KIND_HEAVY",
+		3: "TIMELINE_MELEE_KIND_HEAVY_AIR",
+	}
+	TimelineMeleeKind_value = map[string]int32{
+		"TIMELINE_MELEE_KIND_UNKNOWN":   0,
+		"TIMELINE_MELEE_KIND_LIGHT":     1,
+		"TIMELINE_MELEE_KIND_HEAVY":     2,
+		"TIMELINE_MELEE_KIND_HEAVY_AIR": 3,
+	}
+)
+
+func (x TimelineMeleeKind) Enum() *TimelineMeleeKind {
+	p := new(TimelineMeleeKind)
+	*p = x
+	return p
+}
+
+func (x TimelineMeleeKind) String() string {
+	name, valid := TimelineMeleeKind_name[int32(x)]
+	if valid {
+		return name
+	}
+	return strconv.Itoa(int(x))
+}
+
 // TimelineObjectiveKind is the kind of an objective event.
 type TimelineObjectiveKind int32
 
@@ -176,6 +217,12 @@ type MatchTimeline struct {
 	// tracks, or 0 when the timeline has none. Track sample k is at game time
 	// k * track_step_seconds.
 	TrackStepSeconds float64 `protobuf:"fixed64,14,opt,name=track_step_seconds,json=trackStepSeconds,proto3" json:"trackStepSeconds,omitempty"`
+	// Melees lists every melee attack the heroes started, in time order. A hit
+	// it landed on an enemy hero is in Hits under the attacker's
+	// melee_ability_id.
+	Melees []*TimelineMelee `protobuf:"bytes,15,rep,name=melees,proto3" json:"melees,omitempty"`
+	// Parries lists every parry the heroes tried, in time order.
+	Parries []*TimelineParry `protobuf:"bytes,16,rep,name=parries,proto3" json:"parries,omitempty"`
 }
 
 func (x *MatchTimeline) Reset() {
@@ -282,6 +329,96 @@ func (x *MatchTimeline) GetTrackStepSeconds() float64 {
 	return 0
 }
 
+func (x *MatchTimeline) GetMelees() []*TimelineMelee {
+	if x != nil {
+		return x.Melees
+	}
+	return nil
+}
+
+func (x *MatchTimeline) GetParries() []*TimelineParry {
+	if x != nil {
+		return x.Parries
+	}
+	return nil
+}
+
+// TimelineMelee is one melee attack.
+type TimelineMelee struct {
+	unknownFields []byte
+	// Seconds is the game time the attack started.
+	Seconds float64 `protobuf:"fixed64,1,opt,name=seconds,proto3" json:"seconds,omitempty"`
+	// Player is the attacker's index.
+	Player uint32 `protobuf:"varint,2,opt,name=player,proto3" json:"player,omitempty"`
+	// Kind is the attack's kind.
+	Kind TimelineMeleeKind `protobuf:"varint,3,opt,name=kind,proto3" json:"kind,omitempty"`
+}
+
+func (x *TimelineMelee) Reset() {
+	*x = TimelineMelee{}
+}
+
+func (*TimelineMelee) ProtoMessage() {}
+
+func (x *TimelineMelee) GetSeconds() float64 {
+	if x != nil {
+		return x.Seconds
+	}
+	return 0
+}
+
+func (x *TimelineMelee) GetPlayer() uint32 {
+	if x != nil {
+		return x.Player
+	}
+	return 0
+}
+
+func (x *TimelineMelee) GetKind() TimelineMeleeKind {
+	if x != nil {
+		return x.Kind
+	}
+	return TimelineMeleeKind_TIMELINE_MELEE_KIND_UNKNOWN
+}
+
+// TimelineParry is one parry a hero tried.
+type TimelineParry struct {
+	unknownFields []byte
+	// Seconds is the game time of the parry.
+	Seconds float64 `protobuf:"fixed64,1,opt,name=seconds,proto3" json:"seconds,omitempty"`
+	// Player is the parrying player's index.
+	Player uint32 `protobuf:"varint,2,opt,name=player,proto3" json:"player,omitempty"`
+	// Parried says it caught a melee attack.
+	Parried bool `protobuf:"varint,3,opt,name=parried,proto3" json:"parried,omitempty"`
+}
+
+func (x *TimelineParry) Reset() {
+	*x = TimelineParry{}
+}
+
+func (*TimelineParry) ProtoMessage() {}
+
+func (x *TimelineParry) GetSeconds() float64 {
+	if x != nil {
+		return x.Seconds
+	}
+	return 0
+}
+
+func (x *TimelineParry) GetPlayer() uint32 {
+	if x != nil {
+		return x.Player
+	}
+	return 0
+}
+
+func (x *TimelineParry) GetParried() bool {
+	if x != nil {
+		return x.Parried
+	}
+	return false
+}
+
 // TimelineClock is the match clock at one sample, recorded at the first
 // sample that sees the game rules and at every sample where the clock has not
 // advanced with the samples, so each paused sample has an entry. The last
@@ -377,6 +514,9 @@ type TimelinePlayer struct {
 	// TrooperDamageTaken is the health lost plus the damage absorbed from lane
 	// troopers' attacks on the hero during each sample's step.
 	TrooperDamageTaken []int32 `protobuf:"varint,26,rep,packed,name=trooper_damage_taken,json=trooperDamageTaken,proto3" json:"trooperDamageTaken,omitempty"`
+	// MeleeAbilityId is the hero's melee ability, which names the melee hits in
+	// the timeline's Hits, or 0 when the hero never melee attacked.
+	MeleeAbilityId uint32 `protobuf:"varint,27,opt,name=melee_ability_id,json=meleeAbilityId,proto3" json:"meleeAbilityId,omitempty"`
 }
 
 func (x *TimelinePlayer) Reset() {
@@ -565,6 +705,13 @@ func (x *TimelinePlayer) GetTrooperDamageTaken() []int32 {
 		return x.TrooperDamageTaken
 	}
 	return nil
+}
+
+func (x *TimelinePlayer) GetMeleeAbilityId() uint32 {
+	if x != nil {
+		return x.MeleeAbilityId
+	}
+	return 0
 }
 
 // TimelineTrack is one hero's movement, sampled often enough to redraw it: the
@@ -1133,6 +1280,18 @@ func (m *MatchTimeline) CloneVT() *MatchTimeline {
 			r.Troopers[k] = v.CloneVT()
 		}
 	}
+	if rhs := m.Melees; rhs != nil {
+		r.Melees = make([]*TimelineMelee, len(rhs))
+		for k, v := range rhs {
+			r.Melees[k] = v.CloneVT()
+		}
+	}
+	if rhs := m.Parries; rhs != nil {
+		r.Parries = make([]*TimelineParry, len(rhs))
+		for k, v := range rhs {
+			r.Parries[k] = v.CloneVT()
+		}
+	}
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = slices.Clone(m.unknownFields)
 	}
@@ -1140,6 +1299,42 @@ func (m *MatchTimeline) CloneVT() *MatchTimeline {
 }
 
 func (m *MatchTimeline) CloneMessageVT() protobuf_go_lite.CloneMessage {
+	return m.CloneVT()
+}
+
+func (m *TimelineMelee) CloneVT() *TimelineMelee {
+	if m == nil {
+		return (*TimelineMelee)(nil)
+	}
+	r := new(TimelineMelee)
+	r.Seconds = m.Seconds
+	r.Player = m.Player
+	r.Kind = m.Kind
+	if len(m.unknownFields) > 0 {
+		r.unknownFields = slices.Clone(m.unknownFields)
+	}
+	return r
+}
+
+func (m *TimelineMelee) CloneMessageVT() protobuf_go_lite.CloneMessage {
+	return m.CloneVT()
+}
+
+func (m *TimelineParry) CloneVT() *TimelineParry {
+	if m == nil {
+		return (*TimelineParry)(nil)
+	}
+	r := new(TimelineParry)
+	r.Seconds = m.Seconds
+	r.Player = m.Player
+	r.Parried = m.Parried
+	if len(m.unknownFields) > 0 {
+		r.unknownFields = slices.Clone(m.unknownFields)
+	}
+	return r
+}
+
+func (m *TimelineParry) CloneMessageVT() protobuf_go_lite.CloneMessage {
 	return m.CloneVT()
 }
 
@@ -1171,6 +1366,7 @@ func (m *TimelinePlayer) CloneVT() *TimelinePlayer {
 	r.HeroId = m.HeroId
 	r.Team = m.Team
 	r.Track = m.Track.CloneVT()
+	r.MeleeAbilityId = m.MeleeAbilityId
 	if rhs := m.X; rhs != nil {
 		r.X = slices.Clone(rhs)
 	}
@@ -1600,11 +1796,97 @@ func (this *MatchTimeline) EqualVT(that *MatchTimeline) bool {
 	if this.TrackStepSeconds != that.TrackStepSeconds {
 		return false
 	}
+	if len(this.Melees) != len(that.Melees) {
+		return false
+	}
+	for i, vx := range this.Melees {
+		vy := that.Melees[i]
+		if p, q := vx, vy; p != q {
+			if p == nil {
+				p = &TimelineMelee{}
+			}
+			if q == nil {
+				q = &TimelineMelee{}
+			}
+			if !p.EqualVT(q) {
+				return false
+			}
+		}
+	}
+	if len(this.Parries) != len(that.Parries) {
+		return false
+	}
+	for i, vx := range this.Parries {
+		vy := that.Parries[i]
+		if p, q := vx, vy; p != q {
+			if p == nil {
+				p = &TimelineParry{}
+			}
+			if q == nil {
+				q = &TimelineParry{}
+			}
+			if !p.EqualVT(q) {
+				return false
+			}
+		}
+	}
 	return string(this.unknownFields) == string(that.unknownFields)
 }
 
 func (this *MatchTimeline) EqualMessageVT(thatMsg any) bool {
 	that, ok := thatMsg.(*MatchTimeline)
+	if !ok {
+		return false
+	}
+	return this.EqualVT(that)
+}
+
+func (this *TimelineMelee) EqualVT(that *TimelineMelee) bool {
+	if this == that {
+		return true
+	} else if this == nil || that == nil {
+		return false
+	}
+	if this.Seconds != that.Seconds {
+		return false
+	}
+	if this.Player != that.Player {
+		return false
+	}
+	if this.Kind != that.Kind {
+		return false
+	}
+	return string(this.unknownFields) == string(that.unknownFields)
+}
+
+func (this *TimelineMelee) EqualMessageVT(thatMsg any) bool {
+	that, ok := thatMsg.(*TimelineMelee)
+	if !ok {
+		return false
+	}
+	return this.EqualVT(that)
+}
+
+func (this *TimelineParry) EqualVT(that *TimelineParry) bool {
+	if this == that {
+		return true
+	} else if this == nil || that == nil {
+		return false
+	}
+	if this.Seconds != that.Seconds {
+		return false
+	}
+	if this.Player != that.Player {
+		return false
+	}
+	if this.Parried != that.Parried {
+		return false
+	}
+	return string(this.unknownFields) == string(that.unknownFields)
+}
+
+func (this *TimelineParry) EqualMessageVT(thatMsg any) bool {
+	that, ok := thatMsg.(*TimelineParry)
 	if !ok {
 		return false
 	}
@@ -1837,6 +2119,9 @@ func (this *TimelinePlayer) EqualVT(that *TimelinePlayer) bool {
 		if vx != vy {
 			return false
 		}
+	}
+	if this.MeleeAbilityId != that.MeleeAbilityId {
+		return false
 	}
 	return string(this.unknownFields) == string(that.unknownFields)
 }
@@ -2180,6 +2465,46 @@ func (this *TimelineObject) EqualMessageVT(thatMsg any) bool {
 	return this.EqualVT(that)
 }
 
+// MarshalProtoJSON marshals the TimelineMeleeKind to JSON.
+func (x TimelineMeleeKind) MarshalProtoJSON(s *json.MarshalState) {
+	s.WriteEnum(int32(x), TimelineMeleeKind_name)
+}
+
+// MarshalText marshals the TimelineMeleeKind to text.
+func (x TimelineMeleeKind) MarshalText() ([]byte, error) {
+	return []byte(json.GetEnumString(int32(x), TimelineMeleeKind_name)), nil
+}
+
+// MarshalJSON marshals the TimelineMeleeKind to JSON.
+func (x TimelineMeleeKind) MarshalJSON() ([]byte, error) {
+	return json.DefaultMarshalerConfig.Marshal(x)
+}
+
+// UnmarshalProtoJSON unmarshals the TimelineMeleeKind from JSON.
+func (x *TimelineMeleeKind) UnmarshalProtoJSON(s *json.UnmarshalState) {
+	v := s.ReadEnum(TimelineMeleeKind_value)
+	if err := s.Err(); err != nil {
+		s.SetErrorf("could not read TimelineMeleeKind enum: %v", err)
+		return
+	}
+	*x = TimelineMeleeKind(v)
+}
+
+// UnmarshalText unmarshals the TimelineMeleeKind from text.
+func (x *TimelineMeleeKind) UnmarshalText(b []byte) error {
+	i, err := json.ParseEnumString(string(b), TimelineMeleeKind_value)
+	if err != nil {
+		return err
+	}
+	*x = TimelineMeleeKind(i)
+	return nil
+}
+
+// UnmarshalJSON unmarshals the TimelineMeleeKind from JSON.
+func (x *TimelineMeleeKind) UnmarshalJSON(b []byte) error {
+	return json.DefaultUnmarshalerConfig.Unmarshal(b, x)
+}
+
 // MarshalProtoJSON marshals the TimelineObjectiveKind to JSON.
 func (x TimelineObjectiveKind) MarshalProtoJSON(s *json.MarshalState) {
 	s.WriteEnum(int32(x), TimelineObjectiveKind_name)
@@ -2392,6 +2717,28 @@ func (x *MatchTimeline) MarshalProtoJSON(s *json.MarshalState) {
 		s.WriteObjectField("trackStepSeconds")
 		s.WriteFloat64(x.TrackStepSeconds)
 	}
+	if len(x.Melees) > 0 || s.HasField("melees") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("melees")
+		s.WriteArrayStart()
+		var wroteElement bool
+		for _, element := range x.Melees {
+			s.WriteMoreIf(&wroteElement)
+			element.MarshalProtoJSON(s.WithField("melees"))
+		}
+		s.WriteArrayEnd()
+	}
+	if len(x.Parries) > 0 || s.HasField("parries") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("parries")
+		s.WriteArrayStart()
+		var wroteElement bool
+		for _, element := range x.Parries {
+			s.WriteMoreIf(&wroteElement)
+			element.MarshalProtoJSON(s.WithField("parries"))
+		}
+		s.WriteArrayEnd()
+	}
 	s.WriteObjectEnd()
 }
 
@@ -2586,12 +2933,164 @@ func (x *MatchTimeline) UnmarshalProtoJSON(s *json.UnmarshalState) {
 		case "track_step_seconds", "trackStepSeconds":
 			s.AddField("track_step_seconds")
 			x.TrackStepSeconds = s.ReadFloat64()
+		case "melees":
+			s.AddField("melees")
+			if s.ReadNil() {
+				x.Melees = nil
+				return
+			}
+			s.ReadArray(func() {
+				if s.ReadNil() {
+					x.Melees = append(x.Melees, nil)
+					return
+				}
+				v := &TimelineMelee{}
+				v.UnmarshalProtoJSON(s.WithField("melees", false))
+				if s.Err() != nil {
+					return
+				}
+				x.Melees = append(x.Melees, v)
+			})
+		case "parries":
+			s.AddField("parries")
+			if s.ReadNil() {
+				x.Parries = nil
+				return
+			}
+			s.ReadArray(func() {
+				if s.ReadNil() {
+					x.Parries = append(x.Parries, nil)
+					return
+				}
+				v := &TimelineParry{}
+				v.UnmarshalProtoJSON(s.WithField("parries", false))
+				if s.Err() != nil {
+					return
+				}
+				x.Parries = append(x.Parries, v)
+			})
 		}
 	})
 }
 
 // UnmarshalJSON unmarshals the MatchTimeline from JSON.
 func (x *MatchTimeline) UnmarshalJSON(b []byte) error {
+	return json.DefaultUnmarshalerConfig.Unmarshal(b, x)
+}
+
+// MarshalProtoJSON marshals the TimelineMelee message to JSON.
+func (x *TimelineMelee) MarshalProtoJSON(s *json.MarshalState) {
+	if x == nil {
+		s.WriteNil()
+		return
+	}
+	s.WriteObjectStart()
+	var wroteField bool
+	if x.Seconds != 0 || s.HasField("seconds") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("seconds")
+		s.WriteFloat64(x.Seconds)
+	}
+	if x.Player != 0 || s.HasField("player") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("player")
+		s.WriteUint32(x.Player)
+	}
+	if x.Kind != 0 || s.HasField("kind") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("kind")
+		x.Kind.MarshalProtoJSON(s)
+	}
+	s.WriteObjectEnd()
+}
+
+// MarshalJSON marshals the TimelineMelee to JSON.
+func (x *TimelineMelee) MarshalJSON() ([]byte, error) {
+	return json.DefaultMarshalerConfig.Marshal(x)
+}
+
+// UnmarshalProtoJSON unmarshals the TimelineMelee message from JSON.
+func (x *TimelineMelee) UnmarshalProtoJSON(s *json.UnmarshalState) {
+	if s.ReadNil() {
+		return
+	}
+	s.ReadObject(func(key string) {
+		switch key {
+		default:
+			s.Skip() // ignore unknown field
+		case "seconds":
+			s.AddField("seconds")
+			x.Seconds = s.ReadFloat64()
+		case "player":
+			s.AddField("player")
+			x.Player = s.ReadUint32()
+		case "kind":
+			s.AddField("kind")
+			x.Kind.UnmarshalProtoJSON(s)
+		}
+	})
+}
+
+// UnmarshalJSON unmarshals the TimelineMelee from JSON.
+func (x *TimelineMelee) UnmarshalJSON(b []byte) error {
+	return json.DefaultUnmarshalerConfig.Unmarshal(b, x)
+}
+
+// MarshalProtoJSON marshals the TimelineParry message to JSON.
+func (x *TimelineParry) MarshalProtoJSON(s *json.MarshalState) {
+	if x == nil {
+		s.WriteNil()
+		return
+	}
+	s.WriteObjectStart()
+	var wroteField bool
+	if x.Seconds != 0 || s.HasField("seconds") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("seconds")
+		s.WriteFloat64(x.Seconds)
+	}
+	if x.Player != 0 || s.HasField("player") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("player")
+		s.WriteUint32(x.Player)
+	}
+	if x.Parried || s.HasField("parried") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("parried")
+		s.WriteBool(x.Parried)
+	}
+	s.WriteObjectEnd()
+}
+
+// MarshalJSON marshals the TimelineParry to JSON.
+func (x *TimelineParry) MarshalJSON() ([]byte, error) {
+	return json.DefaultMarshalerConfig.Marshal(x)
+}
+
+// UnmarshalProtoJSON unmarshals the TimelineParry message from JSON.
+func (x *TimelineParry) UnmarshalProtoJSON(s *json.UnmarshalState) {
+	if s.ReadNil() {
+		return
+	}
+	s.ReadObject(func(key string) {
+		switch key {
+		default:
+			s.Skip() // ignore unknown field
+		case "seconds":
+			s.AddField("seconds")
+			x.Seconds = s.ReadFloat64()
+		case "player":
+			s.AddField("player")
+			x.Player = s.ReadUint32()
+		case "parried":
+			s.AddField("parried")
+			x.Parried = s.ReadBool()
+		}
+	})
+}
+
+// UnmarshalJSON unmarshals the TimelineParry from JSON.
+func (x *TimelineParry) UnmarshalJSON(b []byte) error {
 	return json.DefaultUnmarshalerConfig.Unmarshal(b, x)
 }
 
@@ -2783,6 +3282,11 @@ func (x *TimelinePlayer) MarshalProtoJSON(s *json.MarshalState) {
 		s.WriteObjectField("trooperDamageTaken")
 		s.WriteInt32Array(x.TrooperDamageTaken)
 	}
+	if x.MeleeAbilityId != 0 || s.HasField("meleeAbilityId") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("meleeAbilityId")
+		s.WriteUint32(x.MeleeAbilityId)
+	}
 	s.WriteObjectEnd()
 }
 
@@ -2962,6 +3466,9 @@ func (x *TimelinePlayer) UnmarshalProtoJSON(s *json.UnmarshalState) {
 				return
 			}
 			x.TrooperDamageTaken = s.ReadInt32Array()
+		case "melee_ability_id", "meleeAbilityId":
+			s.AddField("melee_ability_id")
+			x.MeleeAbilityId = s.ReadUint32()
 		}
 	})
 }
@@ -3673,6 +4180,32 @@ func (m *MatchTimeline) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
+	if len(m.Parries) > 0 {
+		for iNdEx := len(m.Parries) - 1; iNdEx >= 0; iNdEx-- {
+			size, err := m.Parries[iNdEx].MarshalToSizedBufferVT(dAtA[:i])
+			if err != nil {
+				return 0, err
+			}
+			i -= size
+			i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(size))
+			i--
+			dAtA[i] = 0x1
+			i--
+			dAtA[i] = 0x82
+		}
+	}
+	if len(m.Melees) > 0 {
+		for iNdEx := len(m.Melees) - 1; iNdEx >= 0; iNdEx-- {
+			size, err := m.Melees[iNdEx].MarshalToSizedBufferVT(dAtA[:i])
+			if err != nil {
+				return 0, err
+			}
+			i -= size
+			i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(size))
+			i--
+			dAtA[i] = 0x7a
+		}
+	}
 	if m.TrackStepSeconds != 0 {
 		i -= 8
 		binary.LittleEndian.PutUint64(dAtA[i:], uint64(math.Float64bits(float64(m.TrackStepSeconds))))
@@ -3813,6 +4346,109 @@ func (m *MatchTimeline) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 	return len(dAtA) - i, nil
 }
 
+func (m *TimelineMelee) MarshalVT() (dAtA []byte, err error) {
+	if m == nil {
+		return nil, nil
+	}
+	size := m.SizeVT()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBufferVT(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *TimelineMelee) MarshalToVT(dAtA []byte) (int, error) {
+	size := m.SizeVT()
+	return m.MarshalToSizedBufferVT(dAtA[:size])
+}
+
+func (m *TimelineMelee) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
+	if m == nil {
+		return 0, nil
+	}
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.unknownFields != nil {
+		i -= len(m.unknownFields)
+		copy(dAtA[i:], m.unknownFields)
+	}
+	if m.Kind != 0 {
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(m.Kind))
+		i--
+		dAtA[i] = 0x18
+	}
+	if m.Player != 0 {
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(m.Player))
+		i--
+		dAtA[i] = 0x10
+	}
+	if m.Seconds != 0 {
+		i -= 8
+		binary.LittleEndian.PutUint64(dAtA[i:], uint64(math.Float64bits(float64(m.Seconds))))
+		i--
+		dAtA[i] = 0x9
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *TimelineParry) MarshalVT() (dAtA []byte, err error) {
+	if m == nil {
+		return nil, nil
+	}
+	size := m.SizeVT()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBufferVT(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *TimelineParry) MarshalToVT(dAtA []byte) (int, error) {
+	size := m.SizeVT()
+	return m.MarshalToSizedBufferVT(dAtA[:size])
+}
+
+func (m *TimelineParry) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
+	if m == nil {
+		return 0, nil
+	}
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.unknownFields != nil {
+		i -= len(m.unknownFields)
+		copy(dAtA[i:], m.unknownFields)
+	}
+	if m.Parried {
+		i--
+		if m.Parried {
+			dAtA[i] = 1
+		} else {
+			dAtA[i] = 0
+		}
+		i--
+		dAtA[i] = 0x18
+	}
+	if m.Player != 0 {
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(m.Player))
+		i--
+		dAtA[i] = 0x10
+	}
+	if m.Seconds != 0 {
+		i -= 8
+		binary.LittleEndian.PutUint64(dAtA[i:], uint64(math.Float64bits(float64(m.Seconds))))
+		i--
+		dAtA[i] = 0x9
+	}
+	return len(dAtA) - i, nil
+}
+
 func (m *TimelineClock) MarshalVT() (dAtA []byte, err error) {
 	if m == nil {
 		return nil, nil
@@ -3886,6 +4522,13 @@ func (m *TimelinePlayer) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 	if m.unknownFields != nil {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
+	}
+	if m.MeleeAbilityId != 0 {
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(m.MeleeAbilityId))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0xd8
 	}
 	if len(m.TrooperDamageTaken) > 0 {
 		var pksize2 int
@@ -4940,6 +5583,56 @@ func (m *MatchTimeline) SizeVT() (n int) {
 	if m.TrackStepSeconds != 0 {
 		n += 9
 	}
+	if len(m.Melees) > 0 {
+		for _, e := range m.Melees {
+			l = e.SizeVT()
+			n += 1 + l + protobuf_go_lite.SizeOfVarint(uint64(l))
+		}
+	}
+	if len(m.Parries) > 0 {
+		for _, e := range m.Parries {
+			l = e.SizeVT()
+			n += 2 + l + protobuf_go_lite.SizeOfVarint(uint64(l))
+		}
+	}
+	n += len(m.unknownFields)
+	return n
+}
+
+func (m *TimelineMelee) SizeVT() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.Seconds != 0 {
+		n += 9
+	}
+	if m.Player != 0 {
+		n += 1 + protobuf_go_lite.SizeOfVarint(uint64(m.Player))
+	}
+	if m.Kind != 0 {
+		n += 1 + protobuf_go_lite.SizeOfVarint(uint64(m.Kind))
+	}
+	n += len(m.unknownFields)
+	return n
+}
+
+func (m *TimelineParry) SizeVT() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.Seconds != 0 {
+		n += 9
+	}
+	if m.Player != 0 {
+		n += 1 + protobuf_go_lite.SizeOfVarint(uint64(m.Player))
+	}
+	if m.Parried {
+		n += 2
+	}
 	n += len(m.unknownFields)
 	return n
 }
@@ -5093,6 +5786,9 @@ func (m *TimelinePlayer) SizeVT() (n int) {
 			l += protobuf_go_lite.SizeOfVarint(uint64(e))
 		}
 		n += 2 + protobuf_go_lite.SizeOfVarint(uint64(l)) + l
+	}
+	if m.MeleeAbilityId != 0 {
+		n += 2 + protobuf_go_lite.SizeOfVarint(uint64(m.MeleeAbilityId))
 	}
 	n += len(m.unknownFields)
 	return n
@@ -5323,6 +6019,10 @@ func (m *TimelineObject) SizeVT() (n int) {
 	return n
 }
 
+func (x TimelineMeleeKind) MarshalProtoText() string {
+	return x.String()
+}
+
 func (x TimelineObjectiveKind) MarshalProtoText() string {
 	return x.String()
 }
@@ -5522,11 +6222,111 @@ func (x *MatchTimeline) MarshalProtoText() string {
 		sb.WriteString("track_step_seconds: ")
 		sb.WriteString(strconv.FormatFloat(x.TrackStepSeconds, 'g', -1, 64))
 	}
+	if len(x.Melees) > 0 {
+		if sb.Len() > 15 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("melees: [")
+		for i, v := range x.Melees {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			if v == nil {
+				sb.WriteString((&TimelineMelee{}).MarshalProtoText())
+			} else {
+				sb.WriteString(v.MarshalProtoText())
+			}
+		}
+		sb.WriteString("]")
+	}
+	if len(x.Parries) > 0 {
+		if sb.Len() > 15 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("parries: [")
+		for i, v := range x.Parries {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			if v == nil {
+				sb.WriteString((&TimelineParry{}).MarshalProtoText())
+			} else {
+				sb.WriteString(v.MarshalProtoText())
+			}
+		}
+		sb.WriteString("]")
+	}
 	sb.WriteString("}")
 	return sb.String()
 }
 
 func (x *MatchTimeline) String() string {
+	return x.MarshalProtoText()
+}
+
+func (x *TimelineMelee) MarshalProtoText() string {
+	var sb strings.Builder
+	sb.WriteString("TimelineMelee {")
+	if x.Seconds != 0 {
+		if sb.Len() > 15 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("seconds: ")
+		sb.WriteString(strconv.FormatFloat(x.Seconds, 'g', -1, 64))
+	}
+	if x.Player != 0 {
+		if sb.Len() > 15 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("player: ")
+		sb.WriteString(strconv.FormatUint(uint64(x.Player), 10))
+	}
+	if x.Kind != 0 {
+		if sb.Len() > 15 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("kind: ")
+		sb.WriteString("\"")
+		sb.WriteString(TimelineMeleeKind(x.Kind).String())
+		sb.WriteString("\"")
+	}
+	sb.WriteString("}")
+	return sb.String()
+}
+
+func (x *TimelineMelee) String() string {
+	return x.MarshalProtoText()
+}
+
+func (x *TimelineParry) MarshalProtoText() string {
+	var sb strings.Builder
+	sb.WriteString("TimelineParry {")
+	if x.Seconds != 0 {
+		if sb.Len() > 15 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("seconds: ")
+		sb.WriteString(strconv.FormatFloat(x.Seconds, 'g', -1, 64))
+	}
+	if x.Player != 0 {
+		if sb.Len() > 15 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("player: ")
+		sb.WriteString(strconv.FormatUint(uint64(x.Player), 10))
+	}
+	if x.Parried != false {
+		if sb.Len() > 15 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("parried: ")
+		sb.WriteString(strconv.FormatBool(x.Parried))
+	}
+	sb.WriteString("}")
+	return sb.String()
+}
+
+func (x *TimelineParry) String() string {
 	return x.MarshalProtoText()
 }
 
@@ -5859,6 +6659,13 @@ func (x *TimelinePlayer) MarshalProtoText() string {
 			sb.WriteString(strconv.FormatInt(int64(v), 10))
 		}
 		sb.WriteString("]")
+	}
+	if x.MeleeAbilityId != 0 {
+		if sb.Len() > 16 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("melee_ability_id: ")
+		sb.WriteString(strconv.FormatUint(uint64(x.MeleeAbilityId), 10))
 	}
 	sb.WriteString("}")
 	return sb.String()
@@ -6646,6 +7453,209 @@ func (m *MatchTimeline) UnmarshalVT(dAtA []byte) error {
 			}
 			v = uint64(_v64)
 			m.TrackStepSeconds = float64(math.Float64frombits(v))
+		case 15:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Melees", wireType)
+			}
+			var msglen int
+			var _v uint64
+			_v, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+			msglen = int(_v)
+			if err != nil {
+				return err
+			}
+			if msglen < 0 {
+				return protobuf_go_lite.ErrInvalidLength
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return protobuf_go_lite.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.Melees = append(m.Melees, &TimelineMelee{})
+			if err := m.Melees[len(m.Melees)-1].UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 16:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Parries", wireType)
+			}
+			var msglen int
+			var _v uint64
+			_v, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+			msglen = int(_v)
+			if err != nil {
+				return err
+			}
+			if msglen < 0 {
+				return protobuf_go_lite.ErrInvalidLength
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return protobuf_go_lite.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.Parries = append(m.Parries, &TimelineParry{})
+			if err := m.Parries[len(m.Parries)-1].UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := protobuf_go_lite.Skip(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return protobuf_go_lite.ErrInvalidLength
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.unknownFields = append(m.unknownFields, dAtA[iNdEx:iNdEx+skippy]...)
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+
+func (m *TimelineMelee) UnmarshalVT(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	var err error
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		wire, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+		if err != nil {
+			return err
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: TimelineMelee: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: TimelineMelee: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 1 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Seconds", wireType)
+			}
+			var v uint64
+			var _v64 uint64
+			_v64, iNdEx, err = protobuf_go_lite.DecodeFixed64(dAtA, iNdEx)
+			if err != nil {
+				return err
+			}
+			v = uint64(_v64)
+			m.Seconds = float64(math.Float64frombits(v))
+		case 2:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Player", wireType)
+			}
+			m.Player = 0
+			m.Player, iNdEx, err = protobuf_go_lite.DecodeVarintUint32(dAtA, iNdEx)
+			if err != nil {
+				return err
+			}
+		case 3:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Kind", wireType)
+			}
+			m.Kind = 0
+			var _v uint64
+			_v, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+			m.Kind = TimelineMeleeKind(_v)
+			if err != nil {
+				return err
+			}
+		default:
+			iNdEx = preIndex
+			skippy, err := protobuf_go_lite.Skip(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return protobuf_go_lite.ErrInvalidLength
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.unknownFields = append(m.unknownFields, dAtA[iNdEx:iNdEx+skippy]...)
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+
+func (m *TimelineParry) UnmarshalVT(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	var err error
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		wire, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+		if err != nil {
+			return err
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: TimelineParry: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: TimelineParry: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 1 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Seconds", wireType)
+			}
+			var v uint64
+			var _v64 uint64
+			_v64, iNdEx, err = protobuf_go_lite.DecodeFixed64(dAtA, iNdEx)
+			if err != nil {
+				return err
+			}
+			v = uint64(_v64)
+			m.Seconds = float64(math.Float64frombits(v))
+		case 2:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Player", wireType)
+			}
+			m.Player = 0
+			m.Player, iNdEx, err = protobuf_go_lite.DecodeVarintUint32(dAtA, iNdEx)
+			if err != nil {
+				return err
+			}
+		case 3:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Parried", wireType)
+			}
+			var v int
+			var _v uint64
+			_v, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+			v = int(_v)
+			if err != nil {
+				return err
+			}
+			m.Parried = bool(v != 0)
 		default:
 			iNdEx = preIndex
 			skippy, err := protobuf_go_lite.Skip(dAtA[iNdEx:])
@@ -7796,6 +8806,15 @@ func (m *TimelinePlayer) UnmarshalVT(dAtA []byte) error {
 				}
 			} else {
 				return fmt.Errorf("proto: wrong wireType = %d for field TrooperDamageTaken", wireType)
+			}
+		case 27:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field MeleeAbilityId", wireType)
+			}
+			m.MeleeAbilityId = 0
+			m.MeleeAbilityId, iNdEx, err = protobuf_go_lite.DecodeVarintUint32(dAtA, iNdEx)
+			if err != nil {
+				return err
 			}
 		default:
 			iNdEx = preIndex
