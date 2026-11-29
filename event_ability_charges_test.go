@@ -78,3 +78,27 @@ func TestAppendAbilityCastEventEmitsOncePerCooldownStart(t *testing.T) {
 		t.Fatalf("facing lost in protobuf: %+v", sampled.EntitySample)
 	}
 }
+
+func TestAppendEntitySampleCastsAnItemsActive(t *testing.T) {
+	// A hero's item starts a cooldown: its entity class names an item, not an
+	// ability, and its active is a cast all the same.
+	owner := newEntity(7, 3, &entityClass{id: 2, name: "CCitadelPlayerPawn"})
+	p := &Parser{
+		clock: &Clock{}, entities: map[int32]*Entity{owner.index: owner},
+		entityPlayerSlots: map[int32]int32{owner.index: 6},
+		castLastSeen:      make(map[entityEpoch]float32),
+		chargeLastSeen:    make(map[entityEpoch]int32),
+	}
+	handle := uint32(owner.serial<<14) | uint32(owner.index)
+	for at, class := range []string{"CCitadel_Item_WarpStone", "CItem_FleetfootBoots"} {
+		item := jumpTestEntity(int32(20+at), 4, map[string]any{
+			"m_flCooldownStart": float32(30), "m_hOwnerEntity": handle,
+		})
+		item.class.name = class
+		item.active = true
+		p.appendEntitySample(uint32(10+at), item)
+	}
+	if len(p.pendingEvents) != 2 || p.pendingEvents[0].AbilityCast == nil || p.pendingEvents[1].AbilityCast == nil {
+		t.Fatalf("want one cast per item, got %+v", p.pendingEvents)
+	}
+}

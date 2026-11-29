@@ -1094,6 +1094,13 @@ func isPlayerControllerClass(name string) bool {
 	return strings.Contains(name, "CitadelPlayerController")
 }
 
+// isItemClass reports whether a network class is a shop item's entity, whose
+// active starts a cooldown as an ability's does. A pickup's class matches too,
+// but no hero owns it, so its cooldowns make no cast.
+func isItemClass(name string) bool {
+	return strings.HasPrefix(name, "CCitadel_Item") || strings.HasPrefix(name, "CCitadelItem") || strings.HasPrefix(name, "CItem_")
+}
+
 // appendEntitySample routes a fresh entity sample to the right event queue.
 func (p *Parser) appendEntitySample(tick uint32, e *Entity) {
 	if e == nil || e.class == nil || !e.active {
@@ -1113,7 +1120,7 @@ func (p *Parser) appendEntitySample(tick uint32, e *Entity) {
 		p.appendAbilityCastEvent(tick, e)
 		return
 	}
-	if strings.Contains(e.class.name, "Ability") {
+	if strings.Contains(e.class.name, "Ability") || isItemClass(e.class.name) {
 		p.appendAbilityChargeEvent(tick, e)
 		p.appendAbilityCastEvent(tick, e)
 		return
