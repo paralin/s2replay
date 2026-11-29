@@ -1,6 +1,7 @@
 // Command demomoments prints, as JSON lines, the events of each demo that
 // mark a moment worth clipping: chat messages, hero kills, kill streaks,
-// respawns and shots. It reads only the outer commands and the inner
+// respawns, shots, parry catches, and each change of the game state, which
+// tells play apart from a match's intro and end. It reads only the outer commands and the inner
 // message headers, decoding just the messages it reports, so it runs at
 // disk speed. It is an experiment for mining clips from demos.
 package main
@@ -38,6 +39,8 @@ type event struct {
 	Parrier int32   `json:"parrier,omitempty"`
 	Near    int32   `json:"near,omitempty"`
 	Dist    float32 `json:"dist,omitempty"`
+	// State is the game rules' m_eGameState after a "state" event.
+	State int32 `json:"state,omitempty"`
 }
 
 func main() {
@@ -157,6 +160,8 @@ func scanParries(path string, enc *json.Encoder) error {
 	demo := filepath.Base(path)
 	parry := map[int32]float32{}
 	heroes := map[int32]hero{}
+	var rules *s2replay.Entity
+	state := int32(-1)
 	for {
 		ev, err := p.NextEvent()
 		if err == io.EOF {
@@ -177,6 +182,15 @@ func scanParries(path string, enc *json.Encoder) error {
 			if strings.HasPrefix(s.ClassName, "CCitadelPlayerPawn") {
 				heroes[ev.Entity] = hero{pos: [3]float32{s.PositionX, s.PositionY, s.PositionZ}, team: s.Team}
 			}
+		}
+		// Report each change of the game state, so that a ranker can drop
+		// events from before the game is in progress.
+		if rules == nil || !rules.Active() {
+			rules = p.GameRules()
+		}
+		if s, ok := gameState(rules); ok && s != state {
+			state = s
+			_ = enc.Encode(event{Demo: demo, Tick: ev.Tick, Kind: "state", State: s})
 		}
 		for idx, last := range parry {
 			e := p.FindEntity(idx)
@@ -208,6 +222,14 @@ func scanParries(path string, enc *json.Encoder) error {
 			_ = enc.Encode(out)
 		}
 	}
+}
+
+// gameState reads m_eGameState from the game rules entity, if it exists yet.
+func gameState(rules *s2replay.Entity) (int32, bool) {
+	if rules == nil {
+		return 0, false
+	}
+	return rules.Int32("m_pGameRules.m_eGameState")
 }
 
 // walk calls fn with the kind and bytes of each inner message of a packet.

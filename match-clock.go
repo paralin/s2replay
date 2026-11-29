@@ -78,7 +78,7 @@ func (p *Parser) TickAtMatchClock(seconds float64) (uint32, error) {
 		// replaces the entity, so look it up by index on every command.
 		entity := p.FindEntity(rules)
 		if entity == nil || !entity.active {
-			if entity = p.gameRules(); entity == nil {
+			if entity = p.GameRules(); entity == nil {
 				continue
 			}
 			rules = entity.index
@@ -89,8 +89,8 @@ func (p *Parser) TickAtMatchClock(seconds float64) (uint32, error) {
 	}
 }
 
-// gameRules returns the active game rules entity, or nil before it exists.
-func (p *Parser) gameRules() *Entity {
+// GameRules returns the active game rules entity, or nil before it exists.
+func (p *Parser) GameRules() *Entity {
 	for _, entity := range p.entities {
 		if entity != nil && entity.active && entity.class != nil && entity.class.name == "CCitadelGameRulesProxy" {
 			return entity
