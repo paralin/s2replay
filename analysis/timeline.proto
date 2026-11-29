@@ -52,6 +52,19 @@ message MatchTimeline {
   repeated TimelineMelee melees = 15;
   // Parries lists every parry the heroes tried, in time order.
   repeated TimelineParry parries = 16;
+  // Stuns lists every span a hero was stunned, in order of its start. A
+  // stunned hero can neither act nor parry.
+  repeated TimelineStun stuns = 17;
+}
+
+// TimelineStun is one span a hero was stunned.
+message TimelineStun {
+  // Player is the stunned player's index.
+  uint32 player = 1;
+  // Seconds and EndSeconds bound the span in game time; EndSeconds is the
+  // replay's end for a stun it outlasts.
+  double seconds = 2;
+  double end_seconds = 3;
 }
 
 // TimelineMeleeKind is the kind of a melee attack, as the game's melee

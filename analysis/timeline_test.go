@@ -104,6 +104,17 @@ func TestMatchTimelineMatchesPostMatch(t *testing.T) {
 		t.Fatalf("%d melee hits on heroes, %d of %d parries won", meleeHits, won, len(tl.GetParries()))
 	}
 	t.Logf("%d melee attacks, %d melee hits on heroes, %d of %d parries won", len(tl.GetMelees()), meleeHits, won, len(tl.GetParries()))
+
+	// Heroes are stunned in a whole match, each span short and in order.
+	if len(tl.GetStuns()) == 0 {
+		t.Fatal("no hero was stunned")
+	}
+	for _, st := range tl.GetStuns() {
+		if span := st.GetEndSeconds() - st.GetSeconds(); span < 0 || span > 10 {
+			t.Fatalf("stun of player %d at %.1f s lasts %.1f s", st.GetPlayer(), st.GetSeconds(), span)
+		}
+	}
+	t.Logf("%d stuns", len(tl.GetStuns()))
 	if tl.GetWinningTeam() != post.WinningTeam+entityTeamOffset {
 		t.Fatalf("winning team %d, post-match %d", tl.GetWinningTeam(), post.WinningTeam)
 	}

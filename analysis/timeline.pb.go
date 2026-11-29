@@ -223,6 +223,9 @@ type MatchTimeline struct {
 	Melees []*TimelineMelee `protobuf:"bytes,15,rep,name=melees,proto3" json:"melees,omitempty"`
 	// Parries lists every parry the heroes tried, in time order.
 	Parries []*TimelineParry `protobuf:"bytes,16,rep,name=parries,proto3" json:"parries,omitempty"`
+	// Stuns lists every span a hero was stunned, in order of its start. A
+	// stunned hero can neither act nor parry.
+	Stuns []*TimelineStun `protobuf:"bytes,17,rep,name=stuns,proto3" json:"stuns,omitempty"`
 }
 
 func (x *MatchTimeline) Reset() {
@@ -341,6 +344,51 @@ func (x *MatchTimeline) GetParries() []*TimelineParry {
 		return x.Parries
 	}
 	return nil
+}
+
+func (x *MatchTimeline) GetStuns() []*TimelineStun {
+	if x != nil {
+		return x.Stuns
+	}
+	return nil
+}
+
+// TimelineStun is one span a hero was stunned.
+type TimelineStun struct {
+	unknownFields []byte
+	// Player is the stunned player's index.
+	Player uint32 `protobuf:"varint,1,opt,name=player,proto3" json:"player,omitempty"`
+	// Seconds and EndSeconds bound the span in game time; EndSeconds is the
+	// replay's end for a stun it outlasts.
+	Seconds    float64 `protobuf:"fixed64,2,opt,name=seconds,proto3" json:"seconds,omitempty"`
+	EndSeconds float64 `protobuf:"fixed64,3,opt,name=end_seconds,json=endSeconds,proto3" json:"endSeconds,omitempty"`
+}
+
+func (x *TimelineStun) Reset() {
+	*x = TimelineStun{}
+}
+
+func (*TimelineStun) ProtoMessage() {}
+
+func (x *TimelineStun) GetPlayer() uint32 {
+	if x != nil {
+		return x.Player
+	}
+	return 0
+}
+
+func (x *TimelineStun) GetSeconds() float64 {
+	if x != nil {
+		return x.Seconds
+	}
+	return 0
+}
+
+func (x *TimelineStun) GetEndSeconds() float64 {
+	if x != nil {
+		return x.EndSeconds
+	}
+	return 0
 }
 
 // TimelineMelee is one melee attack.
@@ -1292,6 +1340,12 @@ func (m *MatchTimeline) CloneVT() *MatchTimeline {
 			r.Parries[k] = v.CloneVT()
 		}
 	}
+	if rhs := m.Stuns; rhs != nil {
+		r.Stuns = make([]*TimelineStun, len(rhs))
+		for k, v := range rhs {
+			r.Stuns[k] = v.CloneVT()
+		}
+	}
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = slices.Clone(m.unknownFields)
 	}
@@ -1299,6 +1353,24 @@ func (m *MatchTimeline) CloneVT() *MatchTimeline {
 }
 
 func (m *MatchTimeline) CloneMessageVT() protobuf_go_lite.CloneMessage {
+	return m.CloneVT()
+}
+
+func (m *TimelineStun) CloneVT() *TimelineStun {
+	if m == nil {
+		return (*TimelineStun)(nil)
+	}
+	r := new(TimelineStun)
+	r.Player = m.Player
+	r.Seconds = m.Seconds
+	r.EndSeconds = m.EndSeconds
+	if len(m.unknownFields) > 0 {
+		r.unknownFields = slices.Clone(m.unknownFields)
+	}
+	return r
+}
+
+func (m *TimelineStun) CloneMessageVT() protobuf_go_lite.CloneMessage {
 	return m.CloneVT()
 }
 
@@ -1830,11 +1902,54 @@ func (this *MatchTimeline) EqualVT(that *MatchTimeline) bool {
 			}
 		}
 	}
+	if len(this.Stuns) != len(that.Stuns) {
+		return false
+	}
+	for i, vx := range this.Stuns {
+		vy := that.Stuns[i]
+		if p, q := vx, vy; p != q {
+			if p == nil {
+				p = &TimelineStun{}
+			}
+			if q == nil {
+				q = &TimelineStun{}
+			}
+			if !p.EqualVT(q) {
+				return false
+			}
+		}
+	}
 	return string(this.unknownFields) == string(that.unknownFields)
 }
 
 func (this *MatchTimeline) EqualMessageVT(thatMsg any) bool {
 	that, ok := thatMsg.(*MatchTimeline)
+	if !ok {
+		return false
+	}
+	return this.EqualVT(that)
+}
+
+func (this *TimelineStun) EqualVT(that *TimelineStun) bool {
+	if this == that {
+		return true
+	} else if this == nil || that == nil {
+		return false
+	}
+	if this.Player != that.Player {
+		return false
+	}
+	if this.Seconds != that.Seconds {
+		return false
+	}
+	if this.EndSeconds != that.EndSeconds {
+		return false
+	}
+	return string(this.unknownFields) == string(that.unknownFields)
+}
+
+func (this *TimelineStun) EqualMessageVT(thatMsg any) bool {
+	that, ok := thatMsg.(*TimelineStun)
 	if !ok {
 		return false
 	}
@@ -2739,6 +2854,17 @@ func (x *MatchTimeline) MarshalProtoJSON(s *json.MarshalState) {
 		}
 		s.WriteArrayEnd()
 	}
+	if len(x.Stuns) > 0 || s.HasField("stuns") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("stuns")
+		s.WriteArrayStart()
+		var wroteElement bool
+		for _, element := range x.Stuns {
+			s.WriteMoreIf(&wroteElement)
+			element.MarshalProtoJSON(s.WithField("stuns"))
+		}
+		s.WriteArrayEnd()
+	}
 	s.WriteObjectEnd()
 }
 
@@ -2969,12 +3095,88 @@ func (x *MatchTimeline) UnmarshalProtoJSON(s *json.UnmarshalState) {
 				}
 				x.Parries = append(x.Parries, v)
 			})
+		case "stuns":
+			s.AddField("stuns")
+			if s.ReadNil() {
+				x.Stuns = nil
+				return
+			}
+			s.ReadArray(func() {
+				if s.ReadNil() {
+					x.Stuns = append(x.Stuns, nil)
+					return
+				}
+				v := &TimelineStun{}
+				v.UnmarshalProtoJSON(s.WithField("stuns", false))
+				if s.Err() != nil {
+					return
+				}
+				x.Stuns = append(x.Stuns, v)
+			})
 		}
 	})
 }
 
 // UnmarshalJSON unmarshals the MatchTimeline from JSON.
 func (x *MatchTimeline) UnmarshalJSON(b []byte) error {
+	return json.DefaultUnmarshalerConfig.Unmarshal(b, x)
+}
+
+// MarshalProtoJSON marshals the TimelineStun message to JSON.
+func (x *TimelineStun) MarshalProtoJSON(s *json.MarshalState) {
+	if x == nil {
+		s.WriteNil()
+		return
+	}
+	s.WriteObjectStart()
+	var wroteField bool
+	if x.Player != 0 || s.HasField("player") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("player")
+		s.WriteUint32(x.Player)
+	}
+	if x.Seconds != 0 || s.HasField("seconds") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("seconds")
+		s.WriteFloat64(x.Seconds)
+	}
+	if x.EndSeconds != 0 || s.HasField("endSeconds") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("endSeconds")
+		s.WriteFloat64(x.EndSeconds)
+	}
+	s.WriteObjectEnd()
+}
+
+// MarshalJSON marshals the TimelineStun to JSON.
+func (x *TimelineStun) MarshalJSON() ([]byte, error) {
+	return json.DefaultMarshalerConfig.Marshal(x)
+}
+
+// UnmarshalProtoJSON unmarshals the TimelineStun message from JSON.
+func (x *TimelineStun) UnmarshalProtoJSON(s *json.UnmarshalState) {
+	if s.ReadNil() {
+		return
+	}
+	s.ReadObject(func(key string) {
+		switch key {
+		default:
+			s.Skip() // ignore unknown field
+		case "player":
+			s.AddField("player")
+			x.Player = s.ReadUint32()
+		case "seconds":
+			s.AddField("seconds")
+			x.Seconds = s.ReadFloat64()
+		case "end_seconds", "endSeconds":
+			s.AddField("end_seconds")
+			x.EndSeconds = s.ReadFloat64()
+		}
+	})
+}
+
+// UnmarshalJSON unmarshals the TimelineStun from JSON.
+func (x *TimelineStun) UnmarshalJSON(b []byte) error {
 	return json.DefaultUnmarshalerConfig.Unmarshal(b, x)
 }
 
@@ -4180,6 +4382,20 @@ func (m *MatchTimeline) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
+	if len(m.Stuns) > 0 {
+		for iNdEx := len(m.Stuns) - 1; iNdEx >= 0; iNdEx-- {
+			size, err := m.Stuns[iNdEx].MarshalToSizedBufferVT(dAtA[:i])
+			if err != nil {
+				return 0, err
+			}
+			i -= size
+			i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(size))
+			i--
+			dAtA[i] = 0x1
+			i--
+			dAtA[i] = 0x8a
+		}
+	}
 	if len(m.Parries) > 0 {
 		for iNdEx := len(m.Parries) - 1; iNdEx >= 0; iNdEx-- {
 			size, err := m.Parries[iNdEx].MarshalToSizedBufferVT(dAtA[:i])
@@ -4342,6 +4558,56 @@ func (m *MatchTimeline) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		binary.LittleEndian.PutUint64(dAtA[i:], uint64(math.Float64bits(float64(m.DurationSeconds))))
 		i--
 		dAtA[i] = 0x9
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *TimelineStun) MarshalVT() (dAtA []byte, err error) {
+	if m == nil {
+		return nil, nil
+	}
+	size := m.SizeVT()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBufferVT(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *TimelineStun) MarshalToVT(dAtA []byte) (int, error) {
+	size := m.SizeVT()
+	return m.MarshalToSizedBufferVT(dAtA[:size])
+}
+
+func (m *TimelineStun) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
+	if m == nil {
+		return 0, nil
+	}
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.unknownFields != nil {
+		i -= len(m.unknownFields)
+		copy(dAtA[i:], m.unknownFields)
+	}
+	if m.EndSeconds != 0 {
+		i -= 8
+		binary.LittleEndian.PutUint64(dAtA[i:], uint64(math.Float64bits(float64(m.EndSeconds))))
+		i--
+		dAtA[i] = 0x19
+	}
+	if m.Seconds != 0 {
+		i -= 8
+		binary.LittleEndian.PutUint64(dAtA[i:], uint64(math.Float64bits(float64(m.Seconds))))
+		i--
+		dAtA[i] = 0x11
+	}
+	if m.Player != 0 {
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(m.Player))
+		i--
+		dAtA[i] = 0x8
 	}
 	return len(dAtA) - i, nil
 }
@@ -5595,6 +5861,31 @@ func (m *MatchTimeline) SizeVT() (n int) {
 			n += 2 + l + protobuf_go_lite.SizeOfVarint(uint64(l))
 		}
 	}
+	if len(m.Stuns) > 0 {
+		for _, e := range m.Stuns {
+			l = e.SizeVT()
+			n += 2 + l + protobuf_go_lite.SizeOfVarint(uint64(l))
+		}
+	}
+	n += len(m.unknownFields)
+	return n
+}
+
+func (m *TimelineStun) SizeVT() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.Player != 0 {
+		n += 1 + protobuf_go_lite.SizeOfVarint(uint64(m.Player))
+	}
+	if m.Seconds != 0 {
+		n += 9
+	}
+	if m.EndSeconds != 0 {
+		n += 9
+	}
 	n += len(m.unknownFields)
 	return n
 }
@@ -6256,11 +6547,60 @@ func (x *MatchTimeline) MarshalProtoText() string {
 		}
 		sb.WriteString("]")
 	}
+	if len(x.Stuns) > 0 {
+		if sb.Len() > 15 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("stuns: [")
+		for i, v := range x.Stuns {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			if v == nil {
+				sb.WriteString((&TimelineStun{}).MarshalProtoText())
+			} else {
+				sb.WriteString(v.MarshalProtoText())
+			}
+		}
+		sb.WriteString("]")
+	}
 	sb.WriteString("}")
 	return sb.String()
 }
 
 func (x *MatchTimeline) String() string {
+	return x.MarshalProtoText()
+}
+
+func (x *TimelineStun) MarshalProtoText() string {
+	var sb strings.Builder
+	sb.WriteString("TimelineStun {")
+	if x.Player != 0 {
+		if sb.Len() > 14 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("player: ")
+		sb.WriteString(strconv.FormatUint(uint64(x.Player), 10))
+	}
+	if x.Seconds != 0 {
+		if sb.Len() > 14 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("seconds: ")
+		sb.WriteString(strconv.FormatFloat(x.Seconds, 'g', -1, 64))
+	}
+	if x.EndSeconds != 0 {
+		if sb.Len() > 14 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("end_seconds: ")
+		sb.WriteString(strconv.FormatFloat(x.EndSeconds, 'g', -1, 64))
+	}
+	sb.WriteString("}")
+	return sb.String()
+}
+
+func (x *TimelineStun) String() string {
 	return x.MarshalProtoText()
 }
 
@@ -7505,6 +7845,108 @@ func (m *MatchTimeline) UnmarshalVT(dAtA []byte) error {
 				return err
 			}
 			iNdEx = postIndex
+		case 17:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Stuns", wireType)
+			}
+			var msglen int
+			var _v uint64
+			_v, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+			msglen = int(_v)
+			if err != nil {
+				return err
+			}
+			if msglen < 0 {
+				return protobuf_go_lite.ErrInvalidLength
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return protobuf_go_lite.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.Stuns = append(m.Stuns, &TimelineStun{})
+			if err := m.Stuns[len(m.Stuns)-1].UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := protobuf_go_lite.Skip(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return protobuf_go_lite.ErrInvalidLength
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.unknownFields = append(m.unknownFields, dAtA[iNdEx:iNdEx+skippy]...)
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+
+func (m *TimelineStun) UnmarshalVT(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	var err error
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		wire, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+		if err != nil {
+			return err
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: TimelineStun: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: TimelineStun: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Player", wireType)
+			}
+			m.Player = 0
+			m.Player, iNdEx, err = protobuf_go_lite.DecodeVarintUint32(dAtA, iNdEx)
+			if err != nil {
+				return err
+			}
+		case 2:
+			if wireType != 1 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Seconds", wireType)
+			}
+			var v uint64
+			var _v64 uint64
+			_v64, iNdEx, err = protobuf_go_lite.DecodeFixed64(dAtA, iNdEx)
+			if err != nil {
+				return err
+			}
+			v = uint64(_v64)
+			m.Seconds = float64(math.Float64frombits(v))
+		case 3:
+			if wireType != 1 {
+				return fmt.Errorf("proto: wrong wireType = %d for field EndSeconds", wireType)
+			}
+			var v uint64
+			var _v64 uint64
+			_v64, iNdEx, err = protobuf_go_lite.DecodeFixed64(dAtA, iNdEx)
+			if err != nil {
+				return err
+			}
+			v = uint64(_v64)
+			m.EndSeconds = float64(math.Float64frombits(v))
 		default:
 			iNdEx = preIndex
 			skippy, err := protobuf_go_lite.Skip(dAtA[iNdEx:])

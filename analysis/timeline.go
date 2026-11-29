@@ -189,6 +189,7 @@ type timelineBuilder struct {
 	// entities, read once a tick, and fightTick is the tick last read.
 	melees    []timelineMelee
 	parries   []timelineParry
+	stuns     []timelineStun
 	fighting  map[int32]*fightWatch
 	fightTick uint32
 	// published counts the events of each kind, and the objects, that out
@@ -198,7 +199,7 @@ type timelineBuilder struct {
 
 // timelinePublished counts the records already resolved into the output.
 type timelinePublished struct {
-	hits, casts, abilityCasts, purchases, objects, melees, parries int
+	hits, casts, abilityCasts, purchases, objects, melees, parries, stuns int
 }
 
 // timelinePlayer is a controller and its hero's latest state.
@@ -219,6 +220,8 @@ type timelinePlayer struct {
 	seen  bool
 	// index is the player's index in the output, assigned at the end.
 	index uint32
+	// stun is the hero's stun span while it lasts, nil when not stunned.
+	stun *TimelineStun
 }
 
 // timelineFrame is one hero's state.
@@ -261,6 +264,11 @@ type timelineParry struct {
 	parry  *TimelineParry
 }
 
+type timelineStun struct {
+	player *timelinePlayer
+	stun   *TimelineStun
+}
+
 // fightWatch is one hero's melee or parry ability entity. The replay shows
 // each melee attack as a new attack time on the melee entity, with the
 // attack's kind beside it, and each won parry as a success end time after the
@@ -276,6 +284,13 @@ type fightWatch struct {
 	openStart  float32
 	openClosed float64
 }
+
+// stateMask is the hero's first word of enabled modifier states, and
+// stunnedState its MODIFIER_STATE_STUNNED bit.
+const (
+	stateMask    = "m_pModifierProp.m_bvEnabledStateMask.0000"
+	stunnedState = 1 << 20
+)
 
 // The melee and parry ability classes every hero has, and how long after a
 // parry starts a success still counts for it: the game's parry window is
@@ -310,6 +325,7 @@ func (b *timelineBuilder) accept(ev s2replay.Event) {
 	if ev.Tick != b.fightTick {
 		b.fightTick = ev.Tick
 		b.readFighting(t)
+		b.readStuns(t)
 	}
 
 	// Fold the event into the timeline.
@@ -473,6 +489,28 @@ func (b *timelineBuilder) readFighting(t float64) {
 			w.open = nil
 		} else if t > w.openClosed {
 			w.open = nil
+		}
+	}
+}
+
+// readStuns opens a stun span when a hero's stunned state turns on, and
+// closes it when the state turns off.
+func (b *timelineBuilder) readStuns(t float64) {
+	for pawn, pl := range b.byPawn {
+		e := b.parser.FindEntity(pawn)
+		if e == nil {
+			continue
+		}
+		mask, _ := e.UInt32(stateMask)
+		switch stunned := mask&stunnedState != 0; {
+		case stunned && pl.stun == nil:
+			pl.stun = &TimelineStun{Seconds: t, EndSeconds: t}
+			b.stuns = append(b.stuns, timelineStun{pl, pl.stun})
+		case stunned:
+			pl.stun.EndSeconds = t
+		case pl.stun != nil:
+			pl.stun.EndSeconds = t
+			pl.stun = nil
 		}
 	}
 }
@@ -752,7 +790,7 @@ func (b *timelineBuilder) publish() *MatchTimeline {
 	if !slices.Equal(players, out.Players) {
 		out.Players = players
 		out.Hits, out.Casts, out.AbilityCasts, out.Purchases = nil, nil, nil, nil
-		out.Melees, out.Parries = nil, nil
+		out.Melees, out.Parries, out.Stuns = nil, nil, nil
 		*done = timelinePublished{objects: done.objects}
 	}
 
@@ -793,10 +831,16 @@ func (b *timelineBuilder) publish() *MatchTimeline {
 			out.Parries = append(out.Parries, pa.parry)
 		}
 	}
+	for _, st := range b.stuns[done.stuns:] {
+		if st.player.kept() {
+			st.stun.Player = st.player.index
+			out.Stuns = append(out.Stuns, st.stun)
+		}
+	}
 	for _, o := range b.allObjects[done.objects:] {
 		out.Objects = append(out.Objects, o.row)
 	}
-	*done = timelinePublished{len(b.hits), len(b.casts), len(b.abilityCasts), len(b.purchases), len(b.allObjects), len(b.melees), len(b.parries)}
+	*done = timelinePublished{len(b.hits), len(b.casts), len(b.abilityCasts), len(b.purchases), len(b.allObjects), len(b.melees), len(b.parries), len(b.stuns)}
 	return out
 }
 
