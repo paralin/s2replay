@@ -34,6 +34,16 @@ type field struct {
 	decoder        fieldDecoder
 	baseDecoder    fieldDecoder
 	childDecoder   fieldDecoder
+	// handle and childHandle report that decoder and childDecoder read an
+	// entity handle, a varint of index | serial<<14.
+	handle      bool
+	childHandle bool
+}
+
+// isEntityHandle reports whether values of type t name an entity by handle.
+// A fixed8 encoding narrows the value below a handle's width.
+func isEntityHandle(t *fieldType, encoder string) bool {
+	return (t.baseType == "CHandle" || t.baseType == "CEntityHandle") && encoder != "fixed8"
 }
 
 type serializer struct {
@@ -82,6 +92,7 @@ func (f *field) setModel(model int) {
 	switch model {
 	case fieldModelFixedArray:
 		f.decoder = findFieldDecoder(f)
+		f.handle = isEntityHandle(f.fieldType, f.encoder)
 	case fieldModelFixedTable:
 		f.baseDecoder = boolDecoder
 	case fieldModelVariableArray:
@@ -91,6 +102,7 @@ func (f *field) setModel(model int) {
 			child.varType = f.fieldType.genericType.baseType
 			child.fieldType = f.fieldType.genericType
 			f.childDecoder = findFieldDecoder(&child)
+			f.childHandle = isEntityHandle(child.fieldType, child.encoder)
 		} else {
 			f.childDecoder = uintDecoder
 		}
@@ -98,6 +110,7 @@ func (f *field) setModel(model int) {
 		f.baseDecoder = uintDecoder
 	case fieldModelSimple:
 		f.decoder = findFieldDecoder(f)
+		f.handle = isEntityHandle(f.fieldType, f.encoder)
 	}
 }
 
@@ -163,39 +176,41 @@ func (f *field) nameByPath(fp fieldPath, pos int) []string {
 	return parts
 }
 
-func (s *serializer) decoderByPath(fp fieldPath, pos int) fieldDecoder {
+// decoderByPath returns the decoder for the value at fp, and whether that
+// value is an entity handle. Counts and presence flags are never handles.
+func (s *serializer) decoderByPath(fp fieldPath, pos int) (fieldDecoder, bool) {
 	if pos > fp.last || fp.path[pos] < 0 || fp.path[pos] >= len(s.fields) {
-		return nil
+		return nil, false
 	}
 	return s.fields[fp.path[pos]].decoderByPath(fp, pos+1)
 }
 
-func (f *field) decoderByPath(fp fieldPath, pos int) fieldDecoder {
+func (f *field) decoderByPath(fp fieldPath, pos int) (fieldDecoder, bool) {
 	switch f.model {
 	case fieldModelFixedArray:
-		return f.decoder
+		return f.decoder, f.handle
 	case fieldModelFixedTable:
 		if fp.last == pos-1 {
-			return f.baseDecoder
+			return f.baseDecoder, false
 		}
 		if f.serializer != nil {
-			if d := f.serializer.decoderByPath(fp, pos); d != nil {
-				return d
+			if d, handle := f.serializer.decoderByPath(fp, pos); d != nil {
+				return d, handle
 			}
 		}
-		return f.baseDecoder
+		return f.baseDecoder, false
 	case fieldModelVariableArray:
 		if fp.last == pos {
-			return f.childDecoder
+			return f.childDecoder, f.childHandle
 		}
-		return f.baseDecoder
+		return f.baseDecoder, false
 	case fieldModelVariableTable:
 		if fp.last >= pos+1 && f.serializer != nil {
 			return f.serializer.decoderByPath(fp, pos+1)
 		}
-		return f.baseDecoder
+		return f.baseDecoder, false
 	}
-	return f.decoder
+	return f.decoder, f.handle
 }
 
 func (s *serializer) findPath(parts []string, fp *fieldPath, pos int) bool {
