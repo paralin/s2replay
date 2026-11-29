@@ -55,6 +55,25 @@ message MatchTimeline {
   // Stuns lists every span a hero was stunned, in order of its start. A
   // stunned hero can neither act nor parry.
   repeated TimelineStun stuns = 17;
+  // Projectiles lists every thrown or fired ability's projectile a hero
+  // launched, in order of first sight, with its path.
+  repeated TimelineProjectile projectiles = 18;
+}
+
+// TimelineProjectile is one projectile a hero launched, from first sight to
+// last, sampled eight times a second.
+message TimelineProjectile {
+  // Player is the launching player's index.
+  uint32 player = 1;
+  // ClassName is the projectile entity's class, such as CCitadelProjectile or
+  // a hero's CProjectile_ class.
+  string class_name = 2;
+  // Seconds is the game time of each sample, and X, Y and Z the position in
+  // world units at it.
+  repeated double seconds = 3;
+  repeated float x = 4;
+  repeated float y = 5;
+  repeated float z = 6;
 }
 
 // TimelineStun is one span a hero was stunned.

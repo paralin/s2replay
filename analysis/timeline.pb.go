@@ -226,6 +226,9 @@ type MatchTimeline struct {
 	// Stuns lists every span a hero was stunned, in order of its start. A
 	// stunned hero can neither act nor parry.
 	Stuns []*TimelineStun `protobuf:"bytes,17,rep,name=stuns,proto3" json:"stuns,omitempty"`
+	// Projectiles lists every thrown or fired ability's projectile a hero
+	// launched, in order of first sight, with its path.
+	Projectiles []*TimelineProjectile `protobuf:"bytes,18,rep,name=projectiles,proto3" json:"projectiles,omitempty"`
 }
 
 func (x *MatchTimeline) Reset() {
@@ -349,6 +352,78 @@ func (x *MatchTimeline) GetParries() []*TimelineParry {
 func (x *MatchTimeline) GetStuns() []*TimelineStun {
 	if x != nil {
 		return x.Stuns
+	}
+	return nil
+}
+
+func (x *MatchTimeline) GetProjectiles() []*TimelineProjectile {
+	if x != nil {
+		return x.Projectiles
+	}
+	return nil
+}
+
+// TimelineProjectile is one projectile a hero launched, from first sight to
+// last, sampled eight times a second.
+type TimelineProjectile struct {
+	unknownFields []byte
+	// Player is the launching player's index.
+	Player uint32 `protobuf:"varint,1,opt,name=player,proto3" json:"player,omitempty"`
+	// ClassName is the projectile entity's class, such as CCitadelProjectile or
+	// a hero's CProjectile_ class.
+	ClassName string `protobuf:"bytes,2,opt,name=class_name,json=className,proto3" json:"className,omitempty"`
+	// Seconds is the game time of each sample, and X, Y and Z the position in
+	// world units at it.
+	Seconds []float64 `protobuf:"fixed64,3,rep,packed,name=seconds,proto3" json:"seconds,omitempty"`
+	X       []float32 `protobuf:"fixed32,4,rep,packed,name=x,proto3" json:"x,omitempty"`
+	Y       []float32 `protobuf:"fixed32,5,rep,packed,name=y,proto3" json:"y,omitempty"`
+	Z       []float32 `protobuf:"fixed32,6,rep,packed,name=z,proto3" json:"z,omitempty"`
+}
+
+func (x *TimelineProjectile) Reset() {
+	*x = TimelineProjectile{}
+}
+
+func (*TimelineProjectile) ProtoMessage() {}
+
+func (x *TimelineProjectile) GetPlayer() uint32 {
+	if x != nil {
+		return x.Player
+	}
+	return 0
+}
+
+func (x *TimelineProjectile) GetClassName() string {
+	if x != nil {
+		return x.ClassName
+	}
+	return ""
+}
+
+func (x *TimelineProjectile) GetSeconds() []float64 {
+	if x != nil {
+		return x.Seconds
+	}
+	return nil
+}
+
+func (x *TimelineProjectile) GetX() []float32 {
+	if x != nil {
+		return x.X
+	}
+	return nil
+}
+
+func (x *TimelineProjectile) GetY() []float32 {
+	if x != nil {
+		return x.Y
+	}
+	return nil
+}
+
+func (x *TimelineProjectile) GetZ() []float32 {
+	if x != nil {
+		return x.Z
 	}
 	return nil
 }
@@ -1346,6 +1421,12 @@ func (m *MatchTimeline) CloneVT() *MatchTimeline {
 			r.Stuns[k] = v.CloneVT()
 		}
 	}
+	if rhs := m.Projectiles; rhs != nil {
+		r.Projectiles = make([]*TimelineProjectile, len(rhs))
+		for k, v := range rhs {
+			r.Projectiles[k] = v.CloneVT()
+		}
+	}
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = slices.Clone(m.unknownFields)
 	}
@@ -1353,6 +1434,35 @@ func (m *MatchTimeline) CloneVT() *MatchTimeline {
 }
 
 func (m *MatchTimeline) CloneMessageVT() protobuf_go_lite.CloneMessage {
+	return m.CloneVT()
+}
+
+func (m *TimelineProjectile) CloneVT() *TimelineProjectile {
+	if m == nil {
+		return (*TimelineProjectile)(nil)
+	}
+	r := new(TimelineProjectile)
+	r.Player = m.Player
+	r.ClassName = m.ClassName
+	if rhs := m.Seconds; rhs != nil {
+		r.Seconds = slices.Clone(rhs)
+	}
+	if rhs := m.X; rhs != nil {
+		r.X = slices.Clone(rhs)
+	}
+	if rhs := m.Y; rhs != nil {
+		r.Y = slices.Clone(rhs)
+	}
+	if rhs := m.Z; rhs != nil {
+		r.Z = slices.Clone(rhs)
+	}
+	if len(m.unknownFields) > 0 {
+		r.unknownFields = slices.Clone(m.unknownFields)
+	}
+	return r
+}
+
+func (m *TimelineProjectile) CloneMessageVT() protobuf_go_lite.CloneMessage {
 	return m.CloneVT()
 }
 
@@ -1919,11 +2029,87 @@ func (this *MatchTimeline) EqualVT(that *MatchTimeline) bool {
 			}
 		}
 	}
+	if len(this.Projectiles) != len(that.Projectiles) {
+		return false
+	}
+	for i, vx := range this.Projectiles {
+		vy := that.Projectiles[i]
+		if p, q := vx, vy; p != q {
+			if p == nil {
+				p = &TimelineProjectile{}
+			}
+			if q == nil {
+				q = &TimelineProjectile{}
+			}
+			if !p.EqualVT(q) {
+				return false
+			}
+		}
+	}
 	return string(this.unknownFields) == string(that.unknownFields)
 }
 
 func (this *MatchTimeline) EqualMessageVT(thatMsg any) bool {
 	that, ok := thatMsg.(*MatchTimeline)
+	if !ok {
+		return false
+	}
+	return this.EqualVT(that)
+}
+
+func (this *TimelineProjectile) EqualVT(that *TimelineProjectile) bool {
+	if this == that {
+		return true
+	} else if this == nil || that == nil {
+		return false
+	}
+	if this.Player != that.Player {
+		return false
+	}
+	if this.ClassName != that.ClassName {
+		return false
+	}
+	if len(this.Seconds) != len(that.Seconds) {
+		return false
+	}
+	for i, vx := range this.Seconds {
+		vy := that.Seconds[i]
+		if vx != vy {
+			return false
+		}
+	}
+	if len(this.X) != len(that.X) {
+		return false
+	}
+	for i, vx := range this.X {
+		vy := that.X[i]
+		if vx != vy {
+			return false
+		}
+	}
+	if len(this.Y) != len(that.Y) {
+		return false
+	}
+	for i, vx := range this.Y {
+		vy := that.Y[i]
+		if vx != vy {
+			return false
+		}
+	}
+	if len(this.Z) != len(that.Z) {
+		return false
+	}
+	for i, vx := range this.Z {
+		vy := that.Z[i]
+		if vx != vy {
+			return false
+		}
+	}
+	return string(this.unknownFields) == string(that.unknownFields)
+}
+
+func (this *TimelineProjectile) EqualMessageVT(thatMsg any) bool {
+	that, ok := thatMsg.(*TimelineProjectile)
 	if !ok {
 		return false
 	}
@@ -2865,6 +3051,17 @@ func (x *MatchTimeline) MarshalProtoJSON(s *json.MarshalState) {
 		}
 		s.WriteArrayEnd()
 	}
+	if len(x.Projectiles) > 0 || s.HasField("projectiles") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("projectiles")
+		s.WriteArrayStart()
+		var wroteElement bool
+		for _, element := range x.Projectiles {
+			s.WriteMoreIf(&wroteElement)
+			element.MarshalProtoJSON(s.WithField("projectiles"))
+		}
+		s.WriteArrayEnd()
+	}
 	s.WriteObjectEnd()
 }
 
@@ -3113,12 +3310,128 @@ func (x *MatchTimeline) UnmarshalProtoJSON(s *json.UnmarshalState) {
 				}
 				x.Stuns = append(x.Stuns, v)
 			})
+		case "projectiles":
+			s.AddField("projectiles")
+			if s.ReadNil() {
+				x.Projectiles = nil
+				return
+			}
+			s.ReadArray(func() {
+				if s.ReadNil() {
+					x.Projectiles = append(x.Projectiles, nil)
+					return
+				}
+				v := &TimelineProjectile{}
+				v.UnmarshalProtoJSON(s.WithField("projectiles", false))
+				if s.Err() != nil {
+					return
+				}
+				x.Projectiles = append(x.Projectiles, v)
+			})
 		}
 	})
 }
 
 // UnmarshalJSON unmarshals the MatchTimeline from JSON.
 func (x *MatchTimeline) UnmarshalJSON(b []byte) error {
+	return json.DefaultUnmarshalerConfig.Unmarshal(b, x)
+}
+
+// MarshalProtoJSON marshals the TimelineProjectile message to JSON.
+func (x *TimelineProjectile) MarshalProtoJSON(s *json.MarshalState) {
+	if x == nil {
+		s.WriteNil()
+		return
+	}
+	s.WriteObjectStart()
+	var wroteField bool
+	if x.Player != 0 || s.HasField("player") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("player")
+		s.WriteUint32(x.Player)
+	}
+	if x.ClassName != "" || s.HasField("className") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("className")
+		s.WriteString(x.ClassName)
+	}
+	if len(x.Seconds) > 0 || s.HasField("seconds") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("seconds")
+		s.WriteFloat64Array(x.Seconds)
+	}
+	if len(x.X) > 0 || s.HasField("x") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("x")
+		s.WriteFloat32Array(x.X)
+	}
+	if len(x.Y) > 0 || s.HasField("y") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("y")
+		s.WriteFloat32Array(x.Y)
+	}
+	if len(x.Z) > 0 || s.HasField("z") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("z")
+		s.WriteFloat32Array(x.Z)
+	}
+	s.WriteObjectEnd()
+}
+
+// MarshalJSON marshals the TimelineProjectile to JSON.
+func (x *TimelineProjectile) MarshalJSON() ([]byte, error) {
+	return json.DefaultMarshalerConfig.Marshal(x)
+}
+
+// UnmarshalProtoJSON unmarshals the TimelineProjectile message from JSON.
+func (x *TimelineProjectile) UnmarshalProtoJSON(s *json.UnmarshalState) {
+	if s.ReadNil() {
+		return
+	}
+	s.ReadObject(func(key string) {
+		switch key {
+		default:
+			s.Skip() // ignore unknown field
+		case "player":
+			s.AddField("player")
+			x.Player = s.ReadUint32()
+		case "class_name", "className":
+			s.AddField("class_name")
+			x.ClassName = s.ReadString()
+		case "seconds":
+			s.AddField("seconds")
+			if s.ReadNil() {
+				x.Seconds = nil
+				return
+			}
+			x.Seconds = s.ReadFloat64Array()
+		case "x":
+			s.AddField("x")
+			if s.ReadNil() {
+				x.X = nil
+				return
+			}
+			x.X = s.ReadFloat32Array()
+		case "y":
+			s.AddField("y")
+			if s.ReadNil() {
+				x.Y = nil
+				return
+			}
+			x.Y = s.ReadFloat32Array()
+		case "z":
+			s.AddField("z")
+			if s.ReadNil() {
+				x.Z = nil
+				return
+			}
+			x.Z = s.ReadFloat32Array()
+		}
+	})
+}
+
+// UnmarshalJSON unmarshals the TimelineProjectile from JSON.
+func (x *TimelineProjectile) UnmarshalJSON(b []byte) error {
 	return json.DefaultUnmarshalerConfig.Unmarshal(b, x)
 }
 
@@ -4382,6 +4695,20 @@ func (m *MatchTimeline) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
+	if len(m.Projectiles) > 0 {
+		for iNdEx := len(m.Projectiles) - 1; iNdEx >= 0; iNdEx-- {
+			size, err := m.Projectiles[iNdEx].MarshalToSizedBufferVT(dAtA[:i])
+			if err != nil {
+				return 0, err
+			}
+			i -= size
+			i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(size))
+			i--
+			dAtA[i] = 0x1
+			i--
+			dAtA[i] = 0x92
+		}
+	}
 	if len(m.Stuns) > 0 {
 		for iNdEx := len(m.Stuns) - 1; iNdEx >= 0; iNdEx-- {
 			size, err := m.Stuns[iNdEx].MarshalToSizedBufferVT(dAtA[:i])
@@ -4558,6 +4885,91 @@ func (m *MatchTimeline) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		binary.LittleEndian.PutUint64(dAtA[i:], uint64(math.Float64bits(float64(m.DurationSeconds))))
 		i--
 		dAtA[i] = 0x9
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *TimelineProjectile) MarshalVT() (dAtA []byte, err error) {
+	if m == nil {
+		return nil, nil
+	}
+	size := m.SizeVT()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBufferVT(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *TimelineProjectile) MarshalToVT(dAtA []byte) (int, error) {
+	size := m.SizeVT()
+	return m.MarshalToSizedBufferVT(dAtA[:size])
+}
+
+func (m *TimelineProjectile) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
+	if m == nil {
+		return 0, nil
+	}
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.unknownFields != nil {
+		i -= len(m.unknownFields)
+		copy(dAtA[i:], m.unknownFields)
+	}
+	if len(m.Z) > 0 {
+		for iNdEx := len(m.Z) - 1; iNdEx >= 0; iNdEx-- {
+			f1 := math.Float32bits(float32(m.Z[iNdEx]))
+			i -= 4
+			binary.LittleEndian.PutUint32(dAtA[i:], uint32(f1))
+		}
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(len(m.Z)*4))
+		i--
+		dAtA[i] = 0x32
+	}
+	if len(m.Y) > 0 {
+		for iNdEx := len(m.Y) - 1; iNdEx >= 0; iNdEx-- {
+			f2 := math.Float32bits(float32(m.Y[iNdEx]))
+			i -= 4
+			binary.LittleEndian.PutUint32(dAtA[i:], uint32(f2))
+		}
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(len(m.Y)*4))
+		i--
+		dAtA[i] = 0x2a
+	}
+	if len(m.X) > 0 {
+		for iNdEx := len(m.X) - 1; iNdEx >= 0; iNdEx-- {
+			f3 := math.Float32bits(float32(m.X[iNdEx]))
+			i -= 4
+			binary.LittleEndian.PutUint32(dAtA[i:], uint32(f3))
+		}
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(len(m.X)*4))
+		i--
+		dAtA[i] = 0x22
+	}
+	if len(m.Seconds) > 0 {
+		for iNdEx := len(m.Seconds) - 1; iNdEx >= 0; iNdEx-- {
+			f4 := math.Float64bits(float64(m.Seconds[iNdEx]))
+			i -= 8
+			binary.LittleEndian.PutUint64(dAtA[i:], uint64(f4))
+		}
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(len(m.Seconds)*8))
+		i--
+		dAtA[i] = 0x1a
+	}
+	if len(m.ClassName) > 0 {
+		i -= len(m.ClassName)
+		copy(dAtA[i:], m.ClassName)
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(len(m.ClassName)))
+		i--
+		dAtA[i] = 0x12
+	}
+	if m.Player != 0 {
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(m.Player))
+		i--
+		dAtA[i] = 0x8
 	}
 	return len(dAtA) - i, nil
 }
@@ -5867,6 +6279,41 @@ func (m *MatchTimeline) SizeVT() (n int) {
 			n += 2 + l + protobuf_go_lite.SizeOfVarint(uint64(l))
 		}
 	}
+	if len(m.Projectiles) > 0 {
+		for _, e := range m.Projectiles {
+			l = e.SizeVT()
+			n += 2 + l + protobuf_go_lite.SizeOfVarint(uint64(l))
+		}
+	}
+	n += len(m.unknownFields)
+	return n
+}
+
+func (m *TimelineProjectile) SizeVT() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.Player != 0 {
+		n += 1 + protobuf_go_lite.SizeOfVarint(uint64(m.Player))
+	}
+	l = len(m.ClassName)
+	if l > 0 {
+		n += 1 + l + protobuf_go_lite.SizeOfVarint(uint64(l))
+	}
+	if len(m.Seconds) > 0 {
+		n += 1 + protobuf_go_lite.SizeOfVarint(uint64(len(m.Seconds)*8)) + len(m.Seconds)*8
+	}
+	if len(m.X) > 0 {
+		n += 1 + protobuf_go_lite.SizeOfVarint(uint64(len(m.X)*4)) + len(m.X)*4
+	}
+	if len(m.Y) > 0 {
+		n += 1 + protobuf_go_lite.SizeOfVarint(uint64(len(m.Y)*4)) + len(m.Y)*4
+	}
+	if len(m.Z) > 0 {
+		n += 1 + protobuf_go_lite.SizeOfVarint(uint64(len(m.Z)*4)) + len(m.Z)*4
+	}
 	n += len(m.unknownFields)
 	return n
 }
@@ -6564,11 +7011,105 @@ func (x *MatchTimeline) MarshalProtoText() string {
 		}
 		sb.WriteString("]")
 	}
+	if len(x.Projectiles) > 0 {
+		if sb.Len() > 15 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("projectiles: [")
+		for i, v := range x.Projectiles {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			if v == nil {
+				sb.WriteString((&TimelineProjectile{}).MarshalProtoText())
+			} else {
+				sb.WriteString(v.MarshalProtoText())
+			}
+		}
+		sb.WriteString("]")
+	}
 	sb.WriteString("}")
 	return sb.String()
 }
 
 func (x *MatchTimeline) String() string {
+	return x.MarshalProtoText()
+}
+
+func (x *TimelineProjectile) MarshalProtoText() string {
+	var sb strings.Builder
+	sb.WriteString("TimelineProjectile {")
+	if x.Player != 0 {
+		if sb.Len() > 20 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("player: ")
+		sb.WriteString(strconv.FormatUint(uint64(x.Player), 10))
+	}
+	if x.ClassName != "" {
+		if sb.Len() > 20 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("class_name: ")
+		sb.WriteString(strconv.Quote(x.ClassName))
+	}
+	if len(x.Seconds) > 0 {
+		if sb.Len() > 20 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("seconds: [")
+		for i, v := range x.Seconds {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			sb.WriteString(strconv.FormatFloat(v, 'g', -1, 64))
+		}
+		sb.WriteString("]")
+	}
+	if len(x.X) > 0 {
+		if sb.Len() > 20 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("x: [")
+		for i, v := range x.X {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			sb.WriteString(strconv.FormatFloat(float64(v), 'g', -1, 32))
+		}
+		sb.WriteString("]")
+	}
+	if len(x.Y) > 0 {
+		if sb.Len() > 20 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("y: [")
+		for i, v := range x.Y {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			sb.WriteString(strconv.FormatFloat(float64(v), 'g', -1, 32))
+		}
+		sb.WriteString("]")
+	}
+	if len(x.Z) > 0 {
+		if sb.Len() > 20 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("z: [")
+		for i, v := range x.Z {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			sb.WriteString(strconv.FormatFloat(float64(v), 'g', -1, 32))
+		}
+		sb.WriteString("]")
+	}
+	sb.WriteString("}")
+	return sb.String()
+}
+
+func (x *TimelineProjectile) String() string {
 	return x.MarshalProtoText()
 }
 
@@ -7871,6 +8412,298 @@ func (m *MatchTimeline) UnmarshalVT(dAtA []byte) error {
 				return err
 			}
 			iNdEx = postIndex
+		case 18:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Projectiles", wireType)
+			}
+			var msglen int
+			var _v uint64
+			_v, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+			msglen = int(_v)
+			if err != nil {
+				return err
+			}
+			if msglen < 0 {
+				return protobuf_go_lite.ErrInvalidLength
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return protobuf_go_lite.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.Projectiles = append(m.Projectiles, &TimelineProjectile{})
+			if err := m.Projectiles[len(m.Projectiles)-1].UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := protobuf_go_lite.Skip(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return protobuf_go_lite.ErrInvalidLength
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.unknownFields = append(m.unknownFields, dAtA[iNdEx:iNdEx+skippy]...)
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+
+func (m *TimelineProjectile) UnmarshalVT(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	var err error
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		wire, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+		if err != nil {
+			return err
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: TimelineProjectile: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: TimelineProjectile: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Player", wireType)
+			}
+			m.Player = 0
+			m.Player, iNdEx, err = protobuf_go_lite.DecodeVarintUint32(dAtA, iNdEx)
+			if err != nil {
+				return err
+			}
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field ClassName", wireType)
+			}
+			var stringLen uint64
+			stringLen, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+			if err != nil {
+				return err
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return protobuf_go_lite.ErrInvalidLength
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return protobuf_go_lite.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.ClassName = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 3:
+			if wireType == 1 {
+				var v uint64
+				var _v64 uint64
+				_v64, iNdEx, err = protobuf_go_lite.DecodeFixed64(dAtA, iNdEx)
+				if err != nil {
+					return err
+				}
+				v = uint64(_v64)
+				v2 := float64(math.Float64frombits(v))
+				m.Seconds = append(m.Seconds, v2)
+			} else if wireType == 2 {
+				var packedLen int
+				var _v uint64
+				_v, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+				packedLen = int(_v)
+				if err != nil {
+					return err
+				}
+				if packedLen < 0 {
+					return protobuf_go_lite.ErrInvalidLength
+				}
+				postIndex := iNdEx + packedLen
+				if postIndex < 0 {
+					return protobuf_go_lite.ErrInvalidLength
+				}
+				if postIndex > l {
+					return io.ErrUnexpectedEOF
+				}
+				var elementCount int
+				elementCount = packedLen / 8
+				if elementCount != 0 && len(m.Seconds) == 0 {
+					m.Seconds = make([]float64, 0, elementCount)
+				}
+				for iNdEx < postIndex {
+					var v uint64
+					var _v64 uint64
+					_v64, iNdEx, err = protobuf_go_lite.DecodeFixed64(dAtA, iNdEx)
+					if err != nil {
+						return err
+					}
+					v = uint64(_v64)
+					v2 := float64(math.Float64frombits(v))
+					m.Seconds = append(m.Seconds, v2)
+				}
+			} else {
+				return fmt.Errorf("proto: wrong wireType = %d for field Seconds", wireType)
+			}
+		case 4:
+			if wireType == 5 {
+				var v uint32
+				var _v32 uint32
+				_v32, iNdEx, err = protobuf_go_lite.DecodeFixed32(dAtA, iNdEx)
+				if err != nil {
+					return err
+				}
+				v = uint32(_v32)
+				v2 := float32(math.Float32frombits(v))
+				m.X = append(m.X, v2)
+			} else if wireType == 2 {
+				var packedLen int
+				var _v uint64
+				_v, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+				packedLen = int(_v)
+				if err != nil {
+					return err
+				}
+				if packedLen < 0 {
+					return protobuf_go_lite.ErrInvalidLength
+				}
+				postIndex := iNdEx + packedLen
+				if postIndex < 0 {
+					return protobuf_go_lite.ErrInvalidLength
+				}
+				if postIndex > l {
+					return io.ErrUnexpectedEOF
+				}
+				var elementCount int
+				elementCount = packedLen / 4
+				if elementCount != 0 && len(m.X) == 0 {
+					m.X = make([]float32, 0, elementCount)
+				}
+				for iNdEx < postIndex {
+					var v uint32
+					var _v32 uint32
+					_v32, iNdEx, err = protobuf_go_lite.DecodeFixed32(dAtA, iNdEx)
+					if err != nil {
+						return err
+					}
+					v = uint32(_v32)
+					v2 := float32(math.Float32frombits(v))
+					m.X = append(m.X, v2)
+				}
+			} else {
+				return fmt.Errorf("proto: wrong wireType = %d for field X", wireType)
+			}
+		case 5:
+			if wireType == 5 {
+				var v uint32
+				var _v32 uint32
+				_v32, iNdEx, err = protobuf_go_lite.DecodeFixed32(dAtA, iNdEx)
+				if err != nil {
+					return err
+				}
+				v = uint32(_v32)
+				v2 := float32(math.Float32frombits(v))
+				m.Y = append(m.Y, v2)
+			} else if wireType == 2 {
+				var packedLen int
+				var _v uint64
+				_v, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+				packedLen = int(_v)
+				if err != nil {
+					return err
+				}
+				if packedLen < 0 {
+					return protobuf_go_lite.ErrInvalidLength
+				}
+				postIndex := iNdEx + packedLen
+				if postIndex < 0 {
+					return protobuf_go_lite.ErrInvalidLength
+				}
+				if postIndex > l {
+					return io.ErrUnexpectedEOF
+				}
+				var elementCount int
+				elementCount = packedLen / 4
+				if elementCount != 0 && len(m.Y) == 0 {
+					m.Y = make([]float32, 0, elementCount)
+				}
+				for iNdEx < postIndex {
+					var v uint32
+					var _v32 uint32
+					_v32, iNdEx, err = protobuf_go_lite.DecodeFixed32(dAtA, iNdEx)
+					if err != nil {
+						return err
+					}
+					v = uint32(_v32)
+					v2 := float32(math.Float32frombits(v))
+					m.Y = append(m.Y, v2)
+				}
+			} else {
+				return fmt.Errorf("proto: wrong wireType = %d for field Y", wireType)
+			}
+		case 6:
+			if wireType == 5 {
+				var v uint32
+				var _v32 uint32
+				_v32, iNdEx, err = protobuf_go_lite.DecodeFixed32(dAtA, iNdEx)
+				if err != nil {
+					return err
+				}
+				v = uint32(_v32)
+				v2 := float32(math.Float32frombits(v))
+				m.Z = append(m.Z, v2)
+			} else if wireType == 2 {
+				var packedLen int
+				var _v uint64
+				_v, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+				packedLen = int(_v)
+				if err != nil {
+					return err
+				}
+				if packedLen < 0 {
+					return protobuf_go_lite.ErrInvalidLength
+				}
+				postIndex := iNdEx + packedLen
+				if postIndex < 0 {
+					return protobuf_go_lite.ErrInvalidLength
+				}
+				if postIndex > l {
+					return io.ErrUnexpectedEOF
+				}
+				var elementCount int
+				elementCount = packedLen / 4
+				if elementCount != 0 && len(m.Z) == 0 {
+					m.Z = make([]float32, 0, elementCount)
+				}
+				for iNdEx < postIndex {
+					var v uint32
+					var _v32 uint32
+					_v32, iNdEx, err = protobuf_go_lite.DecodeFixed32(dAtA, iNdEx)
+					if err != nil {
+						return err
+					}
+					v = uint32(_v32)
+					v2 := float32(math.Float32frombits(v))
+					m.Z = append(m.Z, v2)
+				}
+			} else {
+				return fmt.Errorf("proto: wrong wireType = %d for field Z", wireType)
+			}
 		default:
 			iNdEx = preIndex
 			skippy, err := protobuf_go_lite.Skip(dAtA[iNdEx:])

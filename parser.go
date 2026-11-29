@@ -70,6 +70,8 @@ type Parser struct {
 	castLastSeen map[entityEpoch]float32
 	// trooperLastSample remembers the tick of each trooper's last sample.
 	trooperLastSample map[entityEpoch]uint32
+	// projectileLastSample remembers the tick of each projectile's last sample.
+	projectileLastSample map[entityEpoch]uint32
 	// jumpLastSeen retains observed jump state for each entity generation.
 	jumpLastSeen map[entityEpoch]jumpState
 	// stopped makes the next Next call report io.EOF once set.
@@ -170,6 +172,7 @@ func NewParserFromReader(ctx context.Context, src io.Reader) (*Parser, error) {
 		chargeLastSeen:       make(map[entityEpoch]int32),
 		castLastSeen:         make(map[entityEpoch]float32),
 		trooperLastSample:    make(map[entityEpoch]uint32),
+		projectileLastSample: make(map[entityEpoch]uint32),
 		jumpLastSeen:         make(map[entityEpoch]jumpState),
 		stringTables:         newStringTables(),
 		entityStateErrors:    make(map[string]int),

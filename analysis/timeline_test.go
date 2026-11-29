@@ -5,6 +5,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/paralin/s2replay"
@@ -115,6 +116,20 @@ func TestMatchTimelineMatchesPostMatch(t *testing.T) {
 		}
 	}
 	t.Logf("%d stuns", len(tl.GetStuns()))
+
+	// Heroes launch projectiles, each with a path in time order.
+	if len(tl.GetProjectiles()) == 0 {
+		t.Fatal("no hero launched a projectile")
+	}
+	flown := 0
+	for _, pr := range tl.GetProjectiles() {
+		s := pr.GetSeconds()
+		if len(s) == 0 || len(pr.GetX()) != len(s) || !slices.IsSorted(s) {
+			t.Fatalf("projectile %s of player %d has %d samples, %d x", pr.GetClassName(), pr.GetPlayer(), len(s), len(pr.GetX()))
+		}
+		flown += len(s)
+	}
+	t.Logf("%d projectiles, %d samples", len(tl.GetProjectiles()), flown)
 	if tl.GetWinningTeam() != post.WinningTeam+entityTeamOffset {
 		t.Fatalf("winning team %d, post-match %d", tl.GetWinningTeam(), post.WinningTeam)
 	}

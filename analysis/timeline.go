@@ -190,6 +190,10 @@ type timelineBuilder struct {
 	melees    []timelineMelee
 	parries   []timelineParry
 	stuns     []timelineStun
+	// projectiles holds the projectiles until the player list is final, and
+	// flying finds each one in flight by its entity incarnation.
+	projectiles []timelineProjectile
+	flying      map[[2]int32]*TimelineProjectile
 	fighting  map[int32]*fightWatch
 	fightTick uint32
 	// published counts the events of each kind, and the objects, that out
@@ -199,7 +203,7 @@ type timelineBuilder struct {
 
 // timelinePublished counts the records already resolved into the output.
 type timelinePublished struct {
-	hits, casts, abilityCasts, purchases, objects, melees, parries, stuns int
+	hits, casts, abilityCasts, purchases, objects, melees, parries, stuns, projectiles int
 }
 
 // timelinePlayer is a controller and its hero's latest state.
@@ -267,6 +271,11 @@ type timelineParry struct {
 type timelineStun struct {
 	player *timelinePlayer
 	stun   *TimelineStun
+}
+
+type timelineProjectile struct {
+	player     *timelinePlayer
+	projectile *TimelineProjectile
 }
 
 // fightWatch is one hero's melee or parry ability entity. The replay shows
@@ -346,6 +355,8 @@ func (b *timelineBuilder) accept(ev s2replay.Event) {
 		b.acceptAbilityCast(t, ev.Entity, ev.AbilityCast)
 	case s2replay.EventTrooperSample:
 		b.acceptTrooper(t, ev.EntitySample)
+	case s2replay.EventProjectileSample:
+		b.acceptProjectile(t, ev.EntitySample)
 	case s2replay.EventPurchase:
 		b.acceptPurchase(t, ev.Purchase)
 	case s2replay.EventObjective:
@@ -513,6 +524,34 @@ func (b *timelineBuilder) readStuns(t float64) {
 			pl.stun = nil
 		}
 	}
+}
+
+// acceptProjectile records a projectile's position, opening its record on
+// first sight when a hero's pawn owns it; a projectile no hero owns, such as
+// a trooper's, is left out.
+func (b *timelineBuilder) acceptProjectile(t float64, s *s2replay.EntitySample) {
+	// The projectile's record, opened on first sight.
+	if s == nil || !s.HasPosition {
+		return
+	}
+	key := [2]int32{s.Entity, s.EntitySerial}
+	p := b.flying[key]
+	if p == nil {
+		pl := b.byPawn[s.OwnerEntity]
+		if !s.HasOwnerEntity || pl == nil {
+			return
+		}
+		if b.flying == nil {
+			b.flying = make(map[[2]int32]*TimelineProjectile)
+		}
+		p = &TimelineProjectile{ClassName: s.ClassName}
+		b.flying[key] = p
+		b.projectiles = append(b.projectiles, timelineProjectile{pl, p})
+	}
+
+	// Its place now.
+	p.Seconds = append(p.Seconds, t)
+	p.X, p.Y, p.Z = append(p.X, s.PositionX), append(p.Y, s.PositionY), append(p.Z, s.PositionZ)
 }
 
 // acceptTrooper records a lane trooper's position.
@@ -790,7 +829,7 @@ func (b *timelineBuilder) publish() *MatchTimeline {
 	if !slices.Equal(players, out.Players) {
 		out.Players = players
 		out.Hits, out.Casts, out.AbilityCasts, out.Purchases = nil, nil, nil, nil
-		out.Melees, out.Parries, out.Stuns = nil, nil, nil
+		out.Melees, out.Parries, out.Stuns, out.Projectiles = nil, nil, nil, nil
 		*done = timelinePublished{objects: done.objects}
 	}
 
@@ -837,10 +876,16 @@ func (b *timelineBuilder) publish() *MatchTimeline {
 			out.Stuns = append(out.Stuns, st.stun)
 		}
 	}
+	for _, pr := range b.projectiles[done.projectiles:] {
+		if pr.player.kept() {
+			pr.projectile.Player = pr.player.index
+			out.Projectiles = append(out.Projectiles, pr.projectile)
+		}
+	}
 	for _, o := range b.allObjects[done.objects:] {
 		out.Objects = append(out.Objects, o.row)
 	}
-	*done = timelinePublished{len(b.hits), len(b.casts), len(b.abilityCasts), len(b.purchases), len(b.allObjects), len(b.melees), len(b.parries), len(b.stuns)}
+	*done = timelinePublished{len(b.hits), len(b.casts), len(b.abilityCasts), len(b.purchases), len(b.allObjects), len(b.melees), len(b.parries), len(b.stuns), len(b.projectiles)}
 	return out
 }
 

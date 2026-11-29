@@ -49,6 +49,10 @@ const (
 	// EventTrooperSample identifies a throttled lane trooper state sample; it
 	// carries an EntitySample.
 	EventTrooperSample EventType = "trooper_sample"
+	// EventProjectileSample identifies a throttled sample of a thrown or fired
+	// ability's projectile in flight; it carries an EntitySample whose owner is
+	// the hero pawn that threw it.
+	EventProjectileSample EventType = "projectile_sample"
 	// EventAbilityCast identifies an ability or item use, observed as a new
 	// cooldown start on the ability entity.
 	EventAbilityCast EventType = "ability_cast"

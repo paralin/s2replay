@@ -1131,6 +1131,10 @@ func (p *Parser) appendEntitySample(tick uint32, e *Entity) {
 		p.appendTrooperSample(tick, e)
 		return
 	}
+	if isProjectileClass(e.class.name) {
+		p.appendProjectileSample(tick, e)
+		return
+	}
 	if !isLikelyHeroClass(e.class.name) {
 		return
 	}
@@ -1176,6 +1180,42 @@ func (p *Parser) appendTrooperSample(tick uint32, e *Entity) {
 	p.trooperLastSample[epoch] = tick
 	p.pendingEvents = append(p.pendingEvents, Event{
 		Type:         EventTrooperSample,
+		Tick:         sample.Tick,
+		GameTime:     sample.GameTime,
+		Entity:       sample.Entity,
+		EntitySerial: sample.EntitySerial,
+		PlayerSlot:   -1,
+		EntitySample: &sample,
+	})
+}
+
+// isProjectileClass reports whether a class is a thrown or fired ability's
+// projectile: the game's own CCitadelProjectile and CCitadelTrackedProjectile,
+// and each hero's CProjectile_ classes. Item classes, whose names can mention
+// projectiles, are routed as items before this is asked.
+func isProjectileClass(name string) bool {
+	return name == "CCitadelProjectile" || name == "CCitadelTrackedProjectile" || strings.HasPrefix(name, "CProjectile_")
+}
+
+// projectileSampleTicks is the minimum tick gap between samples of one
+// projectile: eight samples a second, enough to draw a skillshot's line and
+// a grenade's arc.
+const projectileSampleTicks = 8
+
+// appendProjectileSample emits a throttled position sample for a projectile in
+// flight as a projectile_sample event.
+func (p *Parser) appendProjectileSample(tick uint32, e *Entity) {
+	epoch := entityEpoch{index: e.index, serial: e.serial}
+	if last, ok := p.projectileLastSample[epoch]; ok && tick-last < projectileSampleTicks {
+		return
+	}
+	sample, ok := e.sample(tick, p.clock.GameTime(), p.maxCoord)
+	if !ok || !sample.HasPosition {
+		return
+	}
+	p.projectileLastSample[epoch] = tick
+	p.pendingEvents = append(p.pendingEvents, Event{
+		Type:         EventProjectileSample,
 		Tick:         sample.Tick,
 		GameTime:     sample.GameTime,
 		Entity:       sample.Entity,
