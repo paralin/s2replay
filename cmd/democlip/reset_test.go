@@ -95,3 +95,28 @@ func TestBaselineSlotsKeepClassValuesWithTheirKeys(t *testing.T) {
 		t.Fatal("align modified the source table")
 	}
 }
+
+// TestBaselineSlotsGrowWithNewKeys checks that a later snapshot may add class
+// keys, which take new slots, and may lack keys, whose slots keep the client's
+// value through empty data.
+func TestBaselineSlotsGrowWithNewKeys(t *testing.T) {
+	table := func(items ...*protocol.CDemoStringTablesItemsT) *protocol.CDemoStringTables {
+		return &protocol.CDemoStringTables{Tables: []*protocol.CDemoStringTablesTableT{{
+			TableName: ptr(classBaselineTable), Items: items,
+		}}}
+	}
+	var order baselineOrder
+	order.align(table(&protocol.CDemoStringTablesItemsT{Str: ptr("1"), Data: []byte{1}},
+		&protocol.CDemoStringTablesItemsT{Str: ptr("2"), Data: []byte{2}}))
+	later := table(&protocol.CDemoStringTablesItemsT{Str: ptr("3"), Data: []byte{3}},
+		&protocol.CDemoStringTablesItemsT{Str: ptr("1"), Data: []byte{4}})
+	if !order.align(later) {
+		t.Fatal("a grown key set should be remapped")
+	}
+	items := later.Tables[0].Items
+	if len(items) != 3 || items[0].GetStr() != "1" || items[0].Data[0] != 4 ||
+		items[1].GetStr() != "2" || len(items[1].Data) != 0 ||
+		items[2].GetStr() != "3" || items[2].Data[0] != 3 {
+		t.Fatalf("items = %v", items)
+	}
+}

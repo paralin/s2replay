@@ -10,8 +10,10 @@ const classBaselineTable = "instancebaseline"
 type baselineOrder []string
 
 // align puts the snapshot's baseline data in the output table's order. It
-// reports whether the source used a different order. This experiment supports
-// matching key sets; it cannot remove a key once the client has seen it.
+// reports whether the source used a different order. A key the snapshot lacks
+// keeps its slot with empty data, which leaves the client's value in place; a
+// key the client has not seen takes the next free slot. The client cannot
+// remove a key once it has seen one, so the order only grows.
 func (order *baselineOrder) align(snapshot *protocol.CDemoStringTables) bool {
 	// The first snapshot establishes the order without altering the cut.
 	for i, table := range snapshot.GetTables() {
@@ -28,19 +30,21 @@ func (order *baselineOrder) align(snapshot *protocol.CDemoStringTables) bool {
 		}
 
 		// Match class values by key, not by the source's slot number.
-		if len(items) != len(*order) {
-			panic("splice baseline snapshots have different key sets")
-		}
 		byKey := make(map[string]*protocol.CDemoStringTablesItemsT, len(items))
 		for _, item := range items {
 			byKey[item.GetStr()] = item
 		}
-		aligned := make([]*protocol.CDemoStringTablesItemsT, len(items))
-		changed := false
+		for _, item := range items {
+			if !order.has(item.GetStr()) {
+				*order = append(*order, item.GetStr())
+			}
+		}
+		aligned := make([]*protocol.CDemoStringTablesItemsT, len(*order))
+		changed := len(aligned) != len(items)
 		for j, key := range *order {
 			item, ok := byKey[key]
 			if !ok {
-				panic("splice baseline snapshots have different key sets")
+				item = &protocol.CDemoStringTablesItemsT{Str: ptr(key)}
 			}
 			aligned[j] = item
 			changed = changed || key != items[j].GetStr()
@@ -53,6 +57,16 @@ func (order *baselineOrder) align(snapshot *protocol.CDemoStringTables) bool {
 			snapshot.Tables[i] = &clone
 		}
 		return changed
+	}
+	return false
+}
+
+// has reports whether key already holds a slot.
+func (order baselineOrder) has(key string) bool {
+	for _, k := range order {
+		if k == key {
+			return true
+		}
 	}
 	return false
 }
