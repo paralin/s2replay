@@ -116,11 +116,18 @@ func TestSerialCarryAcrossRecordings(t *testing.T) {
 		t.Fatal("a join onto another recording is not a cross join")
 	}
 	c.open(true)
-	if s := c.create(1095, vol, 574); s != 420 {
-		t.Fatalf("create of 1095 wrote serial %d, want 420", s)
-	}
+	c.match(7, "CNPC_Trooper", 11)
+	c.match(1095, vol, 574)
+	// Entity 7's fields come before 1095's create, so a handle there names
+	// 1095 ahead of it, as a zipline node names the next node.
 	if s := c.create(7, "CNPC_Trooper", 11); s != 11 {
 		t.Fatalf("create of 7 with another class wrote serial %d, want 11", s)
+	}
+	if h := c.handle(handle(1095, 574)); h != handle(1095, 420) {
+		t.Fatalf("forward handle to 1095 is %#x, want %#x", h, handle(1095, 420))
+	}
+	if s := c.create(1095, vol, 574); s != 420 {
+		t.Fatalf("create of 1095 wrote serial %d, want 420", s)
 	}
 	c.prev = nil
 	if h := c.handle(handle(1095, 574)); h != handle(1095, 420) {
@@ -146,6 +153,7 @@ func TestSerialCarryAcrossRecordings(t *testing.T) {
 	}
 	c.segment(a)
 	c.open(true)
+	c.match(1095, vol, 420)
 	if s := c.create(1095, vol, 420); s != 420 {
 		t.Fatalf("back on a wrote serial %d, want 420", s)
 	}
