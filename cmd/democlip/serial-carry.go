@@ -1,0 +1,131 @@
+package main
+
+import (
+	"io"
+
+	s2replay "github.com/paralin/s2replay"
+	"github.com/paralin/s2replay/protocol"
+)
+
+// serialCarry keeps the client's entities across a join of two recordings.
+// The client replaces an entity whose serial changes, and some of its game
+// systems keep the old entity's handle and never drop it: its audio volume
+// list does, and its next lookup of the stale handle crashes. So at a join
+// onto another recording, each entity in the opening frame whose index and
+// class match an entity the output has live keeps the live serial, in its
+// create and in every handle field that names it, and the client updates it
+// in place. An entity whose class differs keeps its own serial and is
+// replaced. A carry holds for the rest of the output, so a later join back
+// into the same recording writes the same serial.
+type serialCarry struct {
+	rw *s2replay.EntityRewriter
+	// src is the recording being written.
+	src *demo
+	// live is each entity the output has created and not deleted.
+	live map[int32]liveEntity
+	// prev is the live set before the opening frame of a join onto another
+	// recording, and nil otherwise.
+	prev map[int32]liveEntity
+	// carried maps an entity incarnation of a source recording to the serial
+	// the output writes for it.
+	carried map[carryKey]uint32
+}
+
+type liveEntity struct {
+	class  string
+	serial uint32
+}
+
+type carryKey struct {
+	src    *demo
+	index  int32
+	serial uint32
+}
+
+// handle bits: index | serial<<14.
+const (
+	handleIndexBits = 14
+	handleIndexMask = 1<<handleIndexBits - 1
+)
+
+// newSerialCarry reads d's signon for the class tables that every segment
+// shares, which the fingerprint check guarantees.
+func newSerialCarry(d *demo) *serialCarry {
+	w := &writer{}
+	w.buf.WriteString("PBDEMS2\x00")
+	w.buf.Write(make([]byte, 8))
+	for _, c := range d.signon {
+		w.put(c.kind, c.compressed, c.tick, c.raw)
+	}
+	p, err := s2replay.NewParser(w.buf.Bytes())
+	must(err)
+	for {
+		if _, err := p.NextMessage(); err == io.EOF {
+			break
+		} else {
+			must(err)
+		}
+	}
+	return &serialCarry{
+		rw:      p.EntityRewriter(),
+		live:    map[int32]liveEntity{},
+		carried: map[carryKey]uint32{},
+	}
+}
+
+// segment starts a segment of src. It reports whether the segment joins onto
+// another recording.
+func (c *serialCarry) segment(src *demo) bool {
+	cross := c.src != nil && c.src != src
+	c.src = src
+	return cross
+}
+
+// frame rewrites the entity frame that opens a segment. The client keeps
+// only the entities this frame creates; on a join onto another recording each
+// is matched against the entities live before it.
+func (c *serialCarry) frame(m *protocol.CSVCMsg_PacketEntities, cross bool) {
+	c.open(cross)
+	c.edit(m)
+	c.prev = nil
+}
+
+// open starts an opening frame's live set, keeping the one before it for
+// matching when the frame joins onto another recording.
+func (c *serialCarry) open(cross bool) {
+	if cross {
+		c.prev = c.live
+	}
+	c.live = map[int32]liveEntity{}
+}
+
+// edit rewrites one entity update of the current segment.
+func (c *serialCarry) edit(m *protocol.CSVCMsg_PacketEntities) {
+	must(c.rw.Rewrite(m, s2replay.EntityEdit{
+		Create: c.create,
+		Delete: func(index int32) { delete(c.live, index) },
+		Handle: c.handle,
+	}))
+}
+
+func (c *serialCarry) create(index int32, class string, serial uint32) uint32 {
+	key := carryKey{c.src, index, serial}
+	out, ok := c.carried[key]
+	if !ok {
+		out = serial
+		if old, live := c.prev[index]; live && old.class == class {
+			out = old.serial
+			c.carried[key] = out
+		}
+	}
+	c.live[index] = liveEntity{class, out}
+	return out
+}
+
+func (c *serialCarry) handle(h uint32) uint32 {
+	index := int32(h & handleIndexMask)
+	if out, ok := c.carried[carryKey{c.src, index, h >> handleIndexBits}]; ok {
+		return uint32(index) | out<<handleIndexBits
+	}
+	return h
+}
