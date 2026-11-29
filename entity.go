@@ -952,7 +952,7 @@ func (p *Parser) readFields(e *Entity, r *packetReader, tick uint32) error {
 	}
 	p.fieldPaths = paths
 	for _, fp := range paths {
-		d := e.class.decoder(fp)
+		d, _ := e.class.decoder(fp)
 		if d == nil {
 			return entityDecodeError{entity: e, path: fp, field: e.class.fieldByPath(fp), rootField: e.class.rootField(fp), fieldName: e.class.fieldName(fp), err: errUnknownFieldPath}
 		}

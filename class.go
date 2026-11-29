@@ -68,11 +68,12 @@ func (c *entityClass) rootField(fp fieldPath) *field {
 	return c.serializer.fields[fp.path[0]]
 }
 
-// decoder returns the field decoder for the given path, or nil when the class
-// has no serializer or the path is invalid.
-func (c *entityClass) decoder(fp fieldPath) fieldDecoder {
+// decoder returns the field decoder for the given path, and whether it reads
+// an entity handle. The decoder is nil when the class has no serializer or the
+// path is invalid.
+func (c *entityClass) decoder(fp fieldPath) (fieldDecoder, bool) {
 	if c.serializer == nil {
-		return nil
+		return nil, false
 	}
 	return c.serializer.decoderByPath(fp, 0)
 }
