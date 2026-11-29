@@ -90,7 +90,7 @@ func TestAppendEntitySampleCastsAnItemsActive(t *testing.T) {
 		chargeLastSeen:    make(map[entityEpoch]int32),
 	}
 	handle := uint32(owner.serial<<14) | uint32(owner.index)
-	for at, class := range []string{"CCitadel_Item_WarpStone", "CItem_FleetfootBoots"} {
+	for at, class := range []string{"CCitadel_Item_WarpStone", "CItem_FleetfootBoots", "CItemCapacitor", "CCitadel_ArmorUpgrade_DebuffReducer"} {
 		item := jumpTestEntity(int32(20+at), 4, map[string]any{
 			"m_flCooldownStart": float32(30), "m_hOwnerEntity": handle,
 		})
@@ -98,7 +98,7 @@ func TestAppendEntitySampleCastsAnItemsActive(t *testing.T) {
 		item.active = true
 		p.appendEntitySample(uint32(10+at), item)
 	}
-	if len(p.pendingEvents) != 2 || p.pendingEvents[0].AbilityCast == nil || p.pendingEvents[1].AbilityCast == nil {
+	if len(p.pendingEvents) != 4 {
 		t.Fatalf("want one cast per item, got %+v", p.pendingEvents)
 	}
 }

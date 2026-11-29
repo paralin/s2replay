@@ -1095,10 +1095,12 @@ func isPlayerControllerClass(name string) bool {
 }
 
 // isItemClass reports whether a network class is a shop item's entity, whose
-// active starts a cooldown as an ability's does. A pickup's class matches too,
-// but no hero owns it, so its cooldowns make no cast.
+// active starts a cooldown as an ability's does. Item classes take several
+// forms: CCitadel_Item_WarpStone, CItem_FleetfootBoots, CItemCapacitor and
+// CCitadel_ArmorUpgrade_DebuffReducer, which is Dispel Magic. A pickup's class
+// matches too, but no hero owns it, so its cooldowns make no cast.
 func isItemClass(name string) bool {
-	return strings.HasPrefix(name, "CCitadel_Item") || strings.HasPrefix(name, "CCitadelItem") || strings.HasPrefix(name, "CItem_")
+	return strings.HasPrefix(name, "CItem") || strings.Contains(name, "Item") || strings.Contains(name, "Upgrade")
 }
 
 // appendEntitySample routes a fresh entity sample to the right event queue.
