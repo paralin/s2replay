@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strconv"
 
@@ -44,6 +46,9 @@ type serialCarry struct {
 	// carried maps an entity incarnation of a source recording to the serial
 	// the output writes for it.
 	carried map[carryKey]uint32
+	// undecoded holds the classes whose baseline did not decode, each
+	// reported once.
+	undecoded map[int32]bool
 }
 
 type liveEntity struct {
@@ -82,9 +87,10 @@ func newSerialCarry(d *demo) *serialCarry {
 		}
 	}
 	return &serialCarry{
-		rw:      p.EntityRewriter(),
-		live:    map[int32]liveEntity{},
-		carried: map[carryKey]uint32{},
+		rw:        p.EntityRewriter(),
+		live:      map[int32]liveEntity{},
+		carried:   map[carryKey]uint32{},
+		undecoded: map[int32]bool{},
 	}
 }
 
@@ -193,14 +199,23 @@ func (c *serialCarry) baselines(st *protocol.CDemoStringTables) {
 }
 
 // baseline returns one instancebaseline value with its entity handles mapped
-// to the output's serials. A key that names no class keeps its value.
+// to the output's serials. A key that names no class keeps its value, and so
+// does a value the class's fields do not decode: the source wrote it that
+// way, and only an entity of that class that takes a handle from it can
+// differ from the source.
 func (c *serialCarry) baseline(key string, data []byte) []byte {
 	// Keys are class ids; the table holds no other kind of key today.
 	id, err := strconv.ParseInt(key, 10, 32)
 	if err != nil || len(data) == 0 {
 		return data
 	}
-	data, err = c.rw.RewriteBaseline(int32(id), data, c.handle)
-	must(err)
-	return data
+	out, err := c.rw.RewriteBaseline(int32(id), data, c.handle)
+	if err != nil {
+		if !c.undecoded[int32(id)] {
+			c.undecoded[int32(id)] = true
+			fmt.Fprintf(os.Stderr, "democlip: baseline of class %d kept as recorded: %v\n", id, err)
+		}
+		return data
+	}
+	return out
 }
