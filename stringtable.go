@@ -420,3 +420,32 @@ func parseStringTable(buf []byte, numUpdates int32, userDataFixed bool, userData
 	}
 	return items, nil
 }
+
+// StringTableEntry is one entry of a string table payload, as
+// svc_CreateStringTable and svc_UpdateStringTable carry them.
+type StringTableEntry struct {
+	// Index is the entry's slot in its table.
+	Index int32
+	// Key is the entry's key, or empty when the payload leaves it unchanged.
+	Key string
+	// Value is the entry's decompressed user data, or nil when the payload
+	// leaves it unchanged.
+	Value []byte
+}
+
+// DecodeStringTableEntries decodes the n entries of a string table payload,
+// with the wire settings of the table's svc_CreateStringTable. Keys come back
+// whole, with their history references resolved, so a caller can encode the
+// entries again in another order.
+func DecodeStringTableEntries(data []byte, n int32, fixed bool, sizeBits, flags int32, varint bool) ([]StringTableEntry, error) {
+	// Decode with the parser's own reader, then copy out the public fields.
+	items, err := parseStringTable(data, n, fixed, sizeBits, flags, varint)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]StringTableEntry, len(items))
+	for i, item := range items {
+		out[i] = StringTableEntry{Index: item.index, Key: item.key, Value: item.value}
+	}
+	return out, nil
+}

@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"encoding/binary"
 	"os"
 	"path/filepath"
 	"testing"
 
+	s2replay "github.com/paralin/s2replay"
 	"github.com/paralin/s2replay/protocol"
 )
 
@@ -98,6 +100,60 @@ func TestBaselineSlotsGrowWithNewKeys(t *testing.T) {
 		items[1].GetStr() != "2" || len(items[1].Data) != 0 ||
 		items[2].GetStr() != "3" || items[2].Data[0] != 3 {
 		t.Fatalf("items = %v", items)
+	}
+}
+
+// TestBaselineUpdatesFollowOutputSlots checks that a joined recording's
+// incremental baseline updates, which number entries by that recording's
+// slots, set the values of the same classes in the output's slots, and that
+// a class the update adds takes the next free output slot.
+func TestBaselineUpdatesFollowOutputSlots(t *testing.T) {
+	table := func(keys ...string) *protocol.CDemoStringTables {
+		st := &protocol.CDemoStringTables{Tables: []*protocol.CDemoStringTablesTableT{{TableName: ptr(classBaselineTable)}}}
+		for _, k := range keys {
+			st.Tables[0].Items = append(st.Tables[0].Items, &protocol.CDemoStringTablesItemsT{Str: ptr(k), Data: []byte{1}})
+		}
+		return st
+	}
+	var order baselineOrder
+	order.align(table("778", "775"))
+	order.align(table("775", "778"))
+
+	// Source slot 1 is 778 and slot 0 is 775; slot 2 adds class 900.
+	src := tableSchema{id: 7, flags: 1, varint: true}
+	dst := tableSchema{id: 7, flags: 1, varint: true}
+	update := src.update([]s2replay.StringTableEntry{
+		{Index: 0, Value: []byte{8}}, {Index: 1, Value: []byte{9}}, {Index: 2, Key: "900", Value: []byte{7}},
+	})
+	var w bitWriter
+	putMsg(&w, uint32(protocol.SVC_Messages_svc_UpdateStringTable), update)
+	double := func(_ string, v []byte) []byte { return []byte{v[0] * 2} }
+	out := order.remap(w.finish(), src, dst, double)
+
+	var got []s2replay.StringTableEntry
+	eachMsg(out, func(kind uint32, body []byte) {
+		var m protocol.CSVCMsg_UpdateStringTable
+		if err := m.UnmarshalVT(body); err != nil {
+			t.Fatal(err)
+		}
+		entries, err := s2replay.DecodeStringTableEntries(m.GetStringData(), m.GetNumChangedEntries(),
+			dst.fixed, dst.sizeBits, dst.flags, dst.varint)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, entries...)
+	})
+	want := []s2replay.StringTableEntry{
+		{Index: 0, Key: "778", Value: []byte{18}}, {Index: 1, Key: "775", Value: []byte{16}},
+		{Index: 2, Key: "900", Value: []byte{14}},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("entries = %v", got)
+	}
+	for i := range want {
+		if got[i].Index != want[i].Index || got[i].Key != want[i].Key || !bytes.Equal(got[i].Value, want[i].Value) {
+			t.Fatalf("entry %d = %v, want %v", i, got[i], want[i])
+		}
 	}
 }
 

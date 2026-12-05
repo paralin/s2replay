@@ -173,12 +173,7 @@ func (c *serialCarry) baselines(st *protocol.CDemoStringTables) {
 		}
 		var items []*protocol.CDemoStringTablesItemsT
 		for j, item := range t.GetItems() {
-			id, err := strconv.ParseInt(item.GetStr(), 10, 32)
-			if err != nil || len(item.GetData()) == 0 {
-				continue
-			}
-			data, err := c.rw.RewriteBaseline(int32(id), item.GetData(), c.handle)
-			must(err)
+			data := c.baseline(item.GetStr(), item.GetData())
 			if bytes.Equal(data, item.GetData()) {
 				continue
 			}
@@ -195,4 +190,17 @@ func (c *serialCarry) baselines(st *protocol.CDemoStringTables) {
 			st.Tables[i] = &clone
 		}
 	}
+}
+
+// baseline returns one instancebaseline value with its entity handles mapped
+// to the output's serials. A key that names no class keeps its value.
+func (c *serialCarry) baseline(key string, data []byte) []byte {
+	// Keys are class ids; the table holds no other kind of key today.
+	id, err := strconv.ParseInt(key, 10, 32)
+	if err != nil || len(data) == 0 {
+		return data
+	}
+	data, err = c.rw.RewriteBaseline(int32(id), data, c.handle)
+	must(err)
+	return data
 }
