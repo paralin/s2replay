@@ -2,6 +2,7 @@
 // one demo that the game plays from its first tick.
 //
 //	democlip -o out.dem src.dem:A-B [src2.dem:C-D ...]
+//	democlip -fingerprint src.dem ...
 //
 // The game client builds its first frame from ordinary packets and reads a
 // full packet only when seeking, so each segment opens with one packet that
@@ -101,6 +102,21 @@ func readDemo(path string) *demo {
 		}
 	}
 	return d
+}
+
+// schema returns the SHA-256 of the demo's send tables and of its class list.
+// Demos that share both can be joined, and a client plays a demo only when it
+// accepts that class list.
+func (d *demo) schema() (send, classes [32]byte) {
+	for _, c := range d.signon {
+		switch c.kind {
+		case protocol.EDemoCommands_DEM_SendTables:
+			send = sha256.Sum256(c.payload())
+		case protocol.EDemoCommands_DEM_ClassInfo:
+			classes = sha256.Sum256(c.payload())
+		}
+	}
+	return send, classes
 }
 
 // fingerprint hashes the signon records a joined demo must share with the
@@ -720,7 +736,17 @@ func must(err error) {
 func main() {
 	outPath := flag.String("o", "", "output demo")
 	strip := flag.Bool("strip-usercmds", false, "drop recorded player inputs from the clip")
+	fingerprints := flag.Bool("fingerprint", false, "print each demo's send table and class list SHA-256 instead of cutting")
 	flag.Parse()
+
+	// -fingerprint reports which demos share a schema and stops.
+	if *fingerprints {
+		for _, path := range flag.Args() {
+			send, classes := readDemo(path).schema()
+			fmt.Printf("%s\t%x\t%x\n", path, send, classes)
+		}
+		return
+	}
 	if *outPath == "" || flag.NArg() == 0 {
 		fmt.Fprintln(os.Stderr, "usage: democlip -o out.dem src.dem:A-B [src.dem:C-D ...]")
 		os.Exit(2)
