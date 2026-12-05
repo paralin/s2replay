@@ -62,29 +62,42 @@ type demo struct {
 	fileInfo    *protocol.CDemoFileInfo
 }
 
+// readDemo reads every command of the demo at path. A recording whose server
+// stopped mid-write ends in a partial command, with no stop or file info; the
+// demo then ends at the last whole command, so its complete ticks still cut.
 func readDemo(path string) *demo {
 	buf, err := os.ReadFile(path)
 	must(err)
-	if string(buf[:8]) != "PBDEMS2\x00" {
+	if len(buf) < 16 || string(buf[:8]) != "PBDEMS2\x00" {
 		panic(path + ": not a PBDEMS2 demo")
 	}
 	d := &demo{}
 	pos := 16
 	inSignon := true
 	for pos < len(buf) {
-		raw, n := binary.Uvarint(buf[pos:])
-		pos += n
-		tick, n := binary.Uvarint(buf[pos:])
-		pos += n
-		size, n := binary.Uvarint(buf[pos:])
-		pos += n
+		// Read the command header and body, stopping at a partial command.
+		var head [3]uint64
+		at := pos
+		for i := range head {
+			v, n := binary.Uvarint(buf[at:])
+			if n <= 0 {
+				return d
+			}
+			head[i], at = v, at+n
+		}
+		raw, tick, size := head[0], head[1], head[2]
+		if size > uint64(len(buf)-at) {
+			return d
+		}
+		pos = at + int(size)
 		c := &command{
 			kind:       protocol.EDemoCommands(int32(raw) &^ int32(protocol.EDemoCommands_DEM_IsCompressed)),
 			compressed: int32(raw)&int32(protocol.EDemoCommands_DEM_IsCompressed) != 0,
 			tick:       uint32(tick),
-			raw:        buf[pos : pos+int(size)],
+			raw:        buf[at:pos],
 		}
-		pos += int(size)
+
+		// File the command by where it falls in the demo.
 		switch {
 		case inSignon:
 			d.signon = append(d.signon, c)

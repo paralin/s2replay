@@ -1,6 +1,9 @@
 package main
 
 import (
+	"encoding/binary"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/paralin/s2replay/protocol"
@@ -156,5 +159,31 @@ func TestSerialCarryAcrossRecordings(t *testing.T) {
 	c.match(1095, vol, 420)
 	if s := c.create(1095, vol, 420); s != 420 {
 		t.Fatalf("back on a wrote serial %d, want 420", s)
+	}
+}
+
+// TestReadDemoEndsAtPartialCommand reads a recording cut off mid-command, as
+// one is when its server stops: the whole commands before the cut stay, and
+// the partial one is dropped instead of read past the file's end.
+func TestReadDemoEndsAtPartialCommand(t *testing.T) {
+	buf := append([]byte("PBDEMS2\x00"), make([]byte, 8)...)
+	command := func(kind protocol.EDemoCommands, tick uint64, body []byte) []byte {
+		b := binary.AppendUvarint(nil, uint64(kind))
+		b = binary.AppendUvarint(b, tick)
+		b = binary.AppendUvarint(b, uint64(len(body)))
+		return append(b, body...)
+	}
+	buf = append(buf, command(protocol.EDemoCommands_DEM_SyncTick, 0, nil)...)
+	buf = append(buf, command(protocol.EDemoCommands_DEM_Packet, 1, []byte{1, 2, 3})...)
+	partial := command(protocol.EDemoCommands_DEM_Packet, 2, []byte{4, 5, 6, 7})
+	for cut := 1; cut < len(partial); cut++ {
+		path := filepath.Join(t.TempDir(), "cut.dem")
+		if err := os.WriteFile(path, append(buf[:len(buf):len(buf)], partial[:cut]...), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		d := readDemo(path)
+		if len(d.signon) != 1 || len(d.game) != 1 || d.game[0].tick != 1 {
+			t.Fatalf("cut at %d: %d signon and %d game commands, want 1 and 1", cut, len(d.signon), len(d.game))
+		}
 	}
 }
