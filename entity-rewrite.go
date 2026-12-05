@@ -157,6 +157,34 @@ func (w *EntityRewriter) Rewrite(msg *protocol.CSVCMsg_PacketEntities, edit Enti
 	return nil
 }
 
+// RewriteBaseline applies handle to the entity handle fields of an instance
+// baseline value, the serialized default fields of class classID that its
+// instancebaseline string table entry holds, and returns the new value. A
+// create omits each field equal to its class's baseline, and the baseline is a
+// snapshot of a real entity of the recording that wrote it, so its handles
+// name that recording's entities just as entity data does. It returns data
+// itself when handle changes no value.
+func (w *EntityRewriter) RewriteBaseline(classID int32, data []byte, handle func(uint32) uint32) ([]byte, error) {
+	// Find the class whose fields the value lists.
+	class := w.classesByID[classID]
+	if class == nil {
+		return nil, errUnknownEntityClass
+	}
+	if len(data) == 0 {
+		return data, nil
+	}
+
+	// Copy the value with each changed handle replaced.
+	out := &entityDataWriter{src: data}
+	if err := w.rewriteFields(newPacketReader(data), out, class, handle); err != nil {
+		return nil, err
+	}
+	if !out.changed {
+		return data, nil
+	}
+	return out.finish(), nil
+}
+
 // rewriteFields walks one entity's field paths and values, replacing each
 // handle value that handle changes.
 func (w *EntityRewriter) rewriteFields(r *packetReader, out *entityDataWriter, class *entityClass, handle func(uint32) uint32) error {

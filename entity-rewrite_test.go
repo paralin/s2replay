@@ -201,4 +201,49 @@ func TestEntityRewriterCarriesSerial(t *testing.T) {
 	}
 }
 
+// TestEntityRewriterBaseline rewrites the handle in a class's instance
+// baseline, which holds the same field stream as a create's data. A baseline
+// left at the second recording's serial gives every create that omits the
+// field a handle the client cannot resolve.
+func TestEntityRewriterBaseline(t *testing.T) {
+	w, entry := rewriteFixture(t)
+	from, to := uint32(5|574<<14), uint32(5|20<<14)
+	var b, lengths bitAppender
+	entry(&b, &lengths, false, 0, from, from)
+	// A baseline is the entry's fields without its 2-bit update command.
+	var fields bitAppender
+	fields.copyBits(b.buf, 2, b.n)
+	baseline := fields.buf
+
+	swap := func(h uint32) uint32 {
+		if h == from {
+			return to
+		}
+		return h
+	}
+	got, err := w.RewriteBaseline(1, baseline, swap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newPacketReader(got)
+	if paths, err := readFieldPaths(r, nil); err != nil || len(paths) != 2 {
+		t.Fatalf("paths %v %v", paths, err)
+	}
+	if v, _ := r.readUvarint32(); v != to {
+		t.Fatalf("baseline handle %#x, want %#x", v, to)
+	}
+	if v, _ := r.readUvarint32(); v != from {
+		t.Fatalf("baseline plain field %#x, want %#x", v, from)
+	}
+
+	// A value with nothing to change keeps its bytes.
+	same, err := w.RewriteBaseline(1, baseline, func(h uint32) uint32 { return h })
+	if err != nil || &same[0] != &baseline[0] {
+		t.Fatalf("unchanged baseline copied: %v", err)
+	}
+	if _, err := w.RewriteBaseline(9, baseline, swap); err != errUnknownEntityClass {
+		t.Fatalf("unknown class: %v, want %v", err, errUnknownEntityClass)
+	}
+}
+
 func ptrTo[T any](v T) *T { return &v }
