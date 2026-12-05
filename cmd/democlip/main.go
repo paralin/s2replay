@@ -30,6 +30,7 @@ import (
 	"strings"
 
 	"github.com/klauspost/compress/snappy"
+	s2replay "github.com/paralin/s2replay"
 	"github.com/paralin/s2replay/protocol"
 )
 
@@ -218,53 +219,83 @@ func rewriteTables(st *protocol.CDemoStringTables, schemas map[string]tableSchem
 		if !ok || len(t.GetItems()) == 0 {
 			continue
 		}
-		e := &bitWriter{}
-		for _, it := range t.GetItems() {
+		entries := make([]s2replay.StringTableEntry, len(t.GetItems()))
+		for i, it := range t.GetItems() {
+			entries[i] = s2replay.StringTableEntry{Index: int32(i), Key: it.GetStr()}
+			if len(it.GetData()) != 0 {
+				entries[i].Value = it.GetData()
+			}
+		}
+		putMsg(out, uint32(protocol.SVC_Messages_svc_UpdateStringTable), s.update(entries))
+	}
+	return out.finish()
+}
+
+// update returns a svc_UpdateStringTable body that sets entries, which must
+// be in ascending index order. Each key is written whole and each value
+// uncompressed; an empty key or nil value leaves the client's in place.
+func (s tableSchema) update(entries []s2replay.StringTableEntry) []byte {
+	// Each entry names its slot as the next index or as a gap of two or more.
+	e := &bitWriter{}
+	prev := int32(-1)
+	for _, it := range entries {
+		if it.Index == prev+1 {
 			e.bits(1, 1) // next index
+		} else {
+			e.bits(0, 1)
+			e.varint(uint32(it.Index - prev - 2))
+		}
+		prev = it.Index
+		if it.Key == "" {
+			e.bits(0, 1)
+		} else {
 			e.bits(1, 1) // has key
 			e.bits(0, 1) // no key history
-			for _, b := range []byte(it.GetStr()) {
+			for _, b := range []byte(it.Key) {
 				e.bits(uint32(b), 8)
 			}
 			e.bits(0, 8)
-			data := it.GetData()
-			if len(data) == 0 {
-				e.bits(0, 1)
-				continue
+		}
+		if it.Value == nil {
+			e.bits(0, 1)
+			continue
+		}
+		e.bits(1, 1)
+		n := len(it.Value) * 8
+		if s.fixed {
+			n = int(s.sizeBits)
+		} else {
+			if s.flags&1 != 0 {
+				e.bits(0, 1) // not compressed
 			}
-			e.bits(1, 1)
-			n := len(data) * 8
-			if s.fixed {
-				n = int(s.sizeBits)
+			if s.varint {
+				e.ubitvar(uint32(len(it.Value)))
 			} else {
-				if s.flags&1 != 0 {
-					e.bits(0, 1) // not compressed
-				}
-				if s.varint {
-					e.ubitvar(uint32(len(data)))
-				} else {
-					e.bits(uint32(len(data)), 17)
-				}
-			}
-			for i := 0; i < n; i += 8 {
-				var b byte // a fixed-size value shorter than its size pads with zeros
-				if i/8 < len(data) {
-					b = data[i/8]
-				}
-				e.bits(uint32(b), min(8, n-i))
+				e.bits(uint32(len(it.Value)), 17)
 			}
 		}
-		body, err := (&protocol.CSVCMsg_UpdateStringTable{
-			TableId: ptr(s.id), NumChangedEntries: ptr(int32(len(t.GetItems()))), StringData: e.finish(),
-		}).MarshalVT()
-		must(err)
-		out.ubitvar(uint32(protocol.SVC_Messages_svc_UpdateStringTable))
-		out.varint(uint32(len(body)))
-		for _, b := range body {
-			out.bits(uint32(b), 8)
+		for i := 0; i < n; i += 8 {
+			var b byte // a fixed-size value shorter than its size pads with zeros
+			if i/8 < len(it.Value) {
+				b = it.Value[i/8]
+			}
+			e.bits(uint32(b), min(8, n-i))
 		}
 	}
-	return out.finish()
+	body, err := (&protocol.CSVCMsg_UpdateStringTable{
+		TableId: ptr(s.id), NumChangedEntries: ptr(int32(len(entries))), StringData: e.finish(),
+	}).MarshalVT()
+	must(err)
+	return body
+}
+
+// putMsg appends one message of a packet's bit-packed message stream.
+func putMsg(w *bitWriter, kind uint32, body []byte) {
+	w.ubitvar(kind)
+	w.varint(uint32(len(body)))
+	for _, b := range body {
+		w.bits(uint32(b), 8)
+	}
 }
 
 // segment is a tick range [from, to] of one source demo.
@@ -383,8 +414,17 @@ func clip(segs []segment, opt options) []byte {
 		}
 		var last *protocol.CDemoFullPacket
 		var prefix [][]byte
-		var remappedBaseline bool
-		var sourceBaselineID int32
+		// A join keeps one baseline table order across its recordings, so
+		// each segment's baseline updates move to the output's slots.
+		var baselines func([]byte) []byte
+		if src, ok := seg.src.tableSchemas()[classBaselineTable]; ok && len(segs) > 1 {
+			dst := schemas[classBaselineTable]
+			var value func(string, []byte) []byte
+			if carry != nil {
+				value = carry.baseline
+			}
+			baselines = func(data []byte) []byte { return baselineSlots.remap(data, src, dst, value) }
+		}
 		var prefixFrame uint32
 		started := false
 		for _, c := range seg.src.game {
@@ -425,14 +465,8 @@ func clip(segs []segment, opt options) []byte {
 				frame := rewrite(last.GetPacket().GetData(), keep, retick, &entityFrame, opening)
 				// Both the live update and seek snapshot must use the same slots.
 				snapshot := tables.snapshot()
-				if len(segs) > 1 {
-					remappedBaseline = baselineSlots.align(snapshot)
-					if remappedBaseline {
-						sourceBaselineID = seg.src.tableSchemas()[classBaselineTable].id
-						if sourceBaselineID != schemas[classBaselineTable].id {
-							panic("splice baseline table has a different table ID")
-						}
-					}
+				if baselines != nil {
+					baselineSlots.align(snapshot)
 				}
 				if carry != nil {
 					carry.baselines(snapshot)
@@ -448,8 +482,8 @@ func clip(segs []segment, opt options) []byte {
 					if len(data) == 0 {
 						continue
 					}
-					if remappedBaseline {
-						requireNoBaselineUpdate(data, sourceBaselineID)
+					if baselines != nil {
+						data = baselines(data)
 					}
 					w.putPacket(open, data)
 				}
@@ -460,10 +494,11 @@ func clip(segs []segment, opt options) []byte {
 			case protocol.EDemoCommands_DEM_Packet:
 				p := &protocol.CDemoPacket{}
 				must(p.UnmarshalVT(c.payload()))
-				if remappedBaseline {
-					requireNoBaselineUpdate(p.GetData(), sourceBaselineID)
+				data := p.GetData()
+				if baselines != nil {
+					data = baselines(data)
 				}
-				w.putPacket(t, rewrite(p.GetData(), keep, track, &entityFrame, ents))
+				w.putPacket(t, rewrite(data, keep, track, &entityFrame, ents))
 				frames++
 			case protocol.EDemoCommands_DEM_FullPacket:
 				f := &protocol.CDemoFullPacket{}
@@ -471,11 +506,12 @@ func clip(segs []segment, opt options) []byte {
 				if carry != nil {
 					carry.baselines(f.GetStringTable())
 				}
-				if remappedBaseline {
+				data := f.GetPacket().GetData()
+				if baselines != nil {
 					baselineSlots.align(f.GetStringTable())
-					requireNoBaselineUpdate(f.GetPacket().GetData(), sourceBaselineID)
+					data = baselines(data)
 				}
-				f.Packet = &protocol.CDemoPacket{Data: rewrite(f.GetPacket().GetData(), keep, track, nil, ents)}
+				f.Packet = &protocol.CDemoPacket{Data: rewrite(data, keep, track, nil, ents)}
 				payload, err := f.MarshalVT()
 				must(err)
 				w.putPayload(c.kind, t, payload)
