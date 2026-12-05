@@ -13,7 +13,8 @@
 // shifted per segment so they rise across every segment, because the client
 // stalls on a game tick that runs backward. At a join onto another recording,
 // an entity that matches a live one by index and class keeps the live serial,
-// because the client keeps stale handles to a replaced entity (serialCarry).
+// because the client keeps stale handles to a replaced entity, and the handles
+// in each segment's class baselines follow the same carry (serialCarry).
 package main
 
 import (
@@ -404,6 +405,9 @@ func clip(segs []segment, opt options) []byte {
 						}
 					}
 				}
+				if carry != nil {
+					carry.baselines(snapshot)
+				}
 				w.putPacket(open, insertAfterTick(frame, rewriteTables(snapshot, schemas)))
 				synth := &protocol.CDemoFullPacket{StringTable: snapshot, Packet: &protocol.CDemoPacket{Data: frame}}
 				payload, err := synth.MarshalVT()
@@ -435,6 +439,9 @@ func clip(segs []segment, opt options) []byte {
 			case protocol.EDemoCommands_DEM_FullPacket:
 				f := &protocol.CDemoFullPacket{}
 				must(f.UnmarshalVT(c.payload()))
+				if carry != nil {
+					carry.baselines(f.GetStringTable())
+				}
 				if remappedBaseline {
 					baselineSlots.align(f.GetStringTable())
 					requireNoBaselineUpdate(f.GetPacket().GetData(), sourceBaselineID)

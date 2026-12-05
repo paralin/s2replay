@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"io"
+	"slices"
+	"strconv"
 
 	s2replay "github.com/paralin/s2replay"
 	"github.com/paralin/s2replay/protocol"
@@ -24,6 +27,11 @@ import (
 // left at the second recording's serial while the client still holds the
 // first recording's entity resolves to nothing, and the client's zipline
 // rope setup dereferences that without a check.
+//
+// A create omits each field equal to its class's instance baseline, and a
+// baseline is a snapshot of a real entity in the recording that wrote it, so
+// the handles in a segment's baselines name that recording's serials too, and
+// baselines rewrites them by the same carry.
 type serialCarry struct {
 	rw *s2replay.EntityRewriter
 	// src is the recording being written.
@@ -149,4 +157,42 @@ func (c *serialCarry) handle(h uint32) uint32 {
 		return uint32(index) | out<<handleIndexBits
 	}
 	return h
+}
+
+// baselines rewrites the handle fields of the class baseline values in a
+// segment's string table snapshot by the carry, as edit does for entity data.
+// Call it after the opening frame's match pass, which decides the carry, and
+// before the snapshot is written. It replaces each changed table and item
+// rather than editing them, since a snapshot can share them with the source.
+func (c *serialCarry) baselines(st *protocol.CDemoStringTables) {
+	// Copy on write: tables and items the carry leaves alone stay shared with
+	// the source demo.
+	for i, t := range st.GetTables() {
+		if t.GetTableName() != classBaselineTable {
+			continue
+		}
+		var items []*protocol.CDemoStringTablesItemsT
+		for j, item := range t.GetItems() {
+			id, err := strconv.ParseInt(item.GetStr(), 10, 32)
+			if err != nil || len(item.GetData()) == 0 {
+				continue
+			}
+			data, err := c.rw.RewriteBaseline(int32(id), item.GetData(), c.handle)
+			must(err)
+			if bytes.Equal(data, item.GetData()) {
+				continue
+			}
+			if items == nil {
+				items = slices.Clone(t.GetItems())
+			}
+			clone := *item
+			clone.Data = data
+			items[j] = &clone
+		}
+		if items != nil {
+			clone := *t
+			clone.Items = items
+			st.Tables[i] = &clone
+		}
+	}
 }
