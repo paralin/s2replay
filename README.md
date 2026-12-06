@@ -1,154 +1,178 @@
-# s2replay
+<div align="center">
 
-A modern Source 2 (PBDEMS2) replay parser. The first release targets Deadlock
-(Citadel) only and is tuned to emit a clean, attributed event stream for
-downstream analysis.
+<h1>s2replay</h1>
 
-## Status
+<p><b>Fast, streaming Source 2 replay parser and analysis library for Deadlock.</b></p>
 
-The Deadlock parser is usable end to end. It decodes PBDEMS2 containers,
-dispatches generated Source 2 and Citadel messages, tracks entity and modifier
-state, emits attributed JSONL events, and derives replay-local analysis data.
-The public event stream remains at schema version 1. The separate analysis
-output is at schema version 2 and may evolve as more replay evidence becomes
-available.
+<a href="#getting-started"><img alt="Install" src="https://img.shields.io/badge/Install-2b2b2b?style=for-the-badge&logo=github&logoColor=white"></a>
+<a href="https://pkg.go.dev/github.com/paralin/s2replay"><img alt="Go Reference" src="https://img.shields.io/badge/Go_Reference-00ADD8?style=for-the-badge&logo=go&logoColor=white"></a>
 
-## What it emits
+<p>
+<img alt="Go 1.25" src="https://img.shields.io/badge/Go-1.25-00ADD8?style=flat-square&logo=go&logoColor=white">
+<img alt="Source 2 PBDEMS2" src="https://img.shields.io/badge/Source_2-PBDEMS2-2b2b2b?style=flat-square">
+<img alt="Deadlock" src="https://img.shields.io/badge/Game-Deadlock-e4572e?style=flat-square">
+<img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-green?style=flat-square">
+</p>
 
-s2replay decodes a `.dem` replay into a stream of events keyed by entity index
-and game time:
+</div>
 
-- Damage events with full context (attacker, victim, inflictor, ability,
-  pre/post health and shield, absorbed, crit, effectiveness).
-- Modifier add/remove/refresh with duration, caster, parent entity, and stack
-  count.
-- Item purchase events tying an item to its owner at a game time.
-- Per-tick entity samples for hero health, shield, position, and facing. Every
-  hero pawn is sampled at each tick it is updated, which in a ranked replay is
-  every tick for all 12 heroes. Facing is the eye angles in degrees
-  (`facing_x` pitch, `facing_y` yaw, `facing_z` roll, with `has_facing`); when a
-  component is zero, the JSON omits it.
-- Ability casts (`ability_cast`): one event each time an ability or item entity
-  starts a new cooldown. `entity` is the ability entity and `owner_entity` the
-  hero pawn that holds it, with the class name, slot, subclass id and the
-  cooldown window in server seconds. Movement abilities (jump, dash, slide,
-  zipline, mantle, melee) cast too; filter by class name. It covers every
-  `important_ability_used` the game sends and many more.
-- Lane trooper samples (`trooper_sample`): the same entity sample payload for
-  `CNPC_Trooper` entities, at most four a second per trooper, so a consumer can
-  draw each wave. A trooper that stops sampling has died or left sight.
+**s2replay** decodes [Source 2] (`PBDEMS2`) replay files in pure Go and turns
+them into a typed, attributed event stream for [Deadlock]. It reads `.dem` files
+one command at a time, decodes network and Citadel user messages, tracks entity
+and active-modifier state, and ships both a Go library and command-line tools
+for event export, streaming analysis, match timelines, and clip cutting.
 
-These streams let a consumer cluster events into fights and build per-item
-behavior profiles.
+[Source 2]: https://developer.valvesoftware.com/wiki/Source_2
+[Deadlock]: https://store.steampowered.com/app/1422450/Deadlock/
 
-## Usage
+```go
+f, err := os.Open("match.dem")
+if err != nil {
+	log.Fatal(err)
+}
+defer f.Close()
 
-```
-s2replay version
-s2replay parse <demo.dem>
-s2replay emit --format jsonl <demo.dem>
-s2replay analyze --format json [--combat-gap seconds] [--combat-events damage,modifier] <demo.dem>
+p, err := s2replay.NewParserFromReader(context.Background(), f)
+if err != nil {
+	log.Fatal(err)
+}
+for {
+	ev, err := p.NextEvent()
+	if errors.Is(err, io.EOF) {
+		break
+	}
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("%.2fs %-16s slot=%d\n", ev.GameTime, ev.Type, ev.PlayerSlot)
+}
 ```
 
-`parse` opens a PBDEMS2 demo, walks its outer command stream, and prints the
-file header plus a monotonic tick / game-time stream.
+> **Deadlock first.** The current release targets Deadlock (Citadel) replays.
+> The event stream is at schema version `1` and the streaming analysis output is
+> at schema version `3`.
 
-`emit --format jsonl` writes one JSON event per line to stdout. Each event has
-the common keys below:
+## Getting started
 
-| key | type | meaning |
-| --- | --- | --- |
-| `schema_version` | integer | Event schema version. Current value: `1`. |
-| `type` | string | One of `damage`, `modifier`, `purchase`, `entity_sample`, `trooper_sample`, `ability_cast`, and the other game-authored types. |
-| `tick` | integer | Demo tick, with pre-game sentinel ticks normalized to `0`. |
-| `game_time` | number | Parser game time in seconds. |
-| `entity` | integer | Primary entity index, or `-1` when the event is not entity-owned. |
-| `player_slot` | integer | Deadlock player slot, or `-1` when not attributed. |
-| `owned_items` | integer array | Current item ability IDs for the attributed player. Present on attributed attacker-side events and purchase events. |
+Add the library to a Go module (requires Go 1.25+):
 
-Type-specific payloads live under a key matching the event type:
-
-- `damage`: full Deadlock damage context from `CCitadelUserMessage_Damage`.
-- `modifier`: modifier lifecycle details from `ActiveModifiers`.
-- `purchase`: `player_slot`, `user_id`, `ability_id`, `change`, `sell`,
-  `quickbuy`, and `source`.
-- `entity_sample`: hero health, shield, position, and facing sample fields.
-- `trooper_sample`: an `entity_sample` payload for a lane trooper.
-- `ability_cast`: the ability use described above.
-
-## Analysis primitives
-
-The Go package `github.com/paralin/s2replay/analysis` derives replay-local
-timelines from the typed event stream:
-
-- `analysis.Build(events)` returns inventory ownership intervals, entity health
-  samples, modifier lifecycle intervals, and quality counters.
-- `analysis.BuildCombatWindows(events, options)` groups caller-selected events
-  with caller-owned timing policy.
-
-These primitives use only replay events. They do not fetch Deadlock API data,
-read static item catalogs, score item behavior, or assign item-profile policy.
-Modifier source ids remain raw replay source identity; they are not promoted to
-parser-owned item ids without fixture-backed proof. Entity samples in analysis
-output include item context derived from parser-owned inventory state without
-changing the default `emit --format jsonl` event stream.
-
-`analyze --format json` is the process boundary for non-Go consumers. It emits a
-separate analysis schema:
-
-- `schema_version`: analysis schema version. Current value: `2`.
-- `analysis`: the Go analysis result.
-- `combat_windows`: present only when `--combat-gap` is non-negative.
-
-Combat windows have no parser default fight policy. Callers must pass
-`--combat-gap` and may restrict selected events with `--combat-events`.
-Each combat window reports the selected event count, per-type counts, first and
-last selected event indexes, player slots observed in the window, primary
-entity ids, damage attacker/victim ids, and modifier parent ids. Player slots
-include damage victims when an earlier entity sample established the victim
-entity's slot. The default `emit --format jsonl` event stream is unchanged by
-analysis output.
-
-Entity samples retain both the index and serial from owner and controller pawn
-handles (`owner_entity_serial` and `pawn_entity_serial`). Runback equipment and
-controller attribution require both to match the current pawn. Regenerate saved
-entity samples from the replay if they predate these fields; an index alone
-cannot establish ownership after an entity is replaced. Runback facts keep
-their existing schema and record the parser revision used for extraction.
-
-Runback tick provenance also includes the last observed `CNETMsg_Tick` as
-`server_tick`, with its source demo tick and freshness. Cooldown deadlines use
-the server clock; neither demo time nor the header's `server_start_tick` is an
-observed substitute. Older facts without `server_tick` must be re-extracted
-before restoring absolute cooldown deadlines.
-
-Runback alive verdicts prefer recorded native life state when available, then
-fall back to health or entity activity. Dead NPCs can retain positive health.
-Re-extract older facts before restoring a replay world so those remnants are
-not recreated as live actors.
-
-## Protocol generation
-
-The Deadlock protocol Go package under `protocol/` is generated, never
-hand-edited. `generator/update_protos.bash` copies a minimal Deadlock allow-list
-from the pinned `generator/Protobufs` submodule, flattens it into one
-`protocol` package, and strips proto2 extensions, custom options, and the heavy
-Steam-GC / descriptor imports the wire decode path does not need. Generation
-runs through the [aperturerobotics/common](https://github.com/aperturerobotics/common)
-(`aptre`) reflect-free `protobuf-go-lite` pipeline with Go outputs only:
-
-```
-make gen
+```sh
+go get github.com/paralin/s2replay
 ```
 
-This is reproducible: a clean re-run produces no diff. Do not edit `*.pb.go`.
+Or install the `s2replay` command line:
+
+```sh
+go install github.com/paralin/s2replay/cmd/s2replay@latest
+```
+
+Then inspect a replay, stream its events, or run replay-local analysis:
+
+```sh
+# Print file header, tick span, and command counts
+s2replay parse match.dem
+
+# Stream attributed events as JSON Lines or length-delimited protobufs
+s2replay emit --format jsonl match.dem
+s2replay emit --format pb match.dem > events.pb
+
+# Stream inventory intervals, modifier intervals, and optional combat windows
+s2replay analyze --format jsonl --combat-gap 8 --combat-events damage,modifier match.dem
+```
+
+## Event stream
+
+`s2replay emit` writes every event as a JSON object per line (`--format jsonl`)
+or as length-delimited `ReplayEvent` protobuf frames (`--format pb`, one varint
+byte count followed by message bytes). Each event carries a common envelope:
+
+| Field            | Type      | Meaning                                                                             |
+| ---------------- | --------- | ----------------------------------------------------------------------------------- |
+| `schema_version` | integer   | Event schema version (currently `1`).                                               |
+| `type`           | string    | Event kind (listed below).                                                          |
+| `tick`           | integer   | Demo tick, with pre-game sentinel ticks normalized to `0`.                          |
+| `game_time`      | number    | Parser game time in seconds.                                                        |
+| `entity`         | integer   | Primary entity index, or `-1` when the event is not entity-owned.                   |
+| `entity_serial`  | integer   | Entity handle serial number when present, disambiguating reused entity slots.       |
+| `player_slot`    | integer   | Deadlock player slot, or `-1` when not attributed.                                  |
+| `owned_items`    | integer[] | Attributed player's current item ability IDs on attacker-side and purchase events.  |
+
+Type-specific payloads live under a key matching `type` (except `trooper_sample`
+and `projectile_sample`, which populate `entity_sample`):
+
+- **Combat & match:** `damage` (attacker, victim, inflictor, ability, pre/post
+  health and shield, absorbed, crit, effectiveness), `damage_summary`,
+  `kill_streak`, `post_match`, and `objective_event`.
+- **Entities & world:** `entity_sample` (hero health, shield, position, velocity,
+  facing, and handle serials), `controller_sample` (scoreboard state),
+  `trooper_sample` (lane troopers, up to 4 Hz per trooper), and
+  `projectile_sample` (ability projectiles in flight).
+- **Abilities & movement:** `ability_cast` (every ability or item cooldown start,
+  including movement), `ability_charges`, `important_ability_used`,
+  `ability_notify`, `jump_state`, and `stamina_consumed`.
+- **Items & modifiers:** `purchase` (buys, sells, quickbuy, source) and
+  `modifier` (add, refresh, and remove with duration, caster, parent, and stack
+  count).
+
+## Analysis
+
+The [`analysis`](analysis) package (`github.com/paralin/s2replay/analysis`)
+derives replay-local timelines, snapshots, and evidence from parsed events. It
+uses only the replay itself—no external API calls, static item catalogs, or
+hard-coded fight heuristics.
+
+| Entry point                                           | Purpose                                                                                             |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `Analyze(src, opts, emit)`                            | Constant-memory streaming pass emitting header, inventory intervals, modifier intervals, combat windows, and quality summary. |
+| `Build(events)` / `BuildCombatWindows(events, opts)`  | In-memory builders over a slice of events with caller-owned combat window policy.                   |
+| `BuildMatchTimeline(p)` / `ReadMatchTimeline(p, opts)`| Fixed-step `MatchTimeline` protobuf with hero tracks, hits, casts, purchases, objectives, map objects, troopers, melees, parries, stuns, and projectiles. |
+| `ExtractRunbackFacts(demo, req)`                      | Exact-tick hero, equipment, modifier, objective, and server-clock state with parser provenance.     |
+| `ExtractWorldCensus(parser, tick)`                    | Bounded entity census at a specific tick, including heroes and non-player entities.                 |
+| `ExtractReplaySegmentEvidence` / `ExtractTeamfightEvidence` | Deterministic segment and teamfight evidence windows with participant correspondence checks.  |
+
+`s2replay analyze [--format jsonl|pb]` exposes `analysis.Analyze` for non-Go
+consumers (schema version `3`). Combat windows are opt-in: pass `--combat-gap`
+(in seconds) and optionally `--combat-events` (`damage`, `modifier`, `purchase`,
+`entity_sample`).
+
+## Command-line tools
+
+| Command                                | Purpose                                                                                       |
+| -------------------------------------- | --------------------------------------------------------------------------------------------- |
+| [`cmd/s2replay`](cmd/s2replay)         | Parse headers/ticks (`parse`), export events (`emit`), and stream analysis (`analyze`).       |
+| [`cmd/democlip`](cmd/democlip)         | Cut tick ranges out of `PBDEMS2` demos and join them into a playable demo (`-o`, `-fingerprint`, `-strip-camera`). |
+| [`cmd/runback-facts`](cmd/runback-facts) | Extract exact-tick (`-tick`) or match-time (`-clock`) replay state as JSON.                 |
+| [`cmd/demolayout`](cmd/demolayout)     | Inspect container header offsets, full-packet ticks, and inner packet message histograms.     |
+| [`cmd/demomoments`](cmd/demomoments)   | Fast disk-speed scan for clip-worthy moments (kills, streaks, chat, parries, state changes).  |
+
+## Why s2replay
+
+- **Streaming by default.** `NewParserFromReader` reads one outer demo command
+  at a time, and `analysis.Analyze` emits records as intervals close, keeping
+  memory bounded regardless of match length.
+- **Reflect-free protobufs.** Generated bindings in [`protocol`](protocol) use
+  [protobuf-go-lite], avoiding reflection on the wire decode path.
+- **Minimal dependencies.** Pure Go with a small dependency tree—Snappy
+  decompression, `protobuf-go-lite`, and EasyJSON.
+- **Deterministic and replay-local.** Every output is derived strictly from the
+  `.dem` bytes, and `identity.go` tracks a verified digest of the parser and
+  analysis source for reproducible extraction.
+
+[protobuf-go-lite]: https://github.com/aperturerobotics/protobuf-go-lite
 
 ## Development
 
+```sh
+make test    # Run the Go test suite
+make lint    # Run golangci-lint
+make verify  # Check parser source digest, tests, and go vet
+make gen     # Regenerate protocol/ and dispatch_generated.go
 ```
-make lint
-make test
-```
+
+The Deadlock protocol bindings under [`protocol`](protocol) are generated from
+the pinned `generator/Protobufs` submodule via `make gen` and are never
+hand-edited. See [CONTRIBUTING.md](CONTRIBUTING.md) for commit conventions and
+digest update instructions.
 
 ## License
 
