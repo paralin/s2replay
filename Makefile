@@ -80,10 +80,10 @@ format: $(GOFUMPT) $(GOIMPORTS)
 	$(GOIMPORTS) -w ./
 	$(GOFUMPT) -w ./
 
-# parser-digest-check verifies the generated parser source identity and clean source tree.
+# parser-digest-check verifies the generated parser source identity.
 .PHONY: parser-digest-check
 parser-digest-check:
-	go run ./scripts/parserdigest -check
+	go run -mod=readonly ./scripts/parserdigest -check
 
 .PHONY: verify
 verify: parser-digest-check
