@@ -157,17 +157,27 @@ func TestEntityRewriterCarriesSerial(t *testing.T) {
 
 	// The plain field keeps the handle-shaped value: decode it directly.
 	r := newPacketReader(msg.GetEntityData())
-	r.readUBitVar()
-	r.readBits(2 + 4)
-	r.readBits(17)
-	r.readUvarint32()
+	if _, err := r.readUBitVar(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.readBits(2 + 4); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.readBits(17); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.readUvarint32(); err != nil {
+		t.Fatal(err)
+	}
 	paths, err := readFieldPaths(r, nil)
 	if err != nil || len(paths) != 2 {
 		t.Fatalf("paths %v %v", paths, err)
 	}
-	r.readUvarint32()
-	if v, _ := r.readUvarint32(); v != from {
-		t.Fatalf("plain field %#x, want %#x", v, from)
+	if _, err := r.readUvarint32(); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := r.readUvarint32(); err != nil || v != from {
+		t.Fatalf("plain field %#x (err=%v), want %#x", v, err, from)
 	}
 
 	// An update stream, after the frame, rewrites handles by the same rule.

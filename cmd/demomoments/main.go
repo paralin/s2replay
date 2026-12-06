@@ -45,7 +45,6 @@ type event struct {
 
 func main() {
 	out := bufio.NewWriter(os.Stdout)
-	defer out.Flush()
 	enc := json.NewEncoder(out)
 	for _, path := range os.Args[1:] {
 		if err := scan(path, enc); err != nil {
@@ -54,6 +53,10 @@ func main() {
 		if err := scanParries(path, enc); err != nil {
 			fmt.Fprintf(os.Stderr, "%s: parries: %v\n", path, err)
 		}
+	}
+	if err := out.Flush(); err != nil {
+		fmt.Fprintf(os.Stderr, "flush: %v\n", err)
+		os.Exit(1)
 	}
 }
 

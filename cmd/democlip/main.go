@@ -345,7 +345,13 @@ type options struct {
 // keep returns the filter for the messages a segment's packets copy.
 func (o options) keep() func(uint32) bool {
 	return func(kind uint32) bool {
-		return !(o.stripUserCmds && isUserCmd(kind)) && !(o.stripCamera && isCameraCommand(kind))
+		if o.stripUserCmds && isUserCmd(kind) {
+			return false
+		}
+		if o.stripCamera && isCameraCommand(kind) {
+			return false
+		}
+		return true
 	}
 }
 
@@ -709,6 +715,7 @@ func (r *bitReader) bits(n int) uint32 {
 	}
 	return v
 }
+
 func (r *bitReader) bytes(n int) []byte {
 	out := make([]byte, n)
 	if r.pos&7 == 0 {
@@ -721,6 +728,7 @@ func (r *bitReader) bytes(n int) []byte {
 	}
 	return out
 }
+
 func (r *bitReader) ubitvar() uint32 {
 	v := r.bits(6)
 	switch v & 0x30 {
@@ -733,6 +741,7 @@ func (r *bitReader) ubitvar() uint32 {
 	}
 	return v
 }
+
 func (r *bitReader) varint() uint32 {
 	var v uint32
 	for s := 0; s < 35; s += 7 {
@@ -759,6 +768,7 @@ func (w *bitWriter) bits(v uint32, n int) {
 		w.pos++
 	}
 }
+
 func (w *bitWriter) ubitvar(v uint32) {
 	switch {
 	case v < 16:
@@ -774,6 +784,7 @@ func (w *bitWriter) ubitvar(v uint32) {
 		w.bits(v>>4, 28)
 	}
 }
+
 func (w *bitWriter) varint(v uint32) {
 	for {
 		b := v & 0x7f

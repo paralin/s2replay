@@ -144,7 +144,8 @@ func TestBaselineUpdatesFollowOutputSlots(t *testing.T) {
 		got = append(got, entries...)
 	})
 	want := []s2replay.StringTableEntry{
-		{Index: 0, Key: "778", Value: []byte{18}}, {Index: 1, Key: "775", Value: []byte{16}},
+		{Index: 0, Key: "778", Value: []byte{18}},
+		{Index: 1, Key: "775", Value: []byte{16}},
 		{Index: 2, Key: "900", Value: []byte{14}},
 	}
 	if len(got) != len(want) {

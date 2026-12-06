@@ -15,7 +15,7 @@ func withParser(path string, fn func(*s2replay.Parser) error) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	p, err := s2replay.NewParserFromReader(context.Background(), f)
 	if err != nil {
 		return err

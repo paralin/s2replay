@@ -201,6 +201,7 @@ func (r *bitReader) ubitvar() uint32 {
 	}
 	return v
 }
+
 func (r *bitReader) varint() uint32 {
 	var v uint32
 	for s := 0; s < 35; s += 7 {
