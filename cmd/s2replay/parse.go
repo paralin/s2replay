@@ -18,7 +18,6 @@ func runParse(path string) error {
 
 // parseReport walks p's commands and prints the container and clock report.
 func parseReport(p *s2replay.Parser) error {
-
 	counts := map[protocol.EDemoCommands]int{}
 	var total int
 	var lastTick uint32
