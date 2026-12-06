@@ -339,6 +339,14 @@ func (w *writer) putPacket(tick uint32, data []byte) {
 
 type options struct {
 	stripUserCmds bool
+	stripCamera   bool
+}
+
+// keep returns the filter for the messages a segment's packets copy.
+func (o options) keep() func(uint32) bool {
+	return func(kind uint32) bool {
+		return !(o.stripUserCmds && isUserCmd(kind)) && !(o.stripCamera && isCameraCommand(kind))
+	}
 }
 
 func clip(segs []segment, opt options) []byte {
@@ -393,10 +401,7 @@ func clip(segs []segment, opt options) []byte {
 		var off int64
 		prev := max(game, entityFrame)
 		retick := func(old uint32) uint32 { return uint32(int64(old) + off) }
-		keep := keepAll
-		if opt.stripUserCmds {
-			keep = dropUserCmds
-		}
+		keep := opt.keep()
 		// track reticks a written packet and records its game tick, so the
 		// next segment starts after it.
 		track := func(old uint32) uint32 {
@@ -639,9 +644,16 @@ func keepState(kind uint32) bool {
 // deltas build on.
 const svcUserCmdKeyframe = 79
 
-// dropUserCmds drops recorded player input.
-func dropUserCmds(kind uint32) bool {
-	return kind != uint32(protocol.SVC_Messages_svc_UserCmds) && kind != svcUserCmdKeyframe
+// isUserCmd reports recorded player input.
+func isUserCmd(kind uint32) bool {
+	return kind == uint32(protocol.SVC_Messages_svc_UserCmds) || kind == svcUserCmdKeyframe
+}
+
+// isCameraCommand reports a server's camera command to one player. A demo
+// records the commands sent to every player, and playback applies each to the
+// viewer's camera, so a game whose server drives cameras pins the viewer's.
+func isCameraCommand(kind uint32) bool {
+	return kind == uint32(protocol.CitadelUserMessageIds_k_EUserMsg_CameraController)
 }
 
 // insertAfterTick returns data's message stream with the messages of extra
@@ -785,6 +797,7 @@ func must(err error) {
 func main() {
 	outPath := flag.String("o", "", "output demo")
 	strip := flag.Bool("strip-usercmds", false, "drop recorded player inputs from the clip")
+	stripCamera := flag.Bool("strip-camera", false, "drop the server's camera commands, so playback leaves the camera to the viewer")
 	fingerprints := flag.Bool("fingerprint", false, "print each demo's send table and class list SHA-256 instead of cutting")
 	flag.Parse()
 
@@ -818,5 +831,5 @@ func main() {
 		}
 		segs = append(segs, segment{src: cache[path], from: uint32(from), to: uint32(to)})
 	}
-	must(os.WriteFile(*outPath, clip(segs, options{stripUserCmds: *strip}), 0o644))
+	must(os.WriteFile(*outPath, clip(segs, options{stripUserCmds: *strip, stripCamera: *stripCamera}), 0o644))
 }
