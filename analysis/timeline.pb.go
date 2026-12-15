@@ -640,6 +640,9 @@ type TimelinePlayer struct {
 	// MeleeAbilityId is the hero's melee ability, which names the melee hits in
 	// the timeline's Hits, or 0 when the hero never melee attacked.
 	MeleeAbilityId uint32 `protobuf:"varint,27,opt,name=melee_ability_id,json=meleeAbilityId,proto3" json:"meleeAbilityId,omitempty"`
+	// NeutralDamage is the part of FarmDamage the hero dealt to neutral camps
+	// during each sample's step; the rest went to lane troopers.
+	NeutralDamage []int32 `protobuf:"varint,28,rep,packed,name=neutral_damage,json=neutralDamage,proto3" json:"neutralDamage,omitempty"`
 }
 
 func (x *TimelinePlayer) Reset() {
@@ -835,6 +838,13 @@ func (x *TimelinePlayer) GetMeleeAbilityId() uint32 {
 		return x.MeleeAbilityId
 	}
 	return 0
+}
+
+func (x *TimelinePlayer) GetNeutralDamage() []int32 {
+	if x != nil {
+		return x.NeutralDamage
+	}
+	return nil
 }
 
 // TimelineTrack is one hero's movement, sampled often enough to redraw it: the
@@ -1608,6 +1618,9 @@ func (m *TimelinePlayer) CloneVT() *TimelinePlayer {
 	}
 	if rhs := m.TrooperDamageTaken; rhs != nil {
 		r.TrooperDamageTaken = slices.Clone(rhs)
+	}
+	if rhs := m.NeutralDamage; rhs != nil {
+		r.NeutralDamage = slices.Clone(rhs)
 	}
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = slices.Clone(m.unknownFields)
@@ -2423,6 +2436,15 @@ func (this *TimelinePlayer) EqualVT(that *TimelinePlayer) bool {
 	}
 	if this.MeleeAbilityId != that.MeleeAbilityId {
 		return false
+	}
+	if len(this.NeutralDamage) != len(that.NeutralDamage) {
+		return false
+	}
+	for i, vx := range this.NeutralDamage {
+		vy := that.NeutralDamage[i]
+		if vx != vy {
+			return false
+		}
 	}
 	return string(this.unknownFields) == string(that.unknownFields)
 }
@@ -3802,6 +3824,11 @@ func (x *TimelinePlayer) MarshalProtoJSON(s *json.MarshalState) {
 		s.WriteObjectField("meleeAbilityId")
 		s.WriteUint32(x.MeleeAbilityId)
 	}
+	if len(x.NeutralDamage) > 0 || s.HasField("neutralDamage") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("neutralDamage")
+		s.WriteInt32Array(x.NeutralDamage)
+	}
 	s.WriteObjectEnd()
 }
 
@@ -3984,6 +4011,13 @@ func (x *TimelinePlayer) UnmarshalProtoJSON(s *json.UnmarshalState) {
 		case "melee_ability_id", "meleeAbilityId":
 			s.AddField("melee_ability_id")
 			x.MeleeAbilityId = s.ReadUint32()
+		case "neutral_damage", "neutralDamage":
+			s.AddField("neutral_damage")
+			if s.ReadNil() {
+				x.NeutralDamage = nil
+				return
+			}
+			x.NeutralDamage = s.ReadInt32Array()
 		}
 	})
 }
@@ -5201,21 +5235,14 @@ func (m *TimelinePlayer) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
-	if m.MeleeAbilityId != 0 {
-		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(m.MeleeAbilityId))
-		i--
-		dAtA[i] = 0x1
-		i--
-		dAtA[i] = 0xd8
-	}
-	if len(m.TrooperDamageTaken) > 0 {
+	if len(m.NeutralDamage) > 0 {
 		var pksize2 int
-		for _, num := range m.TrooperDamageTaken {
+		for _, num := range m.NeutralDamage {
 			pksize2 += protobuf_go_lite.SizeOfVarint(uint64(num))
 		}
 		i -= pksize2
 		j1 := i
-		for _, num1 := range m.TrooperDamageTaken {
+		for _, num1 := range m.NeutralDamage {
 			num := uint64(num1)
 			for num >= 1<<7 {
 				dAtA[j1] = uint8(uint64(num)&0x7f | 0x80)
@@ -5226,6 +5253,36 @@ func (m *TimelinePlayer) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 			j1++
 		}
 		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(pksize2))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0xe2
+	}
+	if m.MeleeAbilityId != 0 {
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(m.MeleeAbilityId))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0xd8
+	}
+	if len(m.TrooperDamageTaken) > 0 {
+		var pksize4 int
+		for _, num := range m.TrooperDamageTaken {
+			pksize4 += protobuf_go_lite.SizeOfVarint(uint64(num))
+		}
+		i -= pksize4
+		j3 := i
+		for _, num1 := range m.TrooperDamageTaken {
+			num := uint64(num1)
+			for num >= 1<<7 {
+				dAtA[j3] = uint8(uint64(num)&0x7f | 0x80)
+				num >>= 7
+				j3++
+			}
+			dAtA[j3] = uint8(num)
+			j3++
+		}
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(pksize4))
 		i--
 		dAtA[i] = 0x1
 		i--
@@ -5244,36 +5301,13 @@ func (m *TimelinePlayer) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		dAtA[i] = 0xca
 	}
 	if len(m.Deaths) > 0 {
-		var pksize4 int
-		for _, num := range m.Deaths {
-			pksize4 += protobuf_go_lite.SizeOfVarint(uint64(num))
-		}
-		i -= pksize4
-		j3 := i
-		for _, num1 := range m.Deaths {
-			num := uint64(num1)
-			for num >= 1<<7 {
-				dAtA[j3] = uint8(uint64(num)&0x7f | 0x80)
-				num >>= 7
-				j3++
-			}
-			dAtA[j3] = uint8(num)
-			j3++
-		}
-		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(pksize4))
-		i--
-		dAtA[i] = 0x1
-		i--
-		dAtA[i] = 0xc2
-	}
-	if len(m.Assists) > 0 {
 		var pksize6 int
-		for _, num := range m.Assists {
+		for _, num := range m.Deaths {
 			pksize6 += protobuf_go_lite.SizeOfVarint(uint64(num))
 		}
 		i -= pksize6
 		j5 := i
-		for _, num1 := range m.Assists {
+		for _, num1 := range m.Deaths {
 			num := uint64(num1)
 			for num >= 1<<7 {
 				dAtA[j5] = uint8(uint64(num)&0x7f | 0x80)
@@ -5287,16 +5321,16 @@ func (m *TimelinePlayer) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i--
 		dAtA[i] = 0x1
 		i--
-		dAtA[i] = 0xba
+		dAtA[i] = 0xc2
 	}
-	if len(m.Kills) > 0 {
+	if len(m.Assists) > 0 {
 		var pksize8 int
-		for _, num := range m.Kills {
+		for _, num := range m.Assists {
 			pksize8 += protobuf_go_lite.SizeOfVarint(uint64(num))
 		}
 		i -= pksize8
 		j7 := i
-		for _, num1 := range m.Kills {
+		for _, num1 := range m.Assists {
 			num := uint64(num1)
 			for num >= 1<<7 {
 				dAtA[j7] = uint8(uint64(num)&0x7f | 0x80)
@@ -5310,16 +5344,16 @@ func (m *TimelinePlayer) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i--
 		dAtA[i] = 0x1
 		i--
-		dAtA[i] = 0xb2
+		dAtA[i] = 0xba
 	}
-	if len(m.Denies) > 0 {
+	if len(m.Kills) > 0 {
 		var pksize10 int
-		for _, num := range m.Denies {
+		for _, num := range m.Kills {
 			pksize10 += protobuf_go_lite.SizeOfVarint(uint64(num))
 		}
 		i -= pksize10
 		j9 := i
-		for _, num1 := range m.Denies {
+		for _, num1 := range m.Kills {
 			num := uint64(num1)
 			for num >= 1<<7 {
 				dAtA[j9] = uint8(uint64(num)&0x7f | 0x80)
@@ -5333,16 +5367,16 @@ func (m *TimelinePlayer) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i--
 		dAtA[i] = 0x1
 		i--
-		dAtA[i] = 0xaa
+		dAtA[i] = 0xb2
 	}
-	if len(m.LastHits) > 0 {
+	if len(m.Denies) > 0 {
 		var pksize12 int
-		for _, num := range m.LastHits {
+		for _, num := range m.Denies {
 			pksize12 += protobuf_go_lite.SizeOfVarint(uint64(num))
 		}
 		i -= pksize12
 		j11 := i
-		for _, num1 := range m.LastHits {
+		for _, num1 := range m.Denies {
 			num := uint64(num1)
 			for num >= 1<<7 {
 				dAtA[j11] = uint8(uint64(num)&0x7f | 0x80)
@@ -5356,16 +5390,16 @@ func (m *TimelinePlayer) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i--
 		dAtA[i] = 0x1
 		i--
-		dAtA[i] = 0xa2
+		dAtA[i] = 0xaa
 	}
-	if len(m.Level) > 0 {
+	if len(m.LastHits) > 0 {
 		var pksize14 int
-		for _, num := range m.Level {
+		for _, num := range m.LastHits {
 			pksize14 += protobuf_go_lite.SizeOfVarint(uint64(num))
 		}
 		i -= pksize14
 		j13 := i
-		for _, num1 := range m.Level {
+		for _, num1 := range m.LastHits {
 			num := uint64(num1)
 			for num >= 1<<7 {
 				dAtA[j13] = uint8(uint64(num)&0x7f | 0x80)
@@ -5379,16 +5413,16 @@ func (m *TimelinePlayer) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i--
 		dAtA[i] = 0x1
 		i--
-		dAtA[i] = 0x9a
+		dAtA[i] = 0xa2
 	}
-	if len(m.Souls) > 0 {
+	if len(m.Level) > 0 {
 		var pksize16 int
-		for _, num := range m.Souls {
+		for _, num := range m.Level {
 			pksize16 += protobuf_go_lite.SizeOfVarint(uint64(num))
 		}
 		i -= pksize16
 		j15 := i
-		for _, num1 := range m.Souls {
+		for _, num1 := range m.Level {
 			num := uint64(num1)
 			for num >= 1<<7 {
 				dAtA[j15] = uint8(uint64(num)&0x7f | 0x80)
@@ -5402,16 +5436,16 @@ func (m *TimelinePlayer) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i--
 		dAtA[i] = 0x1
 		i--
-		dAtA[i] = 0x92
+		dAtA[i] = 0x9a
 	}
-	if len(m.MidBossDamage) > 0 {
+	if len(m.Souls) > 0 {
 		var pksize18 int
-		for _, num := range m.MidBossDamage {
+		for _, num := range m.Souls {
 			pksize18 += protobuf_go_lite.SizeOfVarint(uint64(num))
 		}
 		i -= pksize18
 		j17 := i
-		for _, num1 := range m.MidBossDamage {
+		for _, num1 := range m.Souls {
 			num := uint64(num1)
 			for num >= 1<<7 {
 				dAtA[j17] = uint8(uint64(num)&0x7f | 0x80)
@@ -5425,16 +5459,16 @@ func (m *TimelinePlayer) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i--
 		dAtA[i] = 0x1
 		i--
-		dAtA[i] = 0x8a
+		dAtA[i] = 0x92
 	}
-	if len(m.ObjectiveDamage) > 0 {
+	if len(m.MidBossDamage) > 0 {
 		var pksize20 int
-		for _, num := range m.ObjectiveDamage {
+		for _, num := range m.MidBossDamage {
 			pksize20 += protobuf_go_lite.SizeOfVarint(uint64(num))
 		}
 		i -= pksize20
 		j19 := i
-		for _, num1 := range m.ObjectiveDamage {
+		for _, num1 := range m.MidBossDamage {
 			num := uint64(num1)
 			for num >= 1<<7 {
 				dAtA[j19] = uint8(uint64(num)&0x7f | 0x80)
@@ -5448,16 +5482,16 @@ func (m *TimelinePlayer) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i--
 		dAtA[i] = 0x1
 		i--
-		dAtA[i] = 0x82
+		dAtA[i] = 0x8a
 	}
-	if len(m.FarmDamage) > 0 {
+	if len(m.ObjectiveDamage) > 0 {
 		var pksize22 int
-		for _, num := range m.FarmDamage {
+		for _, num := range m.ObjectiveDamage {
 			pksize22 += protobuf_go_lite.SizeOfVarint(uint64(num))
 		}
 		i -= pksize22
 		j21 := i
-		for _, num1 := range m.FarmDamage {
+		for _, num1 := range m.ObjectiveDamage {
 			num := uint64(num1)
 			for num >= 1<<7 {
 				dAtA[j21] = uint8(uint64(num)&0x7f | 0x80)
@@ -5469,44 +5503,67 @@ func (m *TimelinePlayer) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		}
 		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(pksize22))
 		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0x82
+	}
+	if len(m.FarmDamage) > 0 {
+		var pksize24 int
+		for _, num := range m.FarmDamage {
+			pksize24 += protobuf_go_lite.SizeOfVarint(uint64(num))
+		}
+		i -= pksize24
+		j23 := i
+		for _, num1 := range m.FarmDamage {
+			num := uint64(num1)
+			for num >= 1<<7 {
+				dAtA[j23] = uint8(uint64(num)&0x7f | 0x80)
+				num >>= 7
+				j23++
+			}
+			dAtA[j23] = uint8(num)
+			j23++
+		}
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(pksize24))
+		i--
 		dAtA[i] = 0x7a
 	}
 	if len(m.Speed) > 0 {
 		for iNdEx := len(m.Speed) - 1; iNdEx >= 0; iNdEx-- {
-			f23 := math.Float32bits(float32(m.Speed[iNdEx]))
+			f25 := math.Float32bits(float32(m.Speed[iNdEx]))
 			i -= 4
-			binary.LittleEndian.PutUint32(dAtA[i:], uint32(f23))
+			binary.LittleEndian.PutUint32(dAtA[i:], uint32(f25))
 		}
 		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(len(m.Speed)*4))
 		i--
 		dAtA[i] = 0x72
 	}
 	if len(m.NetWorth) > 0 {
-		var pksize25 int
+		var pksize27 int
 		for _, num := range m.NetWorth {
-			pksize25 += protobuf_go_lite.SizeOfVarint(uint64(num))
+			pksize27 += protobuf_go_lite.SizeOfVarint(uint64(num))
 		}
-		i -= pksize25
-		j24 := i
+		i -= pksize27
+		j26 := i
 		for _, num1 := range m.NetWorth {
 			num := uint64(num1)
 			for num >= 1<<7 {
-				dAtA[j24] = uint8(uint64(num)&0x7f | 0x80)
+				dAtA[j26] = uint8(uint64(num)&0x7f | 0x80)
 				num >>= 7
-				j24++
+				j26++
 			}
-			dAtA[j24] = uint8(num)
-			j24++
+			dAtA[j26] = uint8(num)
+			j26++
 		}
-		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(pksize25))
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(pksize27))
 		i--
 		dAtA[i] = 0x6a
 	}
 	if len(m.Yaw) > 0 {
 		for iNdEx := len(m.Yaw) - 1; iNdEx >= 0; iNdEx-- {
-			f26 := math.Float32bits(float32(m.Yaw[iNdEx]))
+			f28 := math.Float32bits(float32(m.Yaw[iNdEx]))
 			i -= 4
-			binary.LittleEndian.PutUint32(dAtA[i:], uint32(f26))
+			binary.LittleEndian.PutUint32(dAtA[i:], uint32(f28))
 		}
 		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(len(m.Yaw)*4))
 		i--
@@ -5527,9 +5584,9 @@ func (m *TimelinePlayer) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 	}
 	if len(m.MaxHealth) > 0 {
 		for iNdEx := len(m.MaxHealth) - 1; iNdEx >= 0; iNdEx-- {
-			f27 := math.Float32bits(float32(m.MaxHealth[iNdEx]))
+			f29 := math.Float32bits(float32(m.MaxHealth[iNdEx]))
 			i -= 4
-			binary.LittleEndian.PutUint32(dAtA[i:], uint32(f27))
+			binary.LittleEndian.PutUint32(dAtA[i:], uint32(f29))
 		}
 		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(len(m.MaxHealth)*4))
 		i--
@@ -5537,9 +5594,9 @@ func (m *TimelinePlayer) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 	}
 	if len(m.Health) > 0 {
 		for iNdEx := len(m.Health) - 1; iNdEx >= 0; iNdEx-- {
-			f28 := math.Float32bits(float32(m.Health[iNdEx]))
+			f30 := math.Float32bits(float32(m.Health[iNdEx]))
 			i -= 4
-			binary.LittleEndian.PutUint32(dAtA[i:], uint32(f28))
+			binary.LittleEndian.PutUint32(dAtA[i:], uint32(f30))
 		}
 		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(len(m.Health)*4))
 		i--
@@ -5547,9 +5604,9 @@ func (m *TimelinePlayer) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 	}
 	if len(m.Z) > 0 {
 		for iNdEx := len(m.Z) - 1; iNdEx >= 0; iNdEx-- {
-			f29 := math.Float32bits(float32(m.Z[iNdEx]))
+			f31 := math.Float32bits(float32(m.Z[iNdEx]))
 			i -= 4
-			binary.LittleEndian.PutUint32(dAtA[i:], uint32(f29))
+			binary.LittleEndian.PutUint32(dAtA[i:], uint32(f31))
 		}
 		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(len(m.Z)*4))
 		i--
@@ -5557,9 +5614,9 @@ func (m *TimelinePlayer) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 	}
 	if len(m.Y) > 0 {
 		for iNdEx := len(m.Y) - 1; iNdEx >= 0; iNdEx-- {
-			f30 := math.Float32bits(float32(m.Y[iNdEx]))
+			f32 := math.Float32bits(float32(m.Y[iNdEx]))
 			i -= 4
-			binary.LittleEndian.PutUint32(dAtA[i:], uint32(f30))
+			binary.LittleEndian.PutUint32(dAtA[i:], uint32(f32))
 		}
 		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(len(m.Y)*4))
 		i--
@@ -5567,9 +5624,9 @@ func (m *TimelinePlayer) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 	}
 	if len(m.X) > 0 {
 		for iNdEx := len(m.X) - 1; iNdEx >= 0; iNdEx-- {
-			f31 := math.Float32bits(float32(m.X[iNdEx]))
+			f33 := math.Float32bits(float32(m.X[iNdEx]))
 			i -= 4
-			binary.LittleEndian.PutUint32(dAtA[i:], uint32(f31))
+			binary.LittleEndian.PutUint32(dAtA[i:], uint32(f33))
 		}
 		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(len(m.X)*4))
 		i--
@@ -6527,6 +6584,13 @@ func (m *TimelinePlayer) SizeVT() (n int) {
 	}
 	if m.MeleeAbilityId != 0 {
 		n += 2 + protobuf_go_lite.SizeOfVarint(uint64(m.MeleeAbilityId))
+	}
+	if len(m.NeutralDamage) > 0 {
+		l = 0
+		for _, e := range m.NeutralDamage {
+			l += protobuf_go_lite.SizeOfVarint(uint64(e))
+		}
+		n += 2 + protobuf_go_lite.SizeOfVarint(uint64(l)) + l
 	}
 	n += len(m.unknownFields)
 	return n
@@ -7547,6 +7611,19 @@ func (x *TimelinePlayer) MarshalProtoText() string {
 		}
 		sb.WriteString("melee_ability_id: ")
 		sb.WriteString(strconv.FormatUint(uint64(x.MeleeAbilityId), 10))
+	}
+	if len(x.NeutralDamage) > 0 {
+		if sb.Len() > 16 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("neutral_damage: [")
+		for i, v := range x.NeutralDamage {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			sb.WriteString(strconv.FormatInt(int64(v), 10))
+		}
+		sb.WriteString("]")
 	}
 	sb.WriteString("}")
 	return sb.String()
@@ -10090,6 +10167,54 @@ func (m *TimelinePlayer) UnmarshalVT(dAtA []byte) error {
 			m.MeleeAbilityId, iNdEx, err = protobuf_go_lite.DecodeVarintUint32(dAtA, iNdEx)
 			if err != nil {
 				return err
+			}
+		case 28:
+			if wireType == 0 {
+				var v int32
+				v, iNdEx, err = protobuf_go_lite.DecodeVarintInt32(dAtA, iNdEx)
+				if err != nil {
+					return err
+				}
+				m.NeutralDamage = append(m.NeutralDamage, v)
+			} else if wireType == 2 {
+				var packedLen int
+				var _v uint64
+				_v, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+				packedLen = int(_v)
+				if err != nil {
+					return err
+				}
+				if packedLen < 0 {
+					return protobuf_go_lite.ErrInvalidLength
+				}
+				postIndex := iNdEx + packedLen
+				if postIndex < 0 {
+					return protobuf_go_lite.ErrInvalidLength
+				}
+				if postIndex > l {
+					return io.ErrUnexpectedEOF
+				}
+				var elementCount int
+				var count int
+				for _, integer := range dAtA[iNdEx:postIndex] {
+					if integer < 128 {
+						count++
+					}
+				}
+				elementCount = count
+				if elementCount != 0 && len(m.NeutralDamage) == 0 {
+					m.NeutralDamage = make([]int32, 0, elementCount)
+				}
+				for iNdEx < postIndex {
+					var v int32
+					v, iNdEx, err = protobuf_go_lite.DecodeVarintInt32(dAtA, iNdEx)
+					if err != nil {
+						return err
+					}
+					m.NeutralDamage = append(m.NeutralDamage, v)
+				}
+			} else {
+				return fmt.Errorf("proto: wrong wireType = %d for field NeutralDamage", wireType)
 			}
 		default:
 			iNdEx = preIndex

@@ -74,11 +74,16 @@ const (
 	// targetTrooperTaken is damage troopers dealt to the hero, the one column
 	// counted on the victim's side.
 	targetTrooperTaken
+	// targetNeutral is damage to neutral camps, counted in targetFarm as well.
+	targetNeutral
 )
 
-// trooperClass is the game's target type of a lane trooper, as
-// damageTargetOf lists it.
-const trooperClass = 4
+// trooperClass and neutralClass are the game's target types of a lane
+// trooper and a neutral camp creature, as damageTargetOf lists them.
+const (
+	trooperClass = 4
+	neutralClass = 6
+)
 
 // damageTargetOf returns the column for a damage event's victim class. The
 // values are the game's own target types, measured against entity classes: 4
@@ -87,7 +92,7 @@ const trooperClass = 4
 // such as 25 for soul orbs, are not counted.
 func damageTargetOf(victimClass uint32) damageTarget {
 	switch victimClass {
-	case 4, 6:
+	case trooperClass, neutralClass:
 		return targetFarm
 	case 5, 28, 29, 30, 31:
 		return targetObjective
@@ -639,6 +644,9 @@ func (b *timelineBuilder) acceptDamage(t float64, d *s2replay.DamageEvent) {
 		}
 	default:
 		attacker.addDamage(damageTargetOf(d.VictimClass), t, d.Damage)
+		if d.VictimClass == neutralClass {
+			attacker.addDamage(targetNeutral, t, d.Damage)
+		}
 	}
 }
 
@@ -667,6 +675,8 @@ func (pl *timelinePlayer) damage(target damageTarget) *[]int32 {
 		return &pl.row.MidBossDamage
 	case targetTrooperTaken:
 		return &pl.row.TrooperDamageTaken
+	case targetNeutral:
+		return &pl.row.NeutralDamage
 	}
 	return nil
 }
@@ -818,7 +828,7 @@ func (b *timelineBuilder) publish() *MatchTimeline {
 		for len(pl.row.X) < b.samples {
 			pl.appendFrame()
 		}
-		for _, target := range []damageTarget{targetFarm, targetObjective, targetMidBoss, targetTrooperTaken} {
+		for _, target := range []damageTarget{targetFarm, targetObjective, targetMidBoss, targetTrooperTaken, targetNeutral} {
 			column := pl.damage(target)
 			*column = append(*column, make([]int32, max(0, b.samples-len(*column)))...)[:b.samples]
 		}

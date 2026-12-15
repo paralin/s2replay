@@ -1,10 +1,10 @@
 {
   "version": 2,
-  "protocFlagsHash": "949871a87d33d791e2e2c85355e594b56cee2f116b46e75a114d09434058d6cd",
+  "protocFlagsHash": "917b00fb2c966c0df01e7b232f401402aaa0488f2610c404aee74a9de89a8f1c",
   "toolVersions": "protoc=embedded,protobuf-go-lite=v0.14.0,starpc=v0.49.18",
   "packages": {
     "github.com/paralin/s2replay/analysis": {
-      "hash": "e48fb966b63ee39ccee370f19fb6a685cc2d57d463b176aca6f8a11a965e38ba",
+      "hash": "223b96f2db6662cf5a2ade423b5772480a298f603ebacabf2196bec3497b58e2",
       "generatedFiles": [
         "analysis/analysis.pb.go",
         "analysis/timeline.pb.go"

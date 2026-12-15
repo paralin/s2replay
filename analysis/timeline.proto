@@ -191,6 +191,9 @@ message TimelinePlayer {
   // MeleeAbilityId is the hero's melee ability, which names the melee hits in
   // the timeline's Hits, or 0 when the hero never melee attacked.
   uint32 melee_ability_id = 27;
+  // NeutralDamage is the part of FarmDamage the hero dealt to neutral camps
+  // during each sample's step; the rest went to lane troopers.
+  repeated int32 neutral_damage = 28;
 }
 
 // TimelineTrack is one hero's movement, sampled often enough to redraw it: the

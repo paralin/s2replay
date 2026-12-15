@@ -56,7 +56,7 @@ func TestMatchTimelineMatchesPostMatch(t *testing.T) {
 	}
 	byAccount := make(map[uint32]*TimelinePlayer)
 	for _, pl := range tl.GetPlayers() {
-		for name, n := range map[string]int{"alive": len(pl.GetAlive()), "net worth": len(pl.GetNetWorth()), "farm damage": len(pl.GetFarmDamage()), "trooper damage taken": len(pl.GetTrooperDamageTaken()), "kills": len(pl.GetKills()), "last hits": len(pl.GetLastHits())} {
+		for name, n := range map[string]int{"alive": len(pl.GetAlive()), "net worth": len(pl.GetNetWorth()), "farm damage": len(pl.GetFarmDamage()), "trooper damage taken": len(pl.GetTrooperDamageTaken()), "neutral damage": len(pl.GetNeutralDamage()), "kills": len(pl.GetKills()), "last hits": len(pl.GetLastHits())} {
 			if n != samples {
 				t.Fatalf("player %d has %d %s samples, want %d", pl.GetAccountId(), n, name, samples)
 			}
@@ -74,6 +74,21 @@ func TestMatchTimelineMatchesPostMatch(t *testing.T) {
 		if taken <= 0 {
 			t.Fatalf("player %d took no trooper damage", pl.GetAccountId())
 		}
+	}
+
+	// Neutral camp damage is part of farm damage in every step, and the
+	// heroes farm the jungle in a whole match.
+	var neutral int32
+	for _, pl := range tl.GetPlayers() {
+		for k, v := range pl.GetNeutralDamage() {
+			if v > pl.GetFarmDamage()[k] {
+				t.Fatalf("player %d step %d: neutral damage %d above farm damage %d", pl.GetAccountId(), k, v, pl.GetFarmDamage()[k])
+			}
+			neutral += v
+		}
+	}
+	if neutral <= 0 {
+		t.Fatal("no hero damaged a neutral camp")
 	}
 	// Every hero melee attacks, of a known kind, and lands melee hits on
 	// heroes under its melee ability; some parries catch an attack.
