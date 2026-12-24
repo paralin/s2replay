@@ -90,7 +90,6 @@ func (p *Parser) applyActiveModifierItem(tick uint32, item *stringTableItem) err
 		removed := prev.entry
 		removed.Tick, removed.GameTime = tick, p.clock.GameTime()
 		removed.Transition, removed.MatchedPrior = ModifierRemove, true
-		p.pendingModifiers = append(p.pendingModifiers, removed)
 		p.appendModifierEvent(removed)
 	}
 	ev := modifierEventFromEntry(tick, p.clock.GameTime(), item.index, entry)
@@ -100,7 +99,6 @@ func (p *Parser) applyActiveModifierItem(tick uint32, item *stringTableItem) err
 	case removal:
 		ev.Transition = ModifierRemove
 		delete(p.modifiers, item.index)
-		p.pendingModifiers = append(p.pendingModifiers, ev)
 		p.appendModifierEvent(ev)
 		return nil
 	case hadPrev:
@@ -111,12 +109,16 @@ func (p *Parser) applyActiveModifierItem(tick uint32, item *stringTableItem) err
 	state := modifierState{entry: ev, payload: entry}
 	state.entry.PayloadProto = bytes.Clone(ev.PayloadProto)
 	p.modifiers[item.index] = state
-	p.pendingModifiers = append(p.pendingModifiers, ev)
 	p.appendModifierEvent(ev)
 	return nil
 }
 
+// appendModifierEvent queues a transition as a unified event, and also for
+// NextModifierEvent unless an event consumer reads the parser.
 func (p *Parser) appendModifierEvent(ev ModifierEvent) {
+	if !p.eventOnly {
+		p.pendingModifiers = append(p.pendingModifiers, ev)
+	}
 	ev.PayloadProto = bytes.Clone(ev.PayloadProto)
 	entity := int32(ev.Parent & uint32(entityHandleMask))
 	slot, ok := p.entityPlayerSlots[entity]

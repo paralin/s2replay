@@ -76,7 +76,7 @@ type Parser struct {
 	jumpLastSeen map[entityEpoch]jumpState
 	// stopped makes the next Next call report io.EOF once set.
 	stopped bool
-	// eventOnly suppresses sample retention when set.
+	// eventOnly suppresses sample and modifier retention when set.
 	eventOnly bool
 	// worldSnapshotMode suppresses event retention during snapshot walks.
 	worldSnapshotMode bool

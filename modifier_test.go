@@ -79,6 +79,38 @@ func TestModifierUnknownSerialDoesNotInventReplacement(t *testing.T) {
 }
 
 // TestModifierPayloadMergeContract pins the generated codec used for instance deltas.
+// TestModifierEventConsumer queues a transition once for a reader of unified
+// events, and drops what was queued before it began to read them.
+func TestModifierEventConsumer(t *testing.T) {
+	p := &Parser{clock: newClock(), modifiers: make(map[int32]modifierState)}
+	parent := uint32(10)
+	apply := func(index int32) {
+		t.Helper()
+		data, err := (&protocol.CModifierTableEntry{Parent: &parent}).MarshalVT()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := p.applyActiveModifierItem(1, &stringTableItem{index: index, value: data}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Before the first event is read, either consumer may follow.
+	apply(1)
+	if len(p.pendingModifiers) != 1 || len(p.pendingEvents) != 1 {
+		t.Fatalf("queued %d modifiers and %d events", len(p.pendingModifiers), len(p.pendingEvents))
+	}
+
+	// Reading an event leaves only the event queue.
+	if ev, err := p.NextEvent(); err != nil || ev.Type != EventModifier {
+		t.Fatalf("event = %+v, %v", ev, err)
+	}
+	apply(2)
+	if len(p.pendingModifiers) != 0 || len(p.pendingEvents) != 1 {
+		t.Fatalf("an event reader queued %d modifiers and %d events", len(p.pendingModifiers), len(p.pendingEvents))
+	}
+}
+
 func TestModifierPayloadMergeContract(t *testing.T) {
 	truth, falsity := true, false
 	one, zero := int32(1), int32(0)

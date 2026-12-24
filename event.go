@@ -343,13 +343,14 @@ type DamageSummaryEvent struct {
 }
 
 // NextEvent returns the next unified typed event produced while walking the
-// demo stream. Calling it declares an event consumer: entity samples then
-// arrive only as events and are not also queued for NextEntitySample, so the
-// parser holds no sample nobody reads.
+// demo stream. Calling it declares an event consumer: entity samples and
+// modifier transitions then arrive only as events and are not also queued for
+// NextEntitySample and NextModifierEvent, so the parser holds nothing nobody
+// reads.
 func (p *Parser) NextEvent() (Event, error) {
 	if !p.eventOnly {
 		p.eventOnly = true
-		p.pendingSamples = nil
+		p.pendingSamples, p.pendingModifiers = nil, nil
 	}
 	for len(p.pendingEvents) == 0 {
 		if _, err := p.NextMessage(); err != nil {

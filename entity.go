@@ -1576,7 +1576,8 @@ func validateWorldEntitySample(sample EntitySample) error {
 	return nil
 }
 
-// SetEventMode configures unified event consumption without retaining duplicate samples.
+// SetEventMode configures unified event consumption without retaining duplicate
+// samples or modifier transitions.
 func (p *Parser) SetEventMode(enabled bool) { p.eventOnly = enabled }
 
 // ReleasePendingQueues releases decoded queues while preserving entity delta state.
