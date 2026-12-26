@@ -211,6 +211,25 @@ demolayout match.dem 100-120
 demomoments match.dem
 ```
 
+### Benchmarks: Blood vs Go
+
+Measured on a 340 MB Deadlock replay (match `147391792`, 1,994,852 events) on
+Linux x86-64, producing byte-identical event and timeline output:
+
+| Workload | Go wall time | Blood wall time | Speedup | Go peak RSS | Blood peak RSS | Memory ratio |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `s2replay emit --format pb` | 18.40 s | 6.01 s | 3.1x | 79 MB | 27 MB | 2.9x less |
+| `s2replay analyze --format pb` | 15.09 s | 4.15 s | 3.6x | 80 MB | 20 MB | 4.0x less |
+| `MatchTimeline` | 16.16 s | 5.08 s | 3.2x | 137 MB | 59 MB | 2.3x less |
+| `runback-facts` | 17.82 s | 3.46 s | 5.2x | 4,801 MB | 32 MB | 150x less |
+| `democlip` | 1.83 s | 0.45 s | 4.1x | 778 MB | 34 MB | 22.9x less |
+| `demomoments` | 20.50 s | 2.41 s | 8.5x | 985 MB | 12 MB | 82.1x less |
+
+The largest gains come from selective class, message, and string-table masks
+(`demomoments` and `runback-facts` skip decoding fields they never read) and
+streaming cuts (`democlip` and `runback-facts` avoid buffering the full demo in
+memory).
+
 ### Differences from the Go library
 
 - **Position samples**: The Go library also reads message 145, a particle
