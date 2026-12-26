@@ -1,0 +1,204 @@
+namespace s2replay.demo.entity
+
+/// OWNER is the path of a handle.
+priv const OWNER: str = "0"
+
+/// COUNT is the path of a plain number.
+priv const COUNT: str = "1"
+
+/// NAME is the path of a text.
+priv const NAME: str = "2"
+
+/// BODY is the path of a member that can be absent.
+priv const BODY: str = "3"
+
+/// LIST is the path of a list of numbers.
+priv const LIST: str = "4"
+
+/// PARTS is the path of a list of parts.
+priv const PARTS: str = "5"
+
+/// TableBuilder builds the message with the send tables.
+priv struct TableBuilder {
+    /// tables is the message.
+    priv tables: s2replay.pb.engine.CSVCMsg_FlattenedSerializer = s2replay.pb.engine.CSVCMsg_FlattenedSerializer {}
+    /// open holds the numbers of the fields that no serializer has yet.
+    priv open: Vec<i32> = []
+}
+
+/// symbol_number returns the number of a text in the message.
+priv fn symbol_number(mut b: TableBuilder, text: str) -> i32 {
+    if (try b.tables.symbols.index_of(text)) is .Ok(known) { return known.to_i32() }
+    b.tables.symbols.push(text.clone())
+    b.tables.symbols.len().to_i32() - 1
+}
+
+/// add_field adds a field to the next serializer. Encoder and serializer can be empty.
+priv fn add_field(mut b: TableBuilder, typ: str, name: str, encoder: str, serializer: str) {
+    let field = s2replay.pb.engine.ProtoFlattenedSerializerField_t {}
+    field.var_type_sym = .Some(symbol_number(mut b, typ))
+    field.var_name_sym = .Some(symbol_number(mut b, name))
+    if !encoder.is_empty() { field.var_encoder_sym = .Some(symbol_number(mut b, encoder)) }
+    if !serializer.is_empty() { field.field_serializer_name_sym = .Some(symbol_number(mut b, serializer)) }
+    b.open.push(b.tables.fields.len().to_i32())
+    b.tables.fields.push(field)
+}
+
+/// add_serializer adds a serializer with the open fields.
+priv fn add_serializer(mut b: TableBuilder, name: str, version: i32) {
+    let serializer = s2replay.pb.engine.ProtoFlattenedSerializer_t {}
+    serializer.serializer_name_sym = .Some(symbol_number(mut b, name))
+    serializer.serializer_version = .Some(version)
+    serializer.fields_index = std.mem.replace(mut b.open, [])
+    b.tables.serializers.push(serializer)
+}
+
+/// fixture_tables returns the send tables of CTarget and COther.
+priv fn fixture_tables() -> s2replay.pb.engine.CSVCMsg_FlattenedSerializer {
+    // Two parts come first, since a serializer can only use earlier ones.
+    let b = TableBuilder {}
+    add_field(mut b, "uint16", "m_cellX", "", "")
+    add_field(mut b, "Vector", "m_vecOrigin", "", "")
+    add_field(mut b, "CUtlVector< uint32 >", "m_vecTags", "", "")
+    add_serializer(mut b, "CBody", 0)
+    add_field(mut b, "int32", "m_nValue", "", "")
+    add_field(mut b, "CUtlString", "m_szLabel", "", "")
+    add_serializer(mut b, "CPart", 0)
+
+    // The class uses every shape of field.
+    add_field(mut b, "CHandle< CBaseEntity >", "m_hOwner", "", "")
+    add_field(mut b, "uint32", "m_nCount", "", "")
+    add_field(mut b, "CUtlString", "m_iszName", "", "")
+    add_field(mut b, "CBodyComponent", "CBodyComponent", "", "CBody")
+    add_field(mut b, "CUtlVector< uint32 >", "m_vecList", "", "")
+    add_field(mut b, "CUtlVectorEmbeddedNetworkVar< CPart >", "m_vecParts", "", "CPart")
+    add_field(mut b, "uint32[4]", "m_nFixed", "", "")
+    add_field(mut b, "EAbilitySlots_t", "m_eSlot", "", "")
+    add_field(mut b, "uint8", "m_nSmall", "fixed8", "")
+    add_field(mut b, "int8", "m_nSigned", "fixed8", "")
+    add_serializer(mut b, "CTarget", 0)
+    add_field(mut b, "uint32", "m_nCount", "", "")
+    add_serializer(mut b, "COther", 0)
+    b.tables
+}
+
+/// Fixture is a store with two classes, of which CTarget is wanted.
+priv struct Fixture {
+    /// schema holds the send tables.
+    priv schema: Schema
+    /// classes holds CTarget as 1 and COther as 2.
+    priv classes: Classes
+    /// entities holds the entities.
+    priv entities: Entities
+}
+
+/// new_fixture returns a store without entities.
+priv fn new_fixture() -> Fixture fails { Error } {
+    let schema = Schema.new()
+    schema.add(fixture_tables())?
+    let classes = Classes.new()
+    classes.name_class(1, "CTarget", true)?
+    classes.name_class(2, "COther", false)?
+    classes.set_limit(15)
+    classes.bind(schema)
+    Fixture { schema, classes, entities: Entities.new() }
+}
+
+/// slot_of returns the slot of a field of CTarget by its name.
+priv fn slot_of(f: Fixture, name: str) -> Slot {
+    f.classes.slot(f.schema, 1, name) ?? Slot { cell: 0xffff }
+}
+
+/// EntityWriter builds a CSVCMsg_PacketEntities.
+priv struct EntityWriter {
+    /// data is the entity data.
+    priv data: s2replay.wire.Writer = s2replay.wire.Writer.new()
+    /// lengths is the list of field lengths.
+    priv lengths: s2replay.wire.Writer = s2replay.wire.Writer.new()
+    /// count is the number of entries.
+    priv count: i32 = 0
+    /// next is the index behind the last entry's.
+    priv next: u32 = 0
+    /// from is the place where the fields of the current entry start.
+    priv from: u64 = 0
+}
+
+/// add_entry begins an entry with its two flags.
+priv fn add_entry(mut e: EntityWriter, index: u32, command: u32) {
+    e.data.ubitvar(index - e.next)
+    e.data.bits(command, 2)
+    e.next = index + 1
+    e.count += 1
+    e.from = e.data.position()
+}
+
+/// add_create begins the entry of a new entity.
+priv fn add_create(mut e: EntityWriter, index: u32, class: u32, serial: u32) {
+    add_entry(mut e, index, 2)
+    e.data.bits(class, 4)
+    e.data.bits(serial, SERIAL_BITS)
+    e.data.uvarint32(0)
+    e.from = e.data.position()
+}
+
+/// end_fields notes the length of the fields of the current entry.
+priv fn end_fields(mut e: EntityWriter) {
+    e.lengths.uvarint32((e.data.position() - e.from).to_u32())
+}
+
+/// add_text appends a text and its zero.
+priv fn add_text(mut w: s2replay.wire.Writer, text: str) {
+    let bytes: [u8] = text
+    for byte in bytes { w.bits(byte.to_u32(), 8) }
+    w.bits(0, 8)
+}
+
+/// message_of returns the message, with the list of lengths or without.
+priv fn message_of(move e: EntityWriter, has_lengths: bool) -> s2replay.pb.engine.CSVCMsg_PacketEntities {
+    let EntityWriter { data, lengths, count, .. } = e
+    let out = s2replay.pb.engine.CSVCMsg_PacketEntities {}
+    out.updated_entries = .Some(count)
+    out.entity_data = .Some(data.finish())
+    if has_lengths { out.serialized_entities = .Some(lengths.finish()) }
+    out
+}
+
+/// apply plays a message and returns the changes as text.
+priv fn apply(mut f: Fixture, message: s2replay.pb.engine.CSVCMsg_PacketEntities, tick: u32) -> str fails { s2replay.wire.Error, proto.Error, Error } {
+    let bytes = s2replay.pb.engine.CSVCMsg_PacketEntities.encode(message)
+    let frame = Frame.open(bytes[0..bytes.len()])?
+    let out = ""
+    while f.entities.next(mut f.classes, f.schema, mut frame, bytes[0..bytes.len()], tick)? is .Some((index, change)) { out.push("$index ${change};") }
+    out
+}
+
+/// add_paths appends the code of a list of paths. It searches for each code with the decoder, which the wire package tests.
+priv fn add_paths(mut w: s2replay.wire.Writer, paths: [str]) {
+    // Find the shortest bits that lead from each path to the next.
+    let decoder = s2replay.wire.PathDecoder.new()
+    let codes: Vec<(u32, u32)> = []
+    for i in 0..paths.len() { codes.push(find_code(decoder, codes, paths[i])) }
+    for (bits, width) in codes { w.bits(bits, width) }
+    w.bits(1, 2)
+}
+
+/// find_code returns the bits and the width of the code that adds a path behind others.
+priv fn find_code(decoder: s2replay.wire.PathDecoder, before: Vec<(u32, u32)>, path: str) -> (u32, u32) {
+    let found: Vec<s2replay.wire.FieldPath> = []
+    let w = s2replay.wire.Writer.new()
+    for width in 1u32..=18 {
+        for bits in 0..1u32 << width {
+            // Two bits end the list.
+            w.clear()
+            for (known, size) in before { w.bits(known, size) }
+            w.bits(bits, width)
+            let length = w.position()
+            w.bits(1, 2)
+            let bytes = std.mem.replace(mut w, s2replay.wire.Writer.new()).finish()
+            let r = s2replay.wire.Reader.new(bytes[0..bytes.len()])
+            if (try decoder.read(mut r, bytes[0..bytes.len()], mut found)).is_err() { continue }
+            if r.position() == length + 2 && found.len() == before.len() + 1 && found[before.len()].text() == path { return (bits, width) }
+        }
+    }
+    (0, 0)
+}

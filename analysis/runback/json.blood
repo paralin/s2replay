@@ -1,0 +1,400 @@
+namespace s2replay.analysis.runback
+
+/// NOT_IN_SAMPLE is the reason of a value that the entity does not have.
+priv const NOT_IN_SAMPLE: str = "not_in_sample"
+
+/// NO_ENTITY is the reason of a value whose entity does not exist.
+priv const NO_ENTITY: str = "no_entity_sample_at_tick"
+
+/// NO_DURATION is the duration of a modifier whose entry has none. It lasts until something ends it.
+priv const NO_DURATION: f32 = -1.0
+
+/// Page is the output of the facts at one tick.
+priv struct Page {
+    /// w receives the text.
+    priv w: s2replay.json.Writer
+    /// tick is the tick, from which the age of a value counts.
+    priv tick: u32
+}
+
+/// put writes a value with its source and its age, or the reason that it is missing.
+priv fn put(mut p: Page, value: s2replay.json.Value, source: u32, is_set: bool, reason: str) {
+    // A value from before the first tick has no age.
+    let (shown, at): (s2replay.json.Value, u32) = if is_set { (value, source) } else { (.Unsigned(0), 0) }
+    let age = if is_set { p.tick.saturating_sub(source) } else { 0 }
+    p.w.open()
+    p.w.members([("value", shown), ("present", .Flag(is_set)), ("source_tick", .Unsigned(at.to_u64())), ("freshness_ticks", .Unsigned(age.to_u64()))])
+    if !is_set { p.w.text("missing_reason", reason) }
+    p.w.close()
+}
+
+/// put_f32 writes a member with a number.
+priv fn put_f32(mut p: Page, name: str, r: s2replay.events.Reading<f32>) {
+    p.w.key(name)
+    put(mut p, .Float(r.value), r.tick, r.is_set, NOT_IN_SAMPLE)
+}
+
+/// put_i32 writes a member with a whole number, or a reason for its absence.
+priv fn put_i32(mut p: Page, name: str, r: s2replay.events.Reading<i32>, reason: str) {
+    p.w.key(name)
+    put(mut p, .Signed(r.value.to_i64()), r.tick, r.is_set, reason)
+}
+
+/// put_u32 writes a member with a whole number of at least zero, or a reason for its absence.
+priv fn put_u32(mut p: Page, name: str, r: s2replay.events.Reading<u32>, reason: str) {
+    p.w.key(name)
+    put(mut p, .Unsigned(r.value.to_u64()), r.tick, r.is_set, reason)
+}
+
+/// put_triple writes a member with a list of three numbers.
+priv fn put_triple(mut p: Page, name: str, t: s2replay.events.Triple, reason: str) {
+    p.w.key(name)
+    p.w.open_list()
+    for i in 0u64..3 { put(mut p, .Float(t.values[i]), t.ticks[i], t.has[i], reason) }
+    p.w.close_list()
+}
+
+/// put_identity writes the index, the serial and the class of an entity.
+priv fn put_identity(mut p: Page, e: s2replay.analysis.evidence.EntityState, has_class: bool) {
+    p.w.members([("entity_id", .Unsigned(e.entity.to_u64())), ("entity_serial", .Unsigned(e.sample.serial.to_u64()))])
+    if has_class { p.w.members([("class_id", .Unsigned(e.sample.class.to_u64()))]) }
+    p.w.text("class_name", e.class_name)
+}
+
+/// put_health writes the health and the full health. An entity with health has a full health, even one of zero.
+priv fn put_health(mut p: Page, s: s2replay.events.Sample) {
+    put_f32(mut p, "health", s.health)
+    put_f32(mut p, "max_health", with_flag(s.max_health, s.health.is_set))
+}
+
+/// with_flag returns a reading with another flag.
+priv fn with_flag(r: s2replay.events.Reading<f32>, is_set: bool) -> s2replay.events.Reading<f32> {
+    s2replay.events.Reading { value: r.value, tick: r.tick, is_set }
+}
+
+/// put_alive writes whether an entity is alive, and what says so. A remnant can be dead and still have health.
+priv fn put_alive(mut p: Page, s: s2replay.events.Sample) {
+    let (is_alive, basis, source): (bool, str, u32) = if s.life_state.is_set {
+        (s.life_state.value == 0, "life_state", s.life_state.tick)
+    } else if s.health.is_set {
+        (s.health.value > 0.0, "health_positive", s.health.tick)
+    } else {
+        (true, "active_no_health", p.tick)
+    }
+    put_verdict(mut p, is_alive, basis, source, p.tick.saturating_sub(source))
+}
+
+/// put_verdict writes the member alive.
+priv fn put_verdict(mut p: Page, is_alive: bool, basis: str, source: u32, age: u32) {
+    // The basis names the value that the verdict rests on.
+    p.w.key("alive")
+    p.w.open()
+    p.w.members([("alive", .Flag(is_alive))])
+    p.w.text("basis", basis)
+    p.w.members([("source_tick", .Unsigned(source.to_u64())), ("freshness_ticks", .Unsigned(age.to_u64()))])
+    p.w.close()
+}
+
+/// put_owned writes an ability or an item. Only an item names its tick.
+priv fn put_owned(mut p: Page, e: s2replay.analysis.evidence.EntityState, is_item: bool) {
+    // The first members say what it is.
+    let s: view s2replay.events.Sample = e.sample
+    p.w.open()
+    put_u32(mut p, "subclass_id", s.subclass_id, "m_nSubclassID_not_present")
+    put_u32(mut p, "slot", s.ability_slot, "m_eAbilitySlot_not_present")
+    put_u32(mut p, "upgrade_info", s.upgrade_info, "m_nUpgradeInfo_not_present")
+    put_identity(mut p, e, false)
+    if is_item { p.w.members([("source_tick", .Unsigned(p.tick.to_u64()))]) }
+
+    // The timers say when it is ready again.
+    put_i32(mut p, "charges", s.remaining_charges, NOT_IN_SAMPLE)
+    put_f32(mut p, "cooldown_start", s.cooldown_start)
+    put_f32(mut p, "charge_recharge_start", s.charge_recharge_start)
+    put_f32(mut p, "charge_recharge_end", s.charge_recharge_end)
+    put_f32(mut p, "cooldown_end", s.cooldown_end)
+    p.w.close()
+}
+
+/// put_modifier writes a modifier that is on a hero.
+priv fn put_modifier(mut p: Page, m: s2replay.pb.analysis.AnalysisModifier) {
+    // The payload keeps what the other members leave out.
+    p.w.open()
+    if !m.payload_proto.is_empty() {
+        p.w.key("payload_proto")
+        p.w.base64(m.payload_proto.view_of())
+    }
+    p.w.members([
+        ("table_index", .Signed(m.table_index.to_i64())), ("serial_number", .Unsigned((m.serial_number ?? 0).to_u64())),
+        ("has_serial_number", .Flag(m.serial_number is .Some(_))), ("parent", .Unsigned(m.parent.to_u64())), ("caster", .Unsigned(m.caster.to_u64())),
+        ("ability_subclass", .Unsigned(m.source_id.to_u64())), ("duration", .Float(m.duration ?? NO_DURATION)), ("has_duration", .Flag(m.duration is .Some(_))),
+        ("last_applied_time", .Float(m.last_applied_time ?? 0.0)), ("has_last_applied_time", .Flag(m.last_applied_time is .Some(_))),
+        ("last_observed_tick", .Unsigned(m.last_observed_tick.to_u64())), ("subclass", .Unsigned(m.modifier_subclass.to_u64())),
+        ("ability", .Unsigned(m.ability.to_u64())), ("stack_count", .Signed(m.stack_count.to_i64())), ("start_tick", .Unsigned(m.start_tick.to_u64())),
+        ("source_tick", .Unsigned(p.tick.to_u64())),
+    ])
+    p.w.close()
+}
+
+/// put_board writes the scoreboard of a hero.
+priv fn put_board(mut p: Page, controller: Option<view s2replay.events.Sample>) {
+    // A hero without a controller has no scoreboard.
+    let none: s2replay.events.Reading<i32> = s2replay.events.Reading { value: 0, tick: 0, is_set: false }
+    let rows: [(str, s2replay.events.Reading<i32>); 8] = if controller is .Some(s) {
+        [
+            ("net_worth", s.net_worth), ("souls", s.souls), ("lane", s.lane), ("deaths", s.deaths), ("last_hits", s.last_hits), ("denies", s.denies),
+            ("kill_streak", s.kill_streak), ("hero_damage", s.hero_damage),
+        ]
+    } else {
+        [
+            ("net_worth", none), ("souls", none), ("lane", none), ("deaths", none), ("last_hits", none), ("denies", none), ("kill_streak", none),
+            ("hero_damage", none),
+        ]
+    }
+    let reason = if controller is .Some(_) { NOT_IN_SAMPLE } else { NO_ENTITY }
+
+    // The last five have an object of their own.
+    for i in 0u64..3 { put_i32(mut p, rows[i].0, rows[i].1, reason) }
+    p.w.key("scores")
+    p.w.open()
+    for i in 3u64..8 { put_i32(mut p, rows[i].0, rows[i].1, reason) }
+    p.w.close()
+}
+
+/// put_hero writes one hero with what it owns.
+priv fn put_hero(mut p: Page, f: Facts, h: Hero) {
+    // The hero is an entity of the snapshot.
+    let e: view s2replay.analysis.evidence.EntityState = f.snapshot.entities[h.pawn]
+    let s: view s2replay.events.Sample = e.sample
+    p.w.open()
+
+    // The camera and the stamina come first.
+    put_triple(mut p, "camera_angles", s.camera, "m_angClientCamera_not_present")
+    put_f32(mut p, "stamina_latch_time", s.stamina_latch_time)
+    put_f32(mut p, "stamina_latch_value", s.stamina_latch_value)
+    p.w.members([("player_slot", .Signed(h.slot.to_i64()))])
+
+    // The entity, the hero and the team say who it is.
+    put_identity(mut p, e, true)
+    put_u32(mut p, "hero_id", s.hero_id, NOT_IN_SAMPLE)
+    put_i32(mut p, "team", s.team, NOT_IN_SAMPLE)
+
+    // The motion and the health follow.
+    put_triple(mut p, "position", s.position, NOT_IN_SAMPLE)
+    put_triple(mut p, "facing", s.facing, "m_angEyeAngles_not_present")
+    put_triple(mut p, "velocity", s.velocity, "m_vecVelocity_not_present")
+    put_health(mut p, s)
+    put_f32(mut p, "shield", s.shield)
+    put_f32(mut p, "max_shield", with_flag(s.max_shield, s.shield.is_set))
+
+    // Then come its level and what it owns.
+    put_u32(mut p, "level", s.level, NOT_IN_SAMPLE)
+    p.w.key("items")
+    p.w.open_list()
+    for at in h.items { put_owned(mut p, f.snapshot.entities[at], true) }
+    p.w.close_list()
+
+    // The abilities have the same form.
+    p.w.key("abilities")
+    p.w.open_list()
+    for at in h.abilities { put_owned(mut p, f.snapshot.entities[at], false) }
+    p.w.close_list()
+
+    // The modifiers come from a table of their own.
+    p.w.key("modifiers")
+    p.w.open_list()
+    for m in h.modifiers { put_modifier(mut p, m) }
+    p.w.close_list()
+
+    // The controller has the scoreboard.
+    if h.controller is .Some(at) { put_board(mut p, .Some(f.snapshot.entities[at].sample)) } else { put_board(mut p, .None) }
+    p.w.close()
+}
+
+/// put_other writes an entity of the world.
+priv fn put_other(mut p: Page, e: s2replay.analysis.evidence.EntityState) {
+    // The subclass says which unit it is.
+    let s: view s2replay.events.Sample = e.sample
+    p.w.open()
+    put_u32(mut p, "subclass_id", s.subclass_id, NOT_IN_SAMPLE)
+    if e.lane is .Some(lane) { p.w.members([("lane", .Unsigned(lane.to_u64()))]) }
+    put_triple(mut p, "facing", s.facing, NOT_IN_SAMPLE)
+    put_triple(mut p, "velocity", s.velocity, NOT_IN_SAMPLE)
+    put_identity(mut p, e, true)
+
+    // Its place and its health follow.
+    put_i32(mut p, "team", s.team, NOT_IN_SAMPLE)
+    put_triple(mut p, "position", s.position, NOT_IN_SAMPLE)
+    put_health(mut p, s)
+    put_f32(mut p, "shield", s.shield)
+    put_alive(mut p, s)
+    p.w.close()
+}
+
+/// put_objective writes an objective.
+priv fn put_objective(mut p: Page, e: s2replay.analysis.evidence.EntityState) {
+    // The class says which objective it is.
+    let s: view s2replay.events.Sample = e.sample
+    p.w.open()
+    put_identity(mut p, e, true)
+
+    // An objective has a place, but no motion.
+    put_i32(mut p, "team", s.team, NOT_IN_SAMPLE)
+    put_triple(mut p, "position", s.position, NOT_IN_SAMPLE)
+    put_health(mut p, s)
+    put_alive(mut p, s)
+    p.w.close()
+}
+
+/// put_no_boss writes the Mid Boss of a world without one.
+priv fn put_no_boss(mut p: Page) {
+    // Every member has the zero of its type or a reason.
+    p.w.open()
+    p.w.members([("entity_id", .Signed(0)), ("entity_serial", .Signed(0)), ("class_id", .Signed(0))])
+    p.w.text("class_name", "")
+
+    // A value that is missing says why.
+    let none: s2replay.events.Reading<i32> = s2replay.events.Reading { value: 0, tick: 0, is_set: false }
+    put_i32(mut p, "team", none, NOT_IN_SAMPLE)
+    put_triple(mut p, "position", s2replay.events.Triple.none(), NOT_IN_SAMPLE)
+    for name in ["health", "max_health"] { put_i32(mut p, name, none, NOT_IN_SAMPLE) }
+    put_verdict(mut p, false, "", 0, 0)
+    p.w.close()
+}
+
+/// put_transient writes an item that no hero of a player owns.
+priv fn put_transient(mut p: Page, e: s2replay.analysis.evidence.EntityState) {
+    // The owner can be an entity that is no hero, or one that is gone.
+    let s: view s2replay.events.Sample = e.sample
+    p.w.open()
+    put_identity(mut p, e, false)
+
+    // The JSON names the index of the owner, not its handle.
+    let owner = s2replay.events.Reading { value: s2replay.demo.entity.handle_index(s.owner.value), tick: s.owner.tick, is_set: s.owner.is_set }
+    put_u32(mut p, "owner_entity", owner, "not_recorded_at_tick")
+    put_i32(mut p, "team", s.team, NOT_IN_SAMPLE)
+    put_triple(mut p, "position", s.position, NOT_IN_SAMPLE)
+    p.w.text("missing_reason", "owner_not_attributed")
+    p.w.close()
+}
+
+/// put_objectives writes the member objectives.
+priv fn put_objectives(mut p: Page, f: Facts) {
+    // The Mid Boss exists only at times.
+    p.w.key("objectives")
+    p.w.open()
+    p.w.key("mid_boss")
+    if f.mid_boss is .Some(at) { put_objective(mut p, f.snapshot.entities[at]) } else { put_no_boss(mut p) }
+
+    // The rejuvenator has no entity.
+    p.w.key("rejuvenator")
+    p.w.open()
+    p.w.text("status", if f.rejuv is .Some(_) { "rejuv_status_observed" } else { "no_rejuv_status_observed" })
+    if f.rejuv is .Some(r) {
+        p.w.key("last")
+        p.w.open()
+        p.w.members([
+            ("tick", .Unsigned(r.tick.to_u64())), ("killing_team", .Signed(r.killing_team.to_i64())), ("event_type", .Signed(r.event_type.to_i64())),
+            ("user_team", .Signed(r.user_team.to_i64())),
+        ])
+        p.w.close()
+    }
+    p.w.close()
+
+    // The buildings and the loose items are lists.
+    p.w.key("towers")
+    p.w.open_list()
+    for at in f.towers { put_objective(mut p, f.snapshot.entities[at]) }
+    p.w.close_list()
+    p.w.key("walkers")
+    p.w.open_list()
+    for at in f.walkers { put_objective(mut p, f.snapshot.entities[at]) }
+    p.w.close_list()
+
+    // An item without a hero lies in the world.
+    p.w.key("transients")
+    p.w.open_list()
+    for at in f.transients { put_transient(mut p, f.snapshot.entities[at]) }
+    p.w.close_list()
+    p.w.close()
+}
+
+/// put_clocks writes the member tick_provenance: the clocks and where they come from.
+priv fn put_clocks(mut p: Page, f: Facts) {
+    // The demo gives the time of the match only through the rules.
+    let clock = f.snapshot.clock
+    p.w.key("tick_provenance")
+    p.w.open()
+    p.w.key("match_clock_seconds")
+    put(mut p, .Float((f.snapshot.match_seconds ?? 0.0).to_f32()), p.tick, f.snapshot.match_seconds is .Some(_), "match_clock_not_observed")
+    p.w.key("tick_interval_seconds")
+    put(mut p, .Float(clock.interval.to_f32()), p.tick, clock.is_exact, "server_info_not_observed")
+
+    // The server counts ticks of its own.
+    p.w.key("server_start_tick")
+    put(mut p, .Signed(f.start_tick.to_i64()), 0, f.start_tick != 0, "header_field_absent")
+    let server = clock.server ?? s2replay.demo.ServerTick { tick: 0, seen_at: 0 }
+    p.w.key("server_tick")
+    put(mut p, .Unsigned(server.tick.to_u64()), server.seen_at, clock.server is .Some(_), "no_network_tick")
+    p.w.close()
+}
+
+/// missing_fields returns the parts of the motion that some hero lacks, in the order of the alphabet.
+priv fn missing_fields(f: Facts) -> Vec<str> {
+    let out: Vec<str> = []
+    for (at, name) in [(0u64, "facing"), (1, "position"), (2, "velocity")] {
+        for (axis, letter) in [(0u64, "x"), (1, "y"), (2, "z")] {
+            if f.heroes.any({ h => !motion(f.snapshot.entities[h.pawn].sample, at).has[axis] }) { out.push("$name.$letter") }
+        }
+    }
+    out
+}
+
+/// motion returns a vector of a sample: the facing, the position or the velocity.
+priv fn motion(s: s2replay.events.Sample, at: u64) -> s2replay.events.Triple {
+    match at {
+        0 => s.facing,
+        1 => s.position,
+        _ => s.velocity,
+    }
+}
+
+/// to_json returns the facts as one line.
+pub fn Facts.to_json(f: Facts) -> s2replay.json.Writer {
+    // The demo and the clocks come first.
+    let p = Page { w: s2replay.json.Writer.new(.Html), tick: f.snapshot.tick }
+    p.w.open()
+    p.w.members([("schema_version", .Signed(FACTS_VERSION.to_i64()))])
+    s2replay.analysis.evidence.put_source(mut p.w, f.source, f.correspondence)
+    p.w.members([("tick", .Unsigned(p.tick.to_u64()))])
+    put_clocks(mut p, f)
+
+    // The world follows, from the heroes to the rest.
+    p.w.key("heroes")
+    p.w.open_list()
+    for h in f.heroes { put_hero(mut p, f, h) }
+    p.w.close_list()
+
+    // Whatever no hero owns comes next.
+    p.w.key("world_entities")
+    p.w.open_list()
+    for at in f.others { put_other(mut p, f.snapshot.entities[at]) }
+    p.w.close_list()
+    put_objectives(mut p, f)
+
+    // The counts say how much the snapshot had.
+    p.w.key("quality")
+    p.w.open()
+    p.w.members([
+        ("heroes", .Unsigned(f.heroes.len())), ("world_entities", .Unsigned(f.others.len())), ("snapshot_entities", .Unsigned(f.snapshot.entities.len())),
+        ("unattributed_pawns", .Unsigned(f.unattributed)),
+    ])
+    s2replay.analysis.evidence.put_reasons(mut p.w, "missing_fields", missing_fields(f))
+    p.w.close()
+
+    // The verdict closes the line.
+    p.w.text("eligibility", f.eligibility.name())
+    s2replay.analysis.evidence.put_reasons(mut p.w, "eligibility_reasons", f.reasons)
+    p.w.close()
+    p.w.end_line()
+    p.w
+}

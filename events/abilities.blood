@@ -1,0 +1,175 @@
+namespace s2replay.events
+
+/// Mark is what was reported last about the entity at an index.
+@derive(Copy, Eq, Show)
+priv struct Mark {
+    /// serial tells the entity from others that had its index.
+    priv serial: u32 = 0
+    /// bits is the value that was reported.
+    priv bits: u32 = 0
+    /// is_set says whether there was any report.
+    priv is_set: bool = false
+}
+
+/// Jumps is the state of the ability that a hero jumps with. A value that the entity lacks is absent.
+@derive(Copy, Eq, Show)
+priv struct Jumps {
+    /// jumped says whether the hero is in a jump.
+    priv jumped: Option<bool> = .None
+    /// desired_air_jump_count is the number of air jumps that the player asked for.
+    priv desired_air_jump_count: Option<i32> = .None
+    /// executed_air_jump_count is the number of air jumps that the hero made.
+    priv executed_air_jump_count: Option<i32> = .None
+    /// consecutive_air_jumps is the number of air jumps since the hero last stood.
+    priv consecutive_air_jumps: Option<i32> = .None
+    /// consecutive_wall_jumps is the number of wall jumps since the hero last stood.
+    priv consecutive_wall_jumps: Option<i32> = .None
+    /// can_dash_jump says whether a dash can turn into a jump.
+    priv can_dash_jump: Option<bool> = .None
+    /// in_slide_jump says whether the jump began in a slide.
+    priv in_slide_jump: Option<bool> = .None
+}
+
+/// JumpMark is the state that was reported last about a jump ability.
+@derive(Copy, Eq, Show)
+priv struct JumpMark {
+    /// index is the index of the ability.
+    priv index: u32
+    /// serial is its serial number.
+    priv serial: u32
+    /// jumps is the state.
+    priv jumps: Jumps
+}
+
+/// Marks remembers the last report of each kind by entity index, so it never outgrows the entity table.
+priv struct Marks {
+    /// controllers holds the ticks of the last scoreboards.
+    priv controllers: Vec<Mark> = []
+    /// movers holds the ticks of the last samples of troopers and projectiles.
+    priv movers: Vec<Mark> = []
+    /// charges holds the last charge counts.
+    priv charges: Vec<Mark> = []
+    /// casts holds the bits of the last cooldown starts.
+    priv casts: Vec<Mark> = []
+    /// jumps holds the last state of each jump ability. A match has one for each hero.
+    priv jumps: Vec<JumpMark> = []
+}
+
+/// last returns the last report about an entity, or nothing.
+priv fn last(marks: [Mark], index: u32, serial: u32) -> Option<u32> {
+    if index.to_u64() >= marks.len() { return .None }
+    let mark = marks[index.to_u64()]
+    if mark.is_set && mark.serial == serial { .Some(mark.bits) } else { .None }
+}
+
+/// note keeps a report about an entity.
+priv fn note(mut marks: Vec<Mark>, index: u32, serial: u32, bits: u32) {
+    if index.to_u64() >= marks.len() { marks.append_copy(Vec.filled(index.to_u64() + 1 - marks.len(), Mark {})) }
+    marks[index.to_u64()] = Mark { serial, bits, is_set: true }
+}
+
+/// watch_jump reports the state of a jump ability when it is new or differs from the last report.
+priv fn watch_jump(world: s2replay.demo.World, r: Roster, mut marks: Marks, c: ClassFields, index: u32) -> Option<Event> {
+    // An ability without any of the values says nothing.
+    let e: view s2replay.demo.entity.Entity = world.entities.at(index)
+    let now = Jumps {
+        jumped: jump_bool(e, c.jumped),
+        desired_air_jump_count: jump_i32(e, c.desired_air_jump_count),
+        executed_air_jump_count: jump_i32(e, c.executed_air_jump_count),
+        consecutive_air_jumps: jump_i32(e, c.consecutive_air_jumps),
+        consecutive_wall_jumps: jump_i32(e, c.consecutive_wall_jumps),
+        can_dash_jump: jump_bool(e, c.can_dash_jump),
+        in_slide_jump: jump_bool(e, c.in_slide_jump),
+    }
+    if now == (Jumps {}) { return .None }
+
+    // Find the last report.
+    let before: Option<Jumps> = .None
+    let at: u64 = 0
+    while at < marks.jumps.len() && marks.jumps[at].index != index { at += 1 }
+    if at < marks.jumps.len() && marks.jumps[at].serial == e.serial { before = .Some(marks.jumps[at].jumps) }
+    if before is .Some(old) { if old == now { return .None } }
+    let mark = JumpMark { index, serial: e.serial, jumps: now }
+    if at < marks.jumps.len() { marks.jumps[at] = mark } else { marks.jumps.push(mark) }
+
+    // The first report has no changes.
+    let (tick, seconds) = (world.clock.tick, world.clock.seconds())
+    let was = before ?? now
+    let body = s2replay.pb.event.ReplayJumpState {
+        tick, game_time: seconds, class_name: world.classes.at(e.class).name.clone(), initial_observation: before is .None,
+        jumped: now.jumped ?? false, has_jumped: now.jumped is .Some(_), changed_jumped: was.jumped != now.jumped,
+        desired_air_jump_count: now.desired_air_jump_count ?? 0, has_desired_air_jump_count: now.desired_air_jump_count is .Some(_),
+        changed_desired_air_jump_count: was.desired_air_jump_count != now.desired_air_jump_count,
+        executed_air_jump_count: now.executed_air_jump_count ?? 0, has_executed_air_jump_count: now.executed_air_jump_count is .Some(_),
+        changed_executed_air_jump_count: was.executed_air_jump_count != now.executed_air_jump_count,
+        consecutive_air_jumps: now.consecutive_air_jumps ?? 0, has_consecutive_air_jumps: now.consecutive_air_jumps is .Some(_),
+        changed_consecutive_air_jumps: was.consecutive_air_jumps != now.consecutive_air_jumps,
+        consecutive_wall_jumps: now.consecutive_wall_jumps ?? 0, has_consecutive_wall_jumps: now.consecutive_wall_jumps is .Some(_),
+        changed_consecutive_wall_jumps: was.consecutive_wall_jumps != now.consecutive_wall_jumps,
+        can_dash_jump: now.can_dash_jump ?? false, has_can_dash_jump: now.can_dash_jump is .Some(_), changed_can_dash_jump: was.can_dash_jump != now.can_dash_jump,
+        in_slide_jump: now.in_slide_jump ?? false, has_in_slide_jump: now.in_slide_jump is .Some(_), changed_in_slide_jump: was.in_slide_jump != now.in_slide_jump,
+    }
+    let (_, player_slot) = owner_of(r, world, e, c)
+    .Some(Event { tick, seconds, entity: index.to_i32(), player_slot, body: .JumpState(body) })
+}
+
+/// jump_bool returns a flag that the entity has.
+priv fn jump_bool(e: s2replay.demo.entity.Entity, p: Pick) -> Option<bool> {
+    read_bool(e, p)
+}
+
+/// jump_i32 returns a number that the entity has.
+priv fn jump_i32(e: s2replay.demo.entity.Entity, p: Pick) -> Option<i32> {
+    let r = read_i32(e, p)
+    if r.is_set { .Some(r.value) } else { .None }
+}
+
+/// watch_charges reports the charges of an ability when they are new or differ from the last report.
+priv fn watch_charges(world: s2replay.demo.World, r: Roster, mut marks: Marks, c: ClassFields, index: u32) -> Option<Event> {
+    // Most abilities have no charges, or the same as before.
+    let e: view s2replay.demo.entity.Entity = world.entities.at(index)
+    let charges = read_i32(e, c.remaining_charges)
+    if !charges.is_set { return .None }
+    let bits = charges.value.to_u32()
+    if last(marks.charges, index, e.serial) is .Some(old) { if old == bits { return .None } }
+    note(mut marks.charges, index, e.serial, bits)
+
+    // The owner names the player.
+    let (tick, seconds) = (world.clock.tick, world.clock.seconds())
+    let (_, player_slot) = owner_of(r, world, e, c)
+    let name = world.classes.at(e.class).name.clone()
+    let body = s2replay.pb.event.ReplayAbilityCharges { tick, game_time: seconds, class_name: name, remaining_charges: charges.value }
+    .Some(Event { tick, seconds, entity: index.to_i32(), player_slot, body: .AbilityCharges(body) })
+}
+
+/// watch_cast reports an ability whose cooldown starts, which is when its hero uses it.
+priv fn watch_cast(world: s2replay.demo.World, r: Roster, mut marks: Marks, c: ClassFields, index: u32) -> Option<Event> {
+    // The same start twice is one use.
+    let e: view s2replay.demo.entity.Entity = world.entities.at(index)
+    let start = read_f32(e, c.cooldown_start).value
+    if !(start > 0.0) { return .None }
+    let before = last(marks.casts, index, e.serial)
+    if before is .Some(old) { if old == start.to_bits() { return .None } }
+    note(mut marks.casts, index, e.serial, start.to_bits())
+
+    // An ability that comes into view can bring the start of a use long ago.
+    if before is .None && !is_recent(world.clock, start) { return .None }
+    let (tick, seconds) = (world.clock.tick, world.clock.seconds())
+    let (owner, player_slot) = owner_of(r, world, e, c)
+    let (place, subclass) = (read_u32(e, c.ability_slot), read_u32(e, c.subclass_id))
+    let body = s2replay.pb.event.ReplayAbilityCast {
+        tick, game_time: seconds, class_name: world.classes.at(e.class).name.clone(), owner_entity: owner, cooldown_start: start,
+        cooldown_end: read_f32(e, c.cooldown_end).value, cast_completed_time: read_f32(e, c.cast_completed_time).value, ability_slot: place.value,
+        has_ability_slot: place.is_set, subclass_id: subclass.value, has_subclass_id: subclass.is_set,
+    }
+    .Some(Event { tick, seconds, entity: index.to_i32(), player_slot, body: .AbilityCast(body) })
+}
+
+/// RECENT_SECONDS is how far a cooldown may start from now to belong to a use that the demo shows.
+priv const RECENT_SECONDS: f64 = 2.0
+
+/// is_recent says whether a server time is about now. It holds while the server has not told its tick.
+priv fn is_recent(clock: s2replay.demo.Clock, seconds: f32) -> bool {
+    let .Some(server) = clock.server else { return true }
+    !clock.is_exact || (server.tick.to_f64() * clock.interval - seconds.to_f64()).abs() <= RECENT_SECONDS
+}

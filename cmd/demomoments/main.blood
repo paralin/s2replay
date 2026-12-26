@@ -1,0 +1,77 @@
+namespace demomoments
+
+/// VERSION is the version of the command.
+priv const VERSION: str = "0.1.0"
+
+/// Action names the one operation of the command.
+@derive(Copy)
+priv enum Action {
+    /// Scan prints the moments.
+    Scan,
+}
+
+/// build describes the command line.
+priv fn build() -> blood_cli.App<Action> {
+    let app: blood_cli.App<Action> = blood_cli.App.new(blood_cli.Command {
+        name: "demomoments", usage: "print chat, kills, streaks, respawns, shots, parries and game states of demos as JSON Lines", args_usage: "DEMO...",
+        action: .Some(.Scan),
+    })
+    app.version = VERSION
+    app
+}
+
+/// scan prints the moments of each file. A file that cannot be read does not stop the ones behind it.
+priv fn scan(context: blood_cli.Context) needs { std.Log, std.sys.Fs, std.sys.Stdio } fails { blood_cli.ExitError } {
+    // Every path is a demo.
+    if context.args().is_empty() { fail blood_cli.ExitError { code: 2, message: "usage: demomoments DEMO..." } }
+    let failures: u64 = 0
+    for path in context.args().view_of() {
+        let done = try scan_file(path)
+        if done is .Err(trouble) {
+            std.Log.log(.Error, "demomoments", trouble.message, [.Str("path", path)])
+            failures += 1
+        }
+    }
+    if failures > 0 { fail blood_cli.ExitError { message: "${failures} of ${context.args().len()} demos could not be read to the end" } }
+}
+
+/// scan_file prints the moments of one file.
+priv fn scan_file(path: str) needs { std.Log, std.sys.Fs, std.sys.Stdio } fails { s2replay.demo.file.Trouble } {
+    // The name of a demo is its path without the directories.
+    let split = try path.rsplit_once("/")
+    let name = if move split is .Ok(parts) { parts.after } else { path.clone() }
+    let demo = s2replay.demo.Demo.new(moments_mask())
+    let moments = moments_of(name)
+    let played = try s2replay.demo.file.play(path, mut demo, mut moments) { mut m =>
+        let written = try print(m.lines.view_of())
+        m.lines.clear()
+        written
+    }
+
+    // States and parries follow the end of the other moments. A demo that breaks off has no end, but it has what came before.
+    if played.is_ok() { write_end(mut moments) }
+    print(moments.lines.view_of())?
+    print(moments.later.view_of())?
+    if moments.malformed > 0 {
+        std.Log.log(.Warn, "demomoments", "messages are malformed and were left out", [.Str("path", path), .Uint("malformed", moments.malformed)])
+    }
+    played?
+}
+
+/// print writes bytes to standard output.
+priv fn print(bytes: [u8]) needs { std.sys.Stdio } fails { s2replay.demo.file.Trouble } {
+    if bytes.len() == 0 { return }
+    try { std.sys.Stdio.write_out(bytes)? } catch {
+        std.sys.IoError { kind, .. } => fail s2replay.demo.file.Trouble { message: "standard output: ${kind}" },
+    }
+}
+
+/// main runs the command with the arguments of the process and returns the exit status.
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.Log.Null, log.Stderr(log.Stderr.Config { format: .Auto, min_level: .Info }) } {
+        let report = blood_cli.run(build(), std.os.args(), std.sys.Env.vars()) { _, context => try scan(context) }
+        if !report.stderr.is_empty() { std.sys.Stdio.eprintln(report.stderr.trim_end()) }
+        let is_written = (try std.sys.Stdio.write_out(report.stdout)).is_ok()
+        if is_written { report.code } else { 1 }
+    }
+}

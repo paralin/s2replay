@@ -1,0 +1,137 @@
+namespace demosum
+
+/// PIECE_BYTES is the number of bytes to read from the file at a time.
+priv const PIECE_BYTES: u64 = 1u64 << 20
+
+/// Summary counts what a demo holds, and prints a checksum of the entities at each full packet.
+priv struct Summary {
+    /// is_hashing says whether to compute checksums, which take longer than reading the demo.
+    priv is_hashing: bool
+    /// lines holds the output.
+    priv lines: Vec<str> = []
+    /// commands counts each kind of command.
+    priv commands: Vec<u64> = Vec.filled(64, 0)
+    /// messages counts each kind of message.
+    priv messages: Vec<u64> = Vec.filled(1024, 0)
+    /// changes counts the created, updated, left and deleted entities.
+    priv changes: [u64; 4] = [0; 4]
+    /// modifiers counts the added, refreshed and removed modifiers.
+    priv modifiers: [u64; 3] = [0; 3]
+    /// modifier_sum is the sum of the checksums of all modifier changes.
+    priv modifier_sum: u64 = 0
+}
+
+impl s2replay.demo.Consumer for Summary {
+    /// on_message counts a message.
+    fn on_message(mut c: Summary, world: s2replay.demo.World, message: s2replay.demo.Message, payload: [u8]) {
+        if message.kind < 1024 { c.messages[message.kind.to_u64()] += 1 }
+    }
+
+    /// on_entity counts a change of an entity.
+    fn on_entity(mut c: Summary, world: s2replay.demo.World, index: u32, change: s2replay.demo.entity.Change) {
+        match change {
+            .Created => c.changes[0] += 1,
+            .Updated => c.changes[1] += 1,
+            .Left => c.changes[2] += 1,
+            .Deleted => c.changes[3] += 1,
+        }
+    }
+
+    /// on_modifier counts a change of a modifier and adds its content to the checksum.
+    fn on_modifier(mut c: Summary, world: s2replay.demo.World, index: u32, change: s2replay.demo.ModifierChange) {
+        let at: u64 = match change {
+            .Added => 0,
+            .Refreshed => 1,
+            .Removed => 2,
+        }
+        c.modifiers[at] += 1
+        if c.is_hashing && world.modifiers.at(index) is .Some(entry) {
+            let bytes = s2replay.pb.citadel.CModifierTableEntry.encode(entry)
+            c.modifier_sum = c.modifier_sum.wrapping_add(mix_bytes(mix(mix(SEED, index.to_u64()), at), bytes[0..bytes.len()]))
+        }
+    }
+
+    /// on_command counts a command.
+    fn on_command(mut c: Summary, world: s2replay.demo.World, command: s2replay.demo.Command, payload: [u8]) -> s2replay.demo.Flow {
+        if command.kind < 64 { c.commands[command.kind.to_u64()] += 1 }
+        if c.is_hashing && command.kind == s2replay.demo.DEM_FULL_PACKET { c.push_state(world) }
+        .Continue
+    }
+}
+
+/// push_state adds a line with the checksum of the entities.
+pub fn Summary.push_state(mut c: Summary, world: s2replay.demo.World) {
+    let state = hash_entities(world)
+    c.lines.push("state ${world.clock.tick} ${state.values} ${state.sum}")
+}
+
+/// main prints the summary of one file and returns the exit status.
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.Log.Null, log.Stderr(log.Stderr.Config { format: .Auto, min_level: .Info }) } { run(std.os.args()) }
+}
+
+/// run reads the arguments and returns the exit status. Without an option it prints checksums of everything. With --count it only
+/// counts, with --message it reads only Deadlock's messages, and with --class only the classes that start with a prefix.
+pub fn run(args: Vec<str>) -> u8 needs { std.Log, std.sys.Fs, std.sys.Stdio } {
+    // Choose what to read.
+    let mask = s2replay.demo.ConsumerMask.all()
+    let is_hashing = args.len() == 1
+    if args.len() == 3 && args[0] == "--class" {
+        mask = s2replay.demo.ConsumerMask { class_prefixes: [args[1].clone()] }
+    } else if args.len() == 2 && args[0] == "--message" {
+        mask = s2replay.demo.ConsumerMask.none()
+        mask.messages.add_family(.Citadel)
+    } else if !(is_hashing || args.len() == 2 && args[0] == "--count") {
+        std.sys.Stdio.eprintln("usage: demosum [--count | --message | --class PREFIX] FILE")
+        return 2
+    }
+
+    // Report the first problem with the file.
+    try { summarize(args[args.len() - 1], mask, is_hashing)? } catch {
+        std.sys.IoError { kind, path } => {
+            std.Log.log(.Error, "demosum", "${kind}", [.Str("path", path)])
+            1
+        },
+        s2replay.demo.Error.BadMagic => refuse("the file is not a demo"),
+        s2replay.demo.Error.Truncated => refuse("the file ends inside a command"),
+        s2replay.demo.Error.TooLarge => refuse("a command is too large"),
+        s2replay.demo.Error.BadVarint | s2replay.demo.Error.BadBlock => refuse("a command is malformed"),
+    }
+}
+
+/// refuse prints the reason that a file cannot be read, and returns the exit status.
+priv fn refuse(reason: str) -> u8 needs { std.Log } {
+    std.Log.log(.Error, "demosum", reason)
+    1
+}
+
+/// summarize plays a file and prints what it holds.
+priv fn summarize(
+    path: str, move mask: s2replay.demo.ConsumerMask, is_hashing: bool,
+) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, s2replay.demo.Error } {
+    // Play the file piece by piece.
+    let demo = s2replay.demo.Demo.new(move mask)
+    let summary = Summary { is_hashing }
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let piece = std.bytes.Bytes.with_capacity(PIECE_BYTES)
+    while std.sys.Fs.read_some(fd, mut piece)? > 0 {
+        let _ = demo.push(piece.view_of(), mut summary)?
+        piece.clear()
+    }
+    demo.finish()?
+
+    // Print the counts behind the checksums.
+    if is_hashing { summary.push_state(demo.world) }
+    for line in summary.lines { std.sys.Stdio.write_out("$line\n")? }
+    for kind in 0u64..64 { if summary.commands[kind] > 0 { std.sys.Stdio.write_out("command $kind ${summary.commands[kind]}\n")? } }
+    for kind in 0u64..1024 { if summary.messages[kind] > 0 { std.sys.Stdio.write_out("message $kind ${summary.messages[kind]}\n")? } }
+
+    // The rest of the state follows.
+    let (e, m) = (summary.changes, summary.modifiers)
+    std.sys.Stdio.write_out("entities ${e[0]} ${e[1]} ${e[2]} ${e[3]}\n")?
+    std.sys.Stdio.write_out("modifiers ${m[0]} ${m[1]} ${m[2]} ${summary.modifier_sum}\n")?
+    std.sys.Stdio.write_out("map ${demo.world.map_name()} interval ${demo.world.clock.interval} server ${demo.world.clock.server}\n")?
+    std.sys.Stdio.write_out("failures ${demo.world.failures} ${demo.world.first_failure}\n")?
+    0
+}

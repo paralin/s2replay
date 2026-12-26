@@ -1,0 +1,71 @@
+namespace s2replay.analysis.evidence
+
+/// Epoch is the time that a player has one entity as the hero.
+@derive(Copy, Eq, Show)
+pub struct Epoch {
+    /// entity is the index of the entity.
+    pub entity: i32
+    /// serial tells it from others at its index.
+    pub serial: u32
+    /// first is the tick of its first sample.
+    pub first: u32
+    /// last is the tick of its last sample up to the end of the range.
+    pub last: u32
+}
+
+/// Participant is a player and the heroes that the demo shows for it from its start to the end of the range.
+@derive(Eq, Show)
+pub struct Participant {
+    /// slot is the player's slot.
+    pub slot: i32
+    /// hero_id is the last hero that the demo names. It is zero until the player picks one.
+    pub hero_id: Option<u32> = .None
+    /// team is the last team that the demo names.
+    pub team: Option<i32> = .None
+    /// epochs holds the entities in order.
+    pub epochs: Vec<Epoch> = []
+    /// is_ambiguous says whether the hero or the team changed.
+    pub is_ambiguous: bool = false
+    /// began_unpicked says whether the first hero was zero.
+    priv began_unpicked: bool = false
+    /// picked is the first hero that was not zero, or zero.
+    priv picked: u32 = 0
+    /// is_repicked says whether another hero came behind picked.
+    priv is_repicked: bool = false
+}
+
+/// is_picked says whether the only change of the hero was from none to the one that the player picked.
+pub fn Participant.is_picked(p: Participant) -> bool {
+    p.began_unpicked && p.picked != 0 && !p.is_repicked
+}
+
+/// entities returns the indexes of the entities, each once, in the order in which they came.
+pub fn Participant.entities(p: Participant) -> Vec<i32> {
+    let out: Vec<i32> = []
+    for epoch in p.epochs { if !out.contains(epoch.entity) { out.push(epoch.entity) } }
+    out
+}
+
+/// observe adds what a sample says about the player.
+priv fn observe(mut p: Participant, entity: i32, tick: u32, serial: u32, hero: s2replay.events.Reading<u32>, team: s2replay.events.Reading<i32>) {
+    // A new index or serial begins a new epoch.
+    let last = p.epochs.len()
+    if last > 0 && p.epochs[last - 1].entity == entity && p.epochs[last - 1].serial == serial {
+        p.epochs[last - 1].last = tick
+    } else {
+        p.epochs.push(Epoch { entity, serial, first: tick, last: tick })
+    }
+
+    // A pick follows a hero of zero, and nothing may follow the pick.
+    if hero.is_set {
+        if p.hero_id is .None { p.began_unpicked = hero.value == 0 }
+        if p.picked != 0 && hero.value != p.picked { p.is_repicked = true }
+        if p.picked == 0 { p.picked = hero.value }
+        if p.hero_id is .Some(before) && before != hero.value { p.is_ambiguous = true }
+        p.hero_id = .Some(hero.value)
+    }
+    if team.is_set {
+        if p.team is .Some(before) && before != team.value { p.is_ambiguous = true }
+        p.team = .Some(team.value)
+    }
+}

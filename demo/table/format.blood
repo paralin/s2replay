@@ -1,0 +1,14 @@
+namespace s2replay.demo.table
+
+/// Format is the way a table's messages hold its entries. The message that creates the table sets it.
+@derive(Copy, Eq, Show)
+pub struct Format {
+    /// is_fixed says whether every value has the same number of bits.
+    pub is_fixed: bool = false
+    /// size_bits is that number.
+    pub size_bits: u32 = 0
+    /// flags holds the table's flags. The lowest says that an entry can compress its value.
+    pub flags: i32 = 0
+    /// is_varint says whether the size of a value is a ubitvar, instead of 17 bits.
+    pub is_varint: bool = false
+}

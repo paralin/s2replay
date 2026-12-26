@@ -1,0 +1,11 @@
+/// protogen writes the Blood codecs of the schemas under proto.
+Package {
+    name: "protogen"
+    entry: "protogen.main"
+    deps: [
+        Dep { name: "log", source: .Blood, caps: [.Clock, .Env, .Fs, .Stdio] }
+        Dep { name: "proto", source: .Blood, caps: [] }
+        Dep { name: "proto.gen", source: .Blood, caps: [] }
+    ]
+    caps: [.Clock, .Env, .Fs, .Stdio]
+}

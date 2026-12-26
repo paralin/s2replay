@@ -1,0 +1,125 @@
+namespace s2replay.wire
+
+/// OPERATIONS is the number of field path operations, the one that ends a stream included.
+priv const OPERATIONS: u64 = 40
+
+/// FINISH is the operation that ends a stream.
+priv const FINISH: u8 = 39
+
+/// WEIGHTS holds the frequency of each operation, from which the engine derives the codes. Zero counts as one.
+priv const WEIGHTS: [u32; 40] = [
+    36271, 10334, 1375, 646, 4128, 35, 3, 521, 2942, 560, 471, 10530, 251, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 310, 2, 0, 1837, 149, 300, 634, 0, 0, 1, 76, 271, 99, 25474,
+]
+
+/// LOOKUP_BITS is the length of the longest code that one table lookup resolves. Longer codes are rare.
+priv const LOOKUP_BITS: u64 = 10
+
+/// PathDecoder reads the field paths that open every entity update. Make one for a demo and reuse it.
+pub struct PathDecoder {
+    /// lookup maps the next LOOKUP_BITS bits to a node of the code tree, with the length of its code above bit 8. A
+    /// length of zero marks a node inside the tree, LOOKUP_BITS below its root.
+    priv lookup: Vec<u16>
+    /// branches holds the two children of each node inside the tree. A node below OPERATIONS is that operation.
+    priv branches: Vec<(u8, u8)>
+}
+
+/// new builds the code tree and its table.
+pub fn PathDecoder.new() -> PathDecoder {
+    // Resolve every value of the next bits by walking the tree.
+    let branches = code_tree()
+    let root = (OPERATIONS + branches.len() - 1).to_u8()
+    let lookup: Vec<u16> = Vec.with_capacity(1u64 << LOOKUP_BITS)
+    for bits in 0..1u64 << LOOKUP_BITS {
+        let node = root
+        let length: u64 = 0
+        while node.to_u64() >= OPERATIONS && length < LOOKUP_BITS {
+            node = child(branches, node, (bits >> length) & 1 == 1)
+            length += 1
+        }
+
+        // A code may end exactly at the last bit.
+        let known = if node.to_u64() < OPERATIONS { length } else { 0 }
+        lookup.push(node.to_u16() | (known.to_u16() << 8))
+    }
+    PathDecoder { lookup, branches }
+}
+
+/// child returns the node behind one more bit of a code.
+@inline
+priv fn child(branches: Vec<(u8, u8)>, node: u8, bit: bool) -> u8 {
+    let pair = branches[node.to_u64() - OPERATIONS]
+    if bit { pair.1 } else { pair.0 }
+}
+
+/// code_tree joins the two lightest nodes until one is left, and returns the children of each joined node in order. Among
+/// equal weights the later node goes first.
+priv fn code_tree() -> Vec<(u8, u8)> {
+    // Start with a node for each operation.
+    let weights: Vec<u32> = []
+    let open: Vec<u64> = []
+    for op in 0..OPERATIONS {
+        weights.push(std.num.max(WEIGHTS[op], 1))
+        open.push(op)
+    }
+
+    // Join pairs up to the root.
+    let branches: Vec<(u8, u8)> = []
+    while open.len() > 1 {
+        let zero = take_lightest(mut open, weights)
+        let one = take_lightest(mut open, weights)
+        branches.push((zero.to_u8(), one.to_u8()))
+        open.push(weights.len())
+        weights.push(weights[zero] + weights[one])
+    }
+    branches
+}
+
+/// take_lightest removes and returns the lightest open node, the latest among equals.
+priv fn take_lightest(mut open: Vec<u64>, weights: Vec<u32>) -> u64 {
+    // Compare every open node, since there are at most OPERATIONS.
+    let best: u64 = 0
+    for i in 1..open.len() {
+        let (a, b) = (open[i], open[best])
+        if weights[a] < weights[b] || (weights[a] == weights[b] && a > b) { best = i }
+    }
+
+    // Order among the open nodes does not matter.
+    let node = open[best]
+    let last = open.len() - 1
+    open[best] = open[last]
+    open.truncate(last)
+    node
+}
+
+/// operation reads the code of one operation.
+@inline
+priv fn operation(d: PathDecoder, mut r: Reader, data: [u8]) -> u8 fails { Error } {
+    // One lookup resolves nearly every code.
+    let entry = d.lookup[(r.peek(data) & 0x3ff).to_u64()]
+    let length = (entry >> 8).to_u64()
+    let node = entry.to_u8()
+    if length > 0 {
+        r.skip(length)?
+        return node
+    }
+
+    // Walk the rest of a long code.
+    r.skip(LOOKUP_BITS)?
+    while node.to_u64() >= OPERATIONS { node = child(d.branches, node, r.bool(data)?) }
+    node
+}
+
+/// read replaces out with the field paths of one entity update, in the order of the values behind them. Out keeps its
+/// memory, and each path takes at least one bit, so the stream bounds its size.
+pub fn PathDecoder.read(d: PathDecoder, mut r: Reader, data: [u8], mut out: Vec<FieldPath>) fails { Error } {
+    // Each operation edits the path before it.
+    out.clear()
+    let path = start()
+    while true {
+        let op = operation(d, mut r, data)?
+        if op == FINISH { return }
+        apply(op, mut path, mut r, data)?
+        out.push(path)
+    }
+}

@@ -1,0 +1,119 @@
+namespace s2replay.digest
+
+/// BLOCK_BYTES is the number of bytes that one step takes.
+priv const BLOCK_BYTES: u64 = 64
+
+/// ROUNDS holds the constants of the rounds.
+priv const ROUNDS: [u32; 64] = [
+    0x428a_2f98, 0x7137_4491, 0xb5c0_fbcf, 0xe9b5_dba5, 0x3956_c25b, 0x59f1_11f1, 0x923f_82a4, 0xab1c_5ed5,
+    0xd807_aa98, 0x1283_5b01, 0x2431_85be, 0x550c_7dc3, 0x72be_5d74, 0x80de_b1fe, 0x9bdc_06a7, 0xc19b_f174,
+    0xe49b_69c1, 0xefbe_4786, 0x0fc1_9dc6, 0x240c_a1cc, 0x2de9_2c6f, 0x4a74_84aa, 0x5cb0_a9dc, 0x76f9_88da,
+    0x983e_5152, 0xa831_c66d, 0xb003_27c8, 0xbf59_7fc7, 0xc6e0_0bf3, 0xd5a7_9147, 0x06ca_6351, 0x1429_2967,
+    0x27b7_0a85, 0x2e1b_2138, 0x4d2c_6dfc, 0x5338_0d13, 0x650a_7354, 0x766a_0abb, 0x81c2_c92e, 0x9272_2c85,
+    0xa2bf_e8a1, 0xa81a_664b, 0xc24b_8b70, 0xc76c_51a3, 0xd192_e819, 0xd699_0624, 0xf40e_3585, 0x106a_a070,
+    0x19a4_c116, 0x1e37_6c08, 0x2748_774c, 0x34b0_bcb5, 0x391c_0cb3, 0x4ed8_aa4a, 0x5b9c_ca4f, 0x682e_6ff3,
+    0x748f_82ee, 0x78a5_636f, 0x84c8_7814, 0x8cc7_0208, 0x90be_fffa, 0xa450_6ceb, 0xbef9_a3f7, 0xc671_78f2,
+]
+
+/// Sha256 computes a digest of bytes that come in pieces.
+pub struct Sha256 {
+    /// state holds the digest of the blocks so far.
+    priv state: [u32; 8] = [0x6a09_e667, 0xbb67_ae85, 0x3c6e_f372, 0xa54f_f53a, 0x510e_527f, 0x9b05_688c, 0x1f83_d9ab, 0x5be0_cd19]
+    /// rest holds the bytes behind the last block.
+    priv rest: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// total is the number of bytes.
+    priv total: u64 = 0
+}
+
+/// new returns the digest of no bytes.
+pub fn Sha256.new() -> Sha256 {
+    Sha256 {}
+}
+
+/// push adds bytes.
+pub fn Sha256.push(mut s: Sha256, bytes: [u8]) {
+    // Fill the block that the last piece began.
+    s.total += bytes.len()
+    let at: u64 = 0
+    if s.rest.len() > 0 {
+        at = std.num.min(BLOCK_BYTES - s.rest.len(), bytes.len())
+        s.rest.push_bytes(bytes[0..at])
+        if s.rest.len() < BLOCK_BYTES { return }
+        mix(mut s.state, s.rest.view_of(), 0)
+        s.rest.clear()
+    }
+
+    // The other blocks need no copy.
+    while bytes.len() - at >= BLOCK_BYTES {
+        mix(mut s.state, bytes, at)
+        at += BLOCK_BYTES
+    }
+    s.rest.push_bytes(bytes[at..bytes.len()])
+}
+
+/// finish returns the digest in lowercase hexadecimal digits.
+pub fn Sha256.finish(move s: Sha256) -> str {
+    // A one bit, zeros and the length in bits fill the last block.
+    let bits = s.total * 8
+    s.rest.push_byte(0x80)
+    while s.rest.len() % BLOCK_BYTES != BLOCK_BYTES - 8 { s.rest.push_byte(0) }
+    for i in 0u32..8 { s.rest.push_byte((bits >> (56 - 8 * i) & 0xff).to_u8()) }
+    let at: u64 = 0
+    while at < s.rest.len() {
+        mix(mut s.state, s.rest.view_of(), at)
+        at += BLOCK_BYTES
+    }
+
+    // Each word gives eight digits.
+    let out = std.bytes.Bytes.with_capacity(64)
+    for word in s.state { for i in 0u32..8 { out.push_byte(digit(word >> (28 - 4 * i) & 15)) } }
+    out.into_str_lossy()
+}
+
+/// digit returns a hexadecimal digit.
+priv fn digit(value: u32) -> u8 {
+    if value < 10 { '0' + value.to_u8() } else { 'a' + (value - 10).to_u8() }
+}
+
+/// word_at returns the four bytes at a place as a number, the highest first.
+@inline
+priv fn word_at(bytes: [u8], at: u64) -> u32 {
+    bytes[at].to_u32() << 24 | bytes[at + 1].to_u32() << 16 | bytes[at + 2].to_u32() << 8 | bytes[at + 3].to_u32()
+}
+
+/// mix adds the block at a place to the state.
+priv fn mix(mut state: [u32; 8], bytes: [u8], at: u64) {
+    // The first sixteen words are the block, and each later one mixes four before it.
+    let w: [u32; 64] = [0; 64]
+    for i in 0u64..16 { w[i] = word_at(bytes, at + 4 * i) }
+    for i in 16u64..64 {
+        let (x, y) = (w[i - 15], w[i - 2])
+        let s0 = x.rotate_right(7) ^ x.rotate_right(18) ^ x >> 3
+        let s1 = y.rotate_right(17) ^ y.rotate_right(19) ^ y >> 10
+        w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1)
+    }
+
+    // Sixty-four rounds turn eight words.
+    let (a, b, c, d) = (state[0], state[1], state[2], state[3])
+    let (e, f, g, h) = (state[4], state[5], state[6], state[7])
+    for i in 0u64..64 {
+        // Two sums come from the words and the block.
+        let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25)
+        let t1 = h.wrapping_add(s1).wrapping_add(e & f ^ ~e & g).wrapping_add(ROUNDS[i]).wrapping_add(w[i])
+        let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22)
+        let t2 = s0.wrapping_add(a & b ^ a & c ^ b & c)
+
+        // Every word moves on by one place.
+        h = g
+        g = f
+        f = e
+        e = d.wrapping_add(t1)
+        d = c
+        c = b
+        b = a
+        a = t1.wrapping_add(t2)
+    }
+
+    // The old state joins the new one.
+    for (i, word) in [(0u64, a), (1, b), (2, c), (3, d), (4, e), (5, f), (6, g), (7, h)] { state[i] = state[i].wrapping_add(word) }
+}

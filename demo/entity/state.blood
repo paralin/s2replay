@@ -1,0 +1,232 @@
+namespace s2replay.demo.entity
+
+/// MAX_CELLS bounds the cells of one entity, which corrupt row numbers could otherwise grow without end.
+priv const MAX_CELLS: u64 = 1u64 << 20
+
+/// Cell is one number of an entity.
+@derive(Copy, Eq, Show)
+priv struct Cell {
+    /// bits is the value. A text cell holds the number of its text, counted from one, even while it is not set.
+    priv bits: u64 = 0
+    /// tick is the tick of the last write.
+    priv tick: u32 = 0
+    /// is_set says whether the entity has the value.
+    priv is_set: bool = false
+}
+
+/// Level is the rows of one list, next to each other among the cells. The entity itself is a level with one row.
+@derive(Copy, Eq, Show)
+priv struct Level {
+    /// cell is the place of the first row's cells.
+    priv cell: u64 = 0
+    /// link is the place of the first row's links.
+    priv link: u64 = 0
+    /// rows is the number of rows in use. No cell behind them is set.
+    priv rows: u32 = 0
+    /// capacity is the number of rows with room.
+    priv capacity: u32 = 0
+    /// width is the number of cells in a row.
+    priv width: u32 = 0
+    /// links is the number of links in a row.
+    priv links: u32 = 0
+}
+
+/// State is the values of one entity. Everything but the texts is flat, so a copy is three block copies.
+priv struct State {
+    /// cells holds the rows of every level. A level that grew leaves its old rows behind.
+    priv cells: Vec<Cell> = []
+    /// links holds, for each list of each row, the number of its level, or zero before its first row.
+    priv links: Vec<u32> = []
+    /// levels holds the entity's own row, then the lists.
+    priv levels: Vec<Level> = []
+    /// texts holds the texts that cells number, and spare buffers behind them.
+    priv texts: Vec<std.bytes.Bytes> = []
+    /// text_count is the number of texts in use.
+    priv text_count: u64 = 0
+}
+
+/// reset empties a state for a row of a size, and keeps its memory.
+priv fn reset(mut s: State, width: u32, links: u32) {
+    // Drop the old lists.
+    s.cells.clear()
+    s.links.clear()
+    s.levels.clear()
+    s.text_count = 0
+
+    // Make room for the entity's own row.
+    extend(mut s, width.to_u64(), links.to_u64())
+    s.levels.push(Level { rows: 1, capacity: 1, width, links })
+}
+
+/// copy_from makes a state equal to another, in the memory that it already has.
+priv fn copy_from(mut s: State, other: State) {
+    // Copy the numbers.
+    s.cells.clear()
+    s.cells.append_copy(other.cells)
+    s.links.clear()
+    s.links.append_copy(other.links)
+    s.levels.clear()
+    s.levels.append_copy(other.levels)
+
+    // Copy the texts into the buffers of the old ones.
+    s.text_count = other.text_count
+    for i in 0..other.text_count {
+        if i == s.texts.len() { s.texts.push(std.bytes.Bytes.new()) }
+        s.texts[i].clear()
+        s.texts[i].push_bytes(other.texts[i].view_of())
+    }
+}
+
+/// drop_values takes every value from a state, and keeps its memory.
+priv fn drop_values(mut s: State) {
+    s.levels.clear()
+}
+
+/// extend adds empty cells and links behind the last ones.
+priv fn extend(mut s: State, cells: u64, links: u64) {
+    s.cells.reserve(cells)
+    for _ in 0..cells { s.cells.push(Cell {}) }
+    s.links.reserve(links)
+    for _ in 0..links { s.links.push(0) }
+}
+
+/// enter returns the row that a slot leads to, as the places of its cells and links, and adds the lists and rows on the way.
+priv fn enter(mut s: State, slot: Slot) -> (u64, u64) fails { Error } {
+    let (cell, link) = (0u64, 0u64)
+    for i in 0..slot.depth.to_u64() {
+        // A list has no level until its first row.
+        let hop = slot.hops[i]
+        let id = s.links[link + hop.link.to_u64()].to_u64()
+        if id == 0 {
+            id = s.levels.len()
+            s.links[link + hop.link.to_u64()] = id.to_u32()
+            s.levels.push(Level { width: hop.cells.to_u32(), links: hop.links.to_u32() })
+        }
+
+        // Rows behind the last one are empty, so a list grows by counting them.
+        let row = hop.row.to_u32()
+        if row >= s.levels[id].capacity { grow(mut s, id, row + 1)? }
+        if row >= s.levels[id].rows { s.levels[id].rows = row + 1 }
+        let level = s.levels[id]
+        cell = level.cell + row.to_u64() * level.width.to_u64()
+        link = level.link + row.to_u64() * level.links.to_u64()
+    }
+    (cell, link)
+}
+
+/// grow moves a level behind the last cell, with room for at least want rows and twice the rows it had.
+priv fn grow(mut s: State, id: u64, want: u32) fails { Error } {
+    // Bound the entity before reserving anything.
+    let old = s.levels[id]
+    let capacity = std.num.max(want, old.capacity * 2)
+    let (cell, link) = (s.cells.len(), s.links.len())
+    let cells = capacity.to_u64() * old.width.to_u64()
+    let links = capacity.to_u64() * old.links.to_u64()
+    if cell + cells > MAX_CELLS || link + links > MAX_CELLS { fail .TooLarge }
+
+    // Move the rows. Their own lists stay where they are.
+    extend(mut s, cells, links)
+    s.cells.copy_within(cell, old.cell, old.rows.to_u64() * old.width.to_u64())
+    s.links.copy_within(link, old.link, old.rows.to_u64() * old.links.to_u64())
+    s.levels[id].cell = cell
+    s.levels[id].link = link
+    s.levels[id].capacity = capacity
+}
+
+/// shrink empties the rows of a list from a length on.
+priv fn shrink(mut s: State, id: u64, rows: u64) {
+    // A list without a level has no rows.
+    let level = s.levels[id]
+    if id == 0 || rows >= level.rows.to_u64() { return }
+    s.levels[id].rows = rows.to_u32()
+
+    // Later rows must start out empty, so clear them now.
+    let dropped = level.rows.to_u64() - rows
+    let width = level.width.to_u64()
+    let links = level.links.to_u64()
+    clear(mut s, level.cell + rows * width, dropped * width, level.link + rows * links, dropped * links)
+}
+
+/// clear empties a run of cells and the lists of a run of links.
+priv fn clear(mut s: State, cell: u64, cells: u64, link: u64, links: u64) {
+    for i in cell..cell + cells { s.cells[i].is_set = false }
+    for i in link..link + links {
+        let id = s.links[i].to_u64()
+        shrink(mut s, id, 0)
+    }
+}
+
+/// write reads the value of a slot from the stream and stores it. Scratch receives a text that no name leads to.
+priv fn write(
+    mut s: State, encodings: [s2replay.wire.Quantized], slot: Slot, mut r: s2replay.wire.Reader, data: [u8], tick: u32, mut scratch: std.bytes.Bytes,
+) fails { s2replay.wire.Error, Error } {
+    // A value without a name still takes its place in the stream.
+    if slot.role is .Dropped { return skip(encodings, slot, mut r, data, mut scratch)? }
+    let (row, links) = if slot.depth == 0 { (0u64, 0u64) } else { enter(mut s, slot)? }
+    let at = row + slot.cell.to_u64()
+    if slot.codec is .Text | .Block {
+        let text = text_at(mut s, at)
+        read_bytes(slot.codec, mut r, data, mut s.texts[text])?
+        s.cells[at].tick = tick
+        s.cells[at].is_set = true
+        return
+    }
+
+    // Store a number, or up to four.
+    let values = read_lanes(encodings, slot.codec, mut r, data)?
+    for i in 0..lanes(slot.codec).to_u64() { s.cells[at + i] = Cell { bits: values[i], tick, is_set: true } }
+
+    // A length drops the rows behind it, and an absent member drops its fields.
+    match slot.role {
+        .Length { link } => {
+            let id = s.links[links + link.to_u64()].to_u64()
+            shrink(mut s, id, values[0])
+        },
+        .Presence { link, cells, links: count } => if values[0] == 0 { clear(mut s, at + 1, cells.to_u64(), links + link.to_u64(), count.to_u64()) },
+        .Value | .Dropped => {},
+    }
+}
+
+/// skip reads the value of a slot and drops it.
+priv fn skip(
+    encodings: [s2replay.wire.Quantized], slot: Slot, mut r: s2replay.wire.Reader, data: [u8], mut scratch: std.bytes.Bytes,
+) fails { s2replay.wire.Error, Error } {
+    if slot.codec is .Text | .Block { read_bytes(slot.codec, mut r, data, mut scratch)? } else { let _ = read_lanes(encodings, slot.codec, mut r, data)? }
+}
+
+/// text_at returns the number of the text that belongs to a cell, and gives it one at its first write.
+priv fn text_at(mut s: State, at: u64) -> u64 {
+    // The cell keeps its text while it is not set.
+    let known = s.cells[at].bits
+    if known != 0 { return known - 1 }
+
+    // Take a spare buffer before making one.
+    let text = s.text_count
+    if text == s.texts.len() { s.texts.push(std.bytes.Bytes.new()) }
+    s.text_count += 1
+    s.cells[at].bits = text + 1
+    text
+}
+
+/// find_cell returns the place of a slot's first cell, or nothing when the entity does not have the value.
+priv fn find_cell(s: State, slot: Slot) -> Option<u64> {
+    // Follow the lists only as far as they go. A slot of another class can lead out of the row.
+    if s.levels.is_empty() { return .None }
+    let level = s.levels[0]
+    let (cell, link) = (0u64, 0u64)
+    for i in 0..slot.depth.to_u64() {
+        let hop = slot.hops[i]
+        if hop.link.to_u32() >= level.links { return .None }
+        let id = s.links[link + hop.link.to_u64()].to_u64()
+        level = s.levels[id]
+        let row = hop.row.to_u64()
+        if id == 0 || row >= level.rows.to_u64() { return .None }
+        cell = level.cell + row * level.width.to_u64()
+        link = level.link + row * level.links.to_u64()
+    }
+
+    // The last lane must fit too.
+    if slot.cell.to_u32() + lanes(slot.codec) > level.width { return .None }
+    let at = cell + slot.cell.to_u64()
+    if s.cells[at].is_set { .Some(at) } else { .None }
+}

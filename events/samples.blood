@@ -1,0 +1,70 @@
+namespace s2replay.events
+
+/// CONTROLLER_TICKS is the least number of ticks between two scoreboards of a player: a second.
+priv const CONTROLLER_TICKS: u32 = 64
+
+/// TROOPER_TICKS is the least number of ticks between two samples of a trooper: a quarter of a second.
+priv const TROOPER_TICKS: u32 = 16
+
+/// PROJECTILE_TICKS is the least number of ticks between two samples of a projectile. Eight samples a second draw the arc of a
+/// grenade.
+priv const PROJECTILE_TICKS: u32 = 8
+
+/// BOARD_NAMES holds the fields of the scoreboard below m_PlayerDataGlobal.
+priv const BOARD_NAMES: [str; 17] = [
+    "m_iGoldNetWorth", "m_iHeroDamage", "m_iHeroHealing", "m_iCreepGold", "m_iCreepGoldKill", "m_iCreepGoldNeutral",
+    "m_iCreepGoldAirOrb", "m_iCreepGoldGroundOrb", "m_iCreepGoldDeny", "m_iCreepGoldSoloBonus", "m_iGold",
+    "m_iLevel", "m_iLastHits", "m_iDenies", "m_iPlayerKills", "m_iPlayerAssists", "m_iDeaths",
+]
+
+/// is_due says whether enough ticks passed since the last report about an entity.
+priv fn is_due(marks: [Mark], index: u32, serial: u32, tick: u32, gap: u32) -> bool {
+    if last(marks, index, serial) is .Some(before) { tick.wrapping_sub(before) >= gap } else { true }
+}
+
+/// sample_controller reports a player's scoreboard, about once a second.
+priv fn sample_controller(world: s2replay.demo.World, mut marks: Marks, c: ClassFields, index: u32) -> Option<Event> {
+    // A new controller at the same index does not reset the time.
+    let (tick, seconds) = (world.clock.tick, world.clock.seconds())
+    if !is_due(marks.controllers, index, 0, world.clock.command, CONTROLLER_TICKS) { return .None }
+    note(mut marks.controllers, index, 0, world.clock.command)
+
+    // Read the player and the numbers.
+    let e: view s2replay.demo.entity.Entity = world.entities.at(index)
+    let name: str = ""
+    for (slot, _) in c.player_name.slots { if e.bytes(slot) is .Some(text) { name = std.text.from_utf8_lossy(text) } }
+    let steam_id: u64 = 0
+    for (slot, _) in c.steam_id.slots { steam_id = e.u64(slot) ?? 0 }
+    let n: [i32; 17] = [0; 17]
+    for i in 0..c.board.len() { n[i] = read_i32(e, c.board[i]).value }
+
+    // Follow the order of BOARD_NAMES.
+    let body = s2replay.pb.event.ReplayControllerSample {
+        tick, game_time: seconds, entity: index.to_i32(), class_id: e.class.to_i32(), class_name: world.classes.at(e.class).name.clone(), steam_id,
+        player_name: name, net_worth: n[0], hero_damage: n[1], hero_healing: n[2], creep_gold: n[3], creep_gold_kill: n[4],
+        creep_gold_neutral: n[5], creep_gold_air_orb: n[6], creep_gold_ground_orb: n[7], creep_gold_deny: n[8], creep_gold_solo_bonus: n[9],
+        souls: n[10], level: n[11], last_hits: n[12], denies: n[13], kills: n[14], assists: n[15], deaths: n[16],
+    }
+    let slot = read_i32(e, c.own_slot)
+    .Some(Event { tick, seconds, entity: index.to_i32(), player_slot: if slot.is_set { slot.value } else { NO_SLOT }, body: .ControllerSample(body) })
+}
+
+/// sample_mover reports the place of a trooper or a projectile when the last report is some ticks old.
+priv fn sample_mover(
+    world: s2replay.demo.World, mut marks: Marks, c: ClassFields, index: u32, gap: u32, move body: Body,
+) -> Option<Event> {
+    // One without a place is of no use, and does not count as reported.
+    let e: view s2replay.demo.entity.Entity = world.entities.at(index)
+    let tick = world.clock.command
+    if !is_due(marks.movers, index, e.serial, tick, gap) || !has_position(e, c) { return .None }
+    note(mut marks.movers, index, e.serial, tick)
+    .Some(Event { tick, seconds: world.clock.seconds(), entity: index.to_i32(), serial: e.serial, body })
+}
+
+/// sample_hero reports an update of a hero.
+priv fn sample_hero(world: s2replay.demo.World, r: Roster, c: ClassFields, index: u32) -> Option<Event> {
+    let e: view s2replay.demo.entity.Entity = world.entities.at(index)
+    if !has_signal(e, c) { return .None }
+    let entity = index.to_i32()
+    .Some(Event { tick: world.clock.command, seconds: world.clock.seconds(), entity, serial: e.serial, player_slot: slot_of(r, entity), body: .EntitySample })
+}

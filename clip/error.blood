@@ -1,0 +1,30 @@
+namespace s2replay.clip
+
+/// Error is the reason that demos cannot be cut or joined.
+@derive(Copy, Eq, Show)
+pub enum Error {
+    /// BadDemo means that the stream is no demo, or that one of its commands is malformed.
+    BadDemo,
+    /// BadMessage means that a message to change is malformed.
+    BadMessage,
+    /// OtherSchema means that a demo has other send tables or classes than the first one.
+    OtherSchema,
+    /// NoFullPacket holds a tick without a full packet before it, from which the state could be built.
+    NoFullPacket(u32),
+    /// EmptyRange means that a demo has no command in a range.
+    EmptyRange,
+    /// NoKey means that an update names an entry of the class baselines that has no key.
+    NoKey,
+}
+
+/// message returns the reason for the person who asked.
+pub fn Error.message(e: Error) -> str {
+    match e {
+        .BadDemo => "the demo is malformed",
+        .BadMessage => "a message of the demo is malformed",
+        .OtherSchema => "the send tables or classes differ from those of the first demo",
+        .NoFullPacket(tick) => "the demo has no full packet before tick $tick",
+        .EmptyRange => "the demo has nothing in the range",
+        .NoKey => "an update names a class baseline without a key",
+    }
+}

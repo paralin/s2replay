@@ -1,0 +1,180 @@
+namespace s2replay.analysis.timeline
+
+/// PAWN_CLASS is the class of a hero.
+priv const PAWN_CLASS: str = "CCitadelPlayerPawn"
+
+/// STEAM_ID_BASE is the Steam ID of the account with the number zero.
+priv const STEAM_ID_BASE: u64 = 76561197960265728
+
+/// Player is a controller with the last state of its hero.
+priv struct Player {
+    /// row holds the columns.
+    priv row: s2replay.pb.analysis.TimelinePlayer
+    /// board is the scoreboard.
+    priv board: Board = Board {}
+    /// frame is the state of the hero.
+    priv frame: Frame = Frame {}
+    /// is_seen says whether the hero has appeared.
+    priv is_seen: bool = false
+    /// damaged_max_health is the full health in the last damage to the hero. It counts items, which the hero's own value may not.
+    priv damaged_max_health: f32 = 0.0
+}
+
+/// Board is the scoreboard of a player.
+@derive(Copy, Eq, Show)
+priv struct Board {
+    /// net_worth is the net worth in souls.
+    priv net_worth: i32 = 0
+    /// souls is the souls that the player has not spent.
+    priv souls: i32 = 0
+    /// level is the level.
+    priv level: i32 = 0
+    /// last_hits is the number of last hits.
+    priv last_hits: i32 = 0
+    /// denies is the number of denies.
+    priv denies: i32 = 0
+    /// kills is the number of kills.
+    priv kills: i32 = 0
+    /// assists is the number of assists.
+    priv assists: i32 = 0
+    /// deaths is the number of deaths.
+    priv deaths: i32 = 0
+}
+
+/// Frame is the state of a hero.
+@derive(Copy, Eq, Show)
+priv struct Frame {
+    /// position is the place.
+    priv position: [f32; 3] = [0.0; 3]
+    /// health is the health.
+    priv health: f32 = 0.0
+    /// max_health is the full health.
+    priv max_health: f32 = 0.0
+    /// yaw is the direction that the hero faces.
+    priv yaw: f32 = 0.0
+    /// speed is the speed over the ground.
+    priv speed: f32 = 0.0
+    /// camera_yaw is the direction that the camera faces.
+    priv camera_yaw: f32 = 0.0
+    /// camera_pitch is the angle of the camera to the ground.
+    priv camera_pitch: f32 = 0.0
+    /// alive says whether the hero is alive.
+    priv alive: bool = false
+}
+
+/// player_at returns the number of the player with a controller, and adds one that is new.
+priv fn player_at(mut t: Timeline, controller: u32) -> u32 {
+    // A controller keeps its number for the whole match.
+    let known = lookup(t.controllers, controller)
+    if known != NOBODY { return known }
+    let number = t.players.len().to_u32()
+    t.players.push(Player { row: s2replay.pb.analysis.TimelinePlayer { slot: -1 } })
+    store(mut t.controllers, controller, number)
+    number
+}
+
+/// add_controller takes the identity and the scoreboard of a player.
+priv fn add_controller(mut t: Timeline, event: s2replay.events.Event, m: s2replay.pb.event.ReplayControllerSample) {
+    // An identity stays when a later sample lacks it.
+    let at = player_at(mut t, event.entity.to_u32()).to_u64()
+    if m.steam_id != 0 { t.players[at].row.account_id = (m.steam_id.wrapping_sub(STEAM_ID_BASE) & 0xffff_ffff).to_u32() }
+    if m.player_name != "" { t.players[at].row.name = m.player_name.clone() }
+    if event.player_slot >= 0 { t.players[at].row.slot = event.player_slot }
+    t.players[at].board = Board {
+        net_worth: m.net_worth, souls: m.souls, level: m.level, last_hits: m.last_hits, denies: m.denies, kills: m.kills, assists: m.assists,
+        deaths: m.deaths,
+    }
+}
+
+/// add_pawn takes the state of a hero.
+priv fn add_pawn(mut t: Timeline, world: s2replay.demo.World, fields: s2replay.events.Fields, index: u32) {
+    // Other classes with samples are not controlled by a player.
+    if world.classes.at(world.entities.at(index).class).name != PAWN_CLASS { return }
+    let s = fields.sample(world, index)
+    if !s.owner.is_set { return }
+
+    // The controller behind the pawn is the player.
+    let number = player_at(mut t, s2replay.demo.entity.handle_index(s.owner.value))
+    if lookup(t.pawns, index) != number { follow_pawn(mut t.watch, index, number) }
+    store(mut t.pawns, index, number)
+    let at = number.to_u64()
+    if s.hero_id.value != 0 { t.players[at].row.hero_id = s.hero_id.value }
+    if s.team.value != 0 { t.players[at].row.team = s.team.value }
+
+    // A value that the hero lacks stays as it was.
+    let f = t.players[at].frame
+    if s.position.is_whole() { f.position = s.position.values }
+    if s.health.is_set {
+        f.health = s.health.value
+        f.max_health = std.num.max(std.num.max(s.max_health.value, t.players[at].damaged_max_health), s.health.value)
+    }
+    f.alive = s.life_state.value == 0
+    if s.velocity.is_whole() { f.speed = length(s.velocity.values[0], s.velocity.values[1]) }
+
+    // The camera and the hero stand in for each other.
+    if s.facing.is_whole() { f.yaw = s.facing.values[1] } else if s.camera.has[1] { f.yaw = s.camera.values[1] }
+    if s.camera.has[0] && s.camera.has[1] {
+        f.camera_pitch = s.camera.values[0]
+        f.camera_yaw = s.camera.values[1]
+    } else if s.facing.is_whole() {
+        f.camera_pitch = s.facing.values[0]
+        f.camera_yaw = s.facing.values[1]
+    }
+    t.players[at].frame = f
+    t.players[at].is_seen = true
+}
+
+/// length returns the length of a vector. It takes the longer side out of the root, so that no square overflows.
+priv fn length(x: f32, y: f32) -> f32 {
+    // The ratio of the sides is at most one.
+    let (a, b) = (x.to_f64().abs(), y.to_f64().abs())
+    let (long, short) = (std.num.max(a, b), std.num.min(a, b))
+    if long == 0.0 { return 0.0 }
+    let ratio = short / long
+    (long * (1.0 + ratio * ratio).sqrt()).to_f32()
+}
+
+/// fill appends the state of a hero to its columns until they have a number of samples. A hero that appears late gets its first
+/// state for the time before.
+priv fn fill(mut p: Player, samples: u64) {
+    let (f, b) = (p.frame, p.board)
+    while p.row.x.len() < samples {
+        // The state of the hero.
+        p.row.x.push(f.position[0])
+        p.row.y.push(f.position[1])
+        p.row.z.push(f.position[2])
+        p.row.health.push(f.health)
+        p.row.max_health.push(f.max_health)
+        p.row.alive.push(f.alive)
+        p.row.yaw.push(f.yaw)
+        p.row.speed.push(f.speed)
+
+        // The scoreboard.
+        p.row.net_worth.push(b.net_worth)
+        p.row.souls.push(b.souls)
+        p.row.level.push(b.level)
+        p.row.last_hits.push(b.last_hits)
+        p.row.denies.push(b.denies)
+        p.row.kills.push(b.kills)
+        p.row.assists.push(b.assists)
+        p.row.deaths.push(b.deaths)
+    }
+}
+
+/// fill_tracks appends the state of each hero to its track until it has all samples.
+priv fn fill_tracks(mut t: Timeline) {
+    for i in 0..t.players.len() {
+        // Take the track while it grows.
+        if !t.players[i].is_seen { continue }
+        let f = t.players[i].frame
+        let track = std.mem.replace(mut t.players[i].row.track, .None) ?? s2replay.pb.analysis.TimelineTrack {}
+        while track.x.len() < t.track_samples {
+            track.x.push(f.position[0])
+            track.y.push(f.position[1])
+            track.z.push(f.position[2])
+            track.yaw.push(f.camera_yaw)
+            track.pitch.push(f.camera_pitch)
+        }
+        t.players[i].row.track = .Some(track)
+    }
+}

@@ -1,0 +1,15 @@
+namespace s2replay.analysis.evidence
+
+/// Quiet is a sink for a consumer that needs no events.
+@derive(Copy)
+pub struct Quiet {}
+
+impl s2replay.events.Sink for Quiet {
+    /// on_event drops an event.
+    fn on_event(mut s: Quiet, world: s2replay.demo.World, fields: s2replay.events.Fields, move event: s2replay.events.Event) {}
+
+    /// on_settled goes on.
+    fn on_settled(mut s: Quiet, world: s2replay.demo.World, fields: s2replay.events.Fields, command: s2replay.demo.Command) -> s2replay.demo.Flow {
+        .Continue
+    }
+}

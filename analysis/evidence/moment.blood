@@ -1,0 +1,118 @@
+namespace s2replay.analysis.evidence
+
+/// EntityState is one active entity at the tick of a snapshot.
+@derive(Eq, Show)
+pub struct EntityState {
+    /// entity is the index of the entity.
+    pub entity: u32
+    /// class_name is the engine's name for its class.
+    pub class_name: str
+    /// slot is the slot of the player behind it, or minus one.
+    pub slot: i32
+    /// lane is the lane of a trooper.
+    pub lane: Option<u32>
+    /// sample holds its values.
+    pub sample: s2replay.events.Sample
+}
+
+/// Snapshot is the world behind the last command of one tick.
+pub struct Snapshot {
+    /// tick is the tick.
+    pub tick: u32
+    /// entities holds the active entities by index.
+    pub entities: Vec<EntityState>
+    /// clock is the state of the clocks.
+    pub clock: s2replay.demo.Clock
+    /// match_seconds is the time on the match clock, when the demo has one.
+    pub match_seconds: Option<f64>
+    /// game_dir is the directory of the game on the server.
+    pub game_dir: str
+    /// map is the name of the map, or empty when nobody can tell.
+    pub map: str
+}
+
+/// Moment is a consumer that plays a demo up to the end of one tick, and stops there. Its sink gets the events up to the same
+/// point. Use it with moment_mask.
+pub struct Moment<S> {
+    /// extractor finds the events and knows the players.
+    priv extractor: s2replay.events.Extractor<S>
+    /// header is the file header.
+    priv header: Option<s2replay.pb.engine.CDemoFileHeader> = .None
+    /// snapshot is the world at the tick, once the demo has shown it.
+    priv snapshot: Option<Snapshot> = .None
+    /// tick is the requested tick.
+    priv tick: u32
+}
+
+/// new returns a consumer for one tick with a sink for some kinds of events.
+pub fn Moment.new<S: s2replay.events.Sink>(tick: u32, kinds: s2replay.events.Kinds, move sink: S) -> Moment<S> {
+    Moment { extractor: s2replay.events.Extractor.new(kinds, sink), tick }
+}
+
+/// into_parts ends the moment and returns its sink, the file header and the snapshot.
+pub fn Moment.into_parts<S: s2replay.events.Sink>(move m: Moment<S>) -> (S, Option<s2replay.pb.engine.CDemoFileHeader>, Option<Snapshot>) {
+    let Moment { extractor, header, snapshot, .. } = move m
+    (extractor.into_sink(), header, snapshot)
+}
+
+/// moment_mask returns the parts of a demo that a Moment with some kinds of events reads: every entity and the file header.
+pub fn moment_mask(kinds: s2replay.events.Kinds) -> s2replay.demo.ConsumerMask {
+    let mask = s2replay.events.mask_for(kinds)
+    mask.is_every_class = true
+    mask.commands.add(s2replay.demo.DEM_FILE_HEADER)
+    mask
+}
+
+/// is_past says whether the current command is behind the tick. The world moves on with it, but nothing else may.
+priv fn is_past<S>(m: Moment<S>, world: s2replay.demo.World) -> bool {
+    world.clock.command != s2replay.demo.PRE_GAME_TICK && world.clock.command > m.tick
+}
+
+impl<S: s2replay.events.Sink> s2replay.demo.Consumer for Moment<S> {
+    /// on_message passes a message on.
+    fn on_message(mut m: Moment<S>, world: s2replay.demo.World, message: s2replay.demo.Message, payload: [u8]) {
+        if !is_past(m, world) { m.extractor.on_message(world, message, payload) }
+    }
+
+    /// on_entity passes a change of an entity on.
+    fn on_entity(mut m: Moment<S>, world: s2replay.demo.World, index: u32, change: s2replay.demo.entity.Change) {
+        if !is_past(m, world) { m.extractor.on_entity(world, index, change) }
+    }
+
+    /// on_modifier passes a change of a modifier on.
+    fn on_modifier(mut m: Moment<S>, world: s2replay.demo.World, index: u32, change: s2replay.demo.ModifierChange) {
+        if !is_past(m, world) { m.extractor.on_modifier(world, index, change) }
+    }
+
+    /// on_command takes the snapshot behind every command of the tick, so that the last one stays.
+    fn on_command(mut m: Moment<S>, world: s2replay.demo.World, command: s2replay.demo.Command, payload: [u8]) -> s2replay.demo.Flow {
+        // The command behind the tick ends the demo.
+        read_header(mut m.header, command, payload)
+        if is_past(m, world) { return .Stop }
+        let flow = m.extractor.on_command(world, command, payload)
+        if command.tick == m.tick { m.snapshot = .Some(take_snapshot(mut m.extractor, world)) }
+        flow
+    }
+}
+
+/// take_snapshot copies the state of every active entity.
+priv fn take_snapshot<S: s2replay.events.Sink>(mut x: s2replay.events.Extractor<S>, world: s2replay.demo.World) -> Snapshot {
+    let entities: Vec<EntityState> = []
+    let match_seconds: Option<f64> = .None
+    for i in 0..world.entities.len() {
+        // An entity that left has values that nobody updates.
+        let index = i.to_u32()
+        if !(world.entities.at(index).phase is .Active) { continue }
+        let class = world.entities.at(index).class
+        x.fields.learn(world, class)
+        let class_name = world.classes.at(class).name.clone()
+        if match_seconds is .None && class_name == s2replay.events.RULES_CLASS { match_seconds = s2replay.events.match_seconds(world, index) }
+
+        // A hero that names its own slot is not always known by its controller.
+        let sample = x.fields.sample(world, index)
+        let slot = x.player_slot(index)
+        let lane: Option<u32> = if world.classes.slot(world.schema, class, "m_iLane") is .Some(at) { world.entities.at(index).u32(at) } else { .None }
+        entities.push(EntityState { entity: index, class_name, slot: if slot >= 0 { slot } else { sample.own_slot }, lane, sample })
+    }
+    Snapshot { tick: world.clock.tick, entities, clock: world.clock, match_seconds, game_dir: world.game_dir.clone(), map: world.map_name() }
+}

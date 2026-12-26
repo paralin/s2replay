@@ -1,0 +1,4 @@
+/// The packages that a bare command covers. Only demo/file, clip/file and the commands need capabilities.
+Workspace {
+    members: ["proto/**", "wire", "json", "digest", "demo", "demo/*", "events", "events/*", "analysis", "analysis/*", "clip", "clip/*", "cmd/**"]
+}

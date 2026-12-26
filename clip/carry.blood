@@ -1,0 +1,122 @@
+namespace s2replay.clip
+
+/// SERIAL_BITS is the width of a serial number.
+priv const SERIAL_BITS: u32 = 17
+
+/// INDEX_BITS is the width of an entity index in a handle.
+priv const INDEX_BITS: u32 = 14
+
+/// Live is an entity that the game has at some point of the clip.
+@derive(Eq, Show)
+priv struct Live {
+    /// class is the name of its class.
+    priv class: str
+    /// serial is its serial number in the clip.
+    priv serial: u32
+}
+
+/// Serials chooses the serial number of each entity of a clip from two demos.
+///
+/// The game replaces an entity whose serial number changes, but some of its systems keep a handle to the old one and never drop it.
+/// The list of its sound volumes does, and the next use of the stale handle ends the game. So an entity that matches a live one by
+/// index and class keeps the live serial number, and so does every handle to it. An entity of another class is replaced.
+priv struct Serials {
+    /// source is the number of the demo that the current segment comes from.
+    priv source: u32 = 0
+    /// is_matching says whether new entities are only being compared with the ones before.
+    priv is_matching: bool = false
+    /// live holds the entities that the clip has.
+    priv live: Map<u32, Live> = Map.new()
+    /// before holds the entities that it had before the current segment.
+    priv before: Map<u32, Live> = Map.new()
+    /// carried holds the serial number in the clip for entities of a source, by the key that key_of returns.
+    priv carried: Map<u64, u32> = Map.new()
+}
+
+/// key_of returns one number for an entity of a source.
+priv fn key_of(source: u32, index: u32, serial: u32) -> u64 {
+    source.to_u64() << 32 | (serial.to_u64() << INDEX_BITS | index.to_u64())
+}
+
+impl s2replay.demo.entity.EntityEdit for Serials {
+    /// on_create returns the serial number of a new entity in the clip.
+    fn on_create(mut s: Serials, index: u32, class: str, serial: u32) -> u32 {
+        // A comparison changes nothing yet, because a handle can name an entity that comes behind it.
+        let key = key_of(s.source, index, serial)
+        if s.is_matching {
+            if s.carried.contains(key) { return serial }
+            let old: Option<u32> = if s.before.get_view(index) is .Some(live) && live.class == class { .Some(live.serial) } else { .None }
+            if old is .Some(kept) { s.carried.insert(key, kept) }
+            return serial
+        }
+        let out = s.carried.lookup(key) ?? serial
+        s.live.insert(index, Live { class: class.clone(), serial: out })
+        out
+    }
+
+    /// on_delete forgets an entity.
+    fn on_delete(mut s: Serials, index: u32) {
+        if !s.is_matching { let _ = s.live.remove(index) }
+    }
+
+    /// on_handle returns a handle with the serial number of the clip.
+    fn on_handle(mut s: Serials, handle: u32) -> u32 {
+        if s.is_matching { return handle }
+        let index = s2replay.demo.entity.handle_index(handle)
+        let carried = s.carried.lookup(key_of(s.source, index, s2replay.demo.entity.handle_serial(handle)))
+        if carried is .Some(serial) { index | serial << INDEX_BITS } else { handle }
+    }
+}
+
+/// Carry keeps the entities of the game across a join of two demos.
+priv struct Carry {
+    /// is_on says whether the clip has more than one demo. The entities of one demo stay as they are.
+    priv is_on: bool
+    /// rewriter writes the entity data.
+    priv rewriter: s2replay.demo.entity.Rewriter
+    /// serials chooses the serial numbers.
+    priv serials: Serials = Serials {}
+    /// kept holds the classes whose baseline could not be read. The clip has them as the demo does.
+    priv kept: Vec<u32> = []
+}
+
+/// open starts a segment. Its first frame creates every entity that the game has from then on.
+priv fn open(mut s: Serials) {
+    s.before = std.mem.replace(mut s.live, Map.new())
+}
+
+/// carry_message changes the entities of one message.
+priv fn carry_message(
+    mut c: Carry, base: s2replay.demo.World, pass: Pass, mut m: s2replay.pb.engine.CSVCMsg_PacketEntities,
+) fails { s2replay.wire.Error, s2replay.demo.entity.Error } {
+    // Handles can name entities that the frame creates later, so the whole frame is compared first.
+    if !c.is_on || pass is .Copy { return }
+    if pass is .Opening { is_other } {
+        open(mut c.serials)
+        if is_other {
+            c.serials.is_matching = true
+            c.rewriter.rewrite(base.schema, base.classes, mut m, mut c.serials)?
+            c.serials.is_matching = false
+        }
+    }
+    c.rewriter.rewrite(base.schema, base.classes, mut m, mut c.serials)?
+}
+
+/// carry_baseline returns the value of a class baseline with the serial numbers of the clip, or nothing when it stays the same. A new
+/// entity leaves out each field that equals its baseline, so the handles in a baseline matter as much as those of an entity.
+priv fn carry_baseline(mut c: Carry, base: s2replay.demo.World, key: str, data: [u8]) -> Option<Vec<u8>> {
+    // The key is the number of the class.
+    if !c.is_on || data.len() == 0 { return .None }
+    let parsed: Option<u64> = try std.num.parse_u64(key)
+    let .Some(number) = parsed else { return .None }
+    let class = number.to_u32()
+    let changed = try rewrite_value(mut c, base, class, data)
+    if move changed is .Ok(value) { return value }
+    if !c.kept.contains(class) { c.kept.push(class) }
+    .None
+}
+
+/// rewrite_value rewrites a baseline, and brings the errors of every package into one.
+priv fn rewrite_value(mut c: Carry, base: s2replay.demo.World, class: u32, data: [u8]) -> Option<Vec<u8>> fails { Error } {
+    try { c.rewriter.rewrite_baseline(base.schema, base.classes, class, data, mut c.serials)? } catch { _ => fail .BadMessage }
+}

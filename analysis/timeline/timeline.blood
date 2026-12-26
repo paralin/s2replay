@@ -1,0 +1,206 @@
+namespace s2replay.analysis.timeline
+
+/// STEP_SECONDS is the time between two samples.
+pub const STEP_SECONDS: f64 = 0.5
+
+/// NOBODY is the number of an entity that belongs to no player.
+priv const NOBODY: u32 = 0xffff_ffff
+
+/// Timeline is a sink that builds a MatchTimeline. Until it is finished, the messages in it name a player by their place in the
+/// list of all players, which also has the ones who never controlled a hero.
+///
+/// Use it with kinds and mask. Call snapshot between two pieces of the demo to show what there is, and finish at the end.
+pub struct Timeline {
+    /// out holds everything but the players.
+    priv out: s2replay.pb.analysis.MatchTimeline
+    /// players holds every controller, in the order in which they appeared.
+    priv players: Vec<Player> = []
+    /// controllers holds the number of the player by the index of the controller.
+    priv controllers: Vec<u32> = []
+    /// pawns holds the number of the player by the index of the hero.
+    priv pawns: Vec<u32> = []
+    /// samples is the number of samples of the players.
+    priv samples: u64 = 0
+    /// object_samples is the number of samples of the objects. They follow when the world has settled.
+    priv object_samples: u64 = 0
+    /// track_samples is the number of samples of the tracks.
+    priv track_samples: u64 = 0
+    /// objects holds the objects that exist.
+    priv objects: Vec<Tracked> = []
+    /// rules is the index of the game rules, once a scan has found them.
+    priv rules: Option<u32> = .None
+    /// watch follows melee attacks, parries and stuns.
+    priv watch: Watch = Watch {}
+    /// flights holds the projectiles in flight.
+    priv flights: Vec<Flight> = []
+}
+
+/// Flight is a projectile whose message is not complete.
+@derive(Copy, Eq, Show)
+priv struct Flight {
+    /// entity is the index of the projectile.
+    priv entity: u32
+    /// serial tells it from others that had its index before.
+    priv serial: u32
+    /// place is the place of its message.
+    priv place: u64
+}
+
+/// new returns an empty timeline. Track_step is the time in seconds between two samples of the tracks of the heroes, or zero for no
+/// tracks.
+pub fn Timeline.new(track_step: f64) -> Timeline {
+    Timeline { out: s2replay.pb.analysis.MatchTimeline { step_seconds: STEP_SECONDS, track_step_seconds: std.num.max(track_step, 0.0) } }
+}
+
+/// kinds returns the kinds of events that a timeline reads. A sample is due at the first event behind its time, so it needs all of them.
+pub fn Timeline.kinds() -> s2replay.events.Kinds {
+    s2replay.events.Kinds.all()
+}
+
+/// mask returns the parts of a demo that a timeline reads.
+pub fn Timeline.mask() -> s2replay.demo.ConsumerMask {
+    let mask = s2replay.events.mask_for(Timeline.kinds())
+    mask.classes.push(s2replay.events.RULES_CLASS.clone())
+    for (name, _) in OBJECT_CLASSES { mask.classes.push(name.clone()) }
+    mask
+}
+
+/// seconds returns the time that the timeline has reached.
+pub fn Timeline.seconds(t: Timeline) -> f64 {
+    t.out.duration_seconds
+}
+
+impl s2replay.events.Sink for Timeline {
+    /// on_event adds an event, and takes the samples that are due at its time.
+    fn on_event(mut t: Timeline, world: s2replay.demo.World, fields: s2replay.events.Fields, move event: s2replay.events.Event) {
+        // A track shows the state right before its time.
+        let now = event.seconds
+        t.out.duration_seconds = std.num.max(t.out.duration_seconds, now)
+        let step = t.out.track_step_seconds
+        while step > 0.0 && t.track_samples.to_f64() * step < now {
+            t.track_samples += 1
+            fill_tracks(mut t)
+        }
+
+        // The first event of a tick asks for a look at the fights, once the tick is complete.
+        ask(mut t.watch, event.tick, now)
+        add_event(mut t, world, fields, event)
+
+        // A sample shows the state right behind its time.
+        while t.samples.to_f64() * STEP_SECONDS <= now {
+            t.samples += 1
+            for i in 0..t.players.len() { if t.players[i].is_seen { fill(mut t.players[i], t.samples) } }
+        }
+    }
+
+    /// on_settled reads what the demo shows only as the state of entities.
+    fn on_settled(
+        mut t: Timeline, world: s2replay.demo.World, fields: s2replay.events.Fields, command: s2replay.demo.Command,
+    ) -> s2replay.demo.Flow {
+        // A new signon can give an entity number to another class.
+        t.out.tick_interval = world.clock.interval
+        match command.kind {
+            s2replay.demo.DEM_SEND_TABLES | s2replay.demo.DEM_CLASS_INFO | s2replay.demo.DEM_SIGNON_PACKET => forget(mut t.watch),
+            _ => {},
+        }
+
+        // Every object sample waits until its tick is complete.
+        look(mut t.watch, mut t.out, world)
+        while t.object_samples < t.samples {
+            sample_objects(mut t, world, fields, t.object_samples.to_u32())
+            t.object_samples += 1
+        }
+        .Continue
+    }
+}
+
+/// add_event adds what an event says.
+priv fn add_event(mut t: Timeline, world: s2replay.demo.World, fields: s2replay.events.Fields, event: s2replay.events.Event) {
+    let now = event.seconds
+    match event.body {
+        .ControllerSample(m) => add_controller(mut t, event, m),
+        .EntitySample => add_pawn(mut t, world, fields, event.entity.to_u32()),
+        .Damage(m) => add_damage(mut t, now, m),
+        .ImportantAbilityUsed(m) => {
+            let player = lookup(t.pawns, s2replay.demo.entity.handle_index(m.caster))
+            if player != NOBODY { t.out.casts.push(s2replay.pb.analysis.TimelineCast { seconds: now, player, ability: m.ability_name.clone() }) }
+        },
+        .AbilityCast(m) => add_cast(mut t, world, now, event.entity.to_u32(), m),
+        .TrooperSample => {
+            let index = event.entity.to_u32()
+            if fields.position(world, index) is .Some(at) {
+                t.out.troopers.push(s2replay.pb.analysis.TimelineTrooper {
+                    seconds: now, entity: index, serial: event.serial.to_i32(), team: fields.team(world, index), x: at.x, y: at.y,
+                })
+            }
+        },
+        .ProjectileSample => add_projectile(mut t, world, fields, event),
+        .Purchase(m) => add_trade(mut t, now, m),
+        .Objective(m) => {
+            // The health of an object already shows the damage to it.
+            let kind: s2replay.pb.analysis.TimelineObjectiveKind = match m.kind {
+                "boss_killed" => .BossKilled,
+                "mid_boss_spawned" => .MidBossSpawned,
+                "rejuv_status" => .Rejuvenator,
+                _ => return,
+            }
+            t.out.objectives.push(s2replay.pb.analysis.TimelineObjective { seconds: now, kind, team: m.objective_team, detail: m.objective_id })
+        },
+        .PostMatch(m) => t.out.winning_team = m.winning_team.wrapping_add(ENTITY_TEAM_OFFSET),
+        _ => {},
+    }
+}
+
+/// ENTITY_TEAM_OFFSET turns the teams of the finished match, which count from zero, into those of entities, which count from two.
+priv const ENTITY_TEAM_OFFSET: i32 = 2
+
+/// lookup returns the number that a list holds for an entity.
+priv fn lookup(numbers: Vec<u32>, index: u32) -> u32 {
+    if index.to_u64() < numbers.len() { numbers[index.to_u64()] } else { NOBODY }
+}
+
+/// store sets the number that a list holds for an entity.
+priv fn store(mut numbers: Vec<u32>, index: u32, number: u32) {
+    let at = index.to_u64()
+    if at >= numbers.len() { numbers.append_copy(Vec.filled(at + 1 - numbers.len(), NOBODY)) }
+    numbers[at] = number
+}
+
+/// add_trade adds an item that a player buys or sells. The game reports a trade twice, and only the change of abilities counts. Its
+/// other changes are no trades. It names the player by the slot in the engine, which is one below the index of the controller.
+priv fn add_trade(mut t: Timeline, now: f64, m: s2replay.pb.event.ReplayPurchase) {
+    // Upgrades and swaps of abilities arrive in the same way.
+    let sell = m.change == "ESold"
+    if m.source != "abilities_changed" || !(sell || m.change == "EPurchased") || m.player_slot < 0 { return }
+    let player = lookup(t.controllers, m.player_slot.to_u32() + 1)
+    if player != NOBODY { t.out.purchases.push(s2replay.pb.analysis.TimelinePurchase { seconds: now, player, item_id: m.ability_id, sell }) }
+}
+
+/// add_projectile adds the place of a projectile. One that no hero owns, such as a trooper's, is left out.
+priv fn add_projectile(mut t: Timeline, world: s2replay.demo.World, fields: s2replay.events.Fields, event: s2replay.events.Event) {
+    // The first place names the player.
+    let index = event.entity.to_u32()
+    let .Some(at) = fields.position(world, index) else { return }
+    let found: Option<u64> = .None
+    for flight in t.flights { if flight.entity == index && flight.serial == event.serial { found = .Some(flight.place) } }
+    if found is .None {
+        let player = if fields.owner(world, index) is .Some(owner) { lookup(t.pawns, owner) } else { NOBODY }
+        if player == NOBODY { return }
+        let class_name = world.classes.at(world.entities.at(index).class).name.clone()
+        t.out.projectiles.push(s2replay.pb.analysis.TimelineProjectile { player, class_name })
+
+        // The next projectile at an index ends the one before.
+        let flights = std.mem.replace(mut t.flights, [])
+        flights.retain { f => f.entity != index }
+        flights.push(Flight { entity: index, serial: event.serial, place: t.out.projectiles.len() - 1 })
+        t.flights = flights
+        found = .Some(t.out.projectiles.len() - 1)
+    }
+
+    // The columns grow together.
+    let .Some(place) = found else { return }
+    t.out.projectiles[place].seconds.push(event.seconds)
+    t.out.projectiles[place].x.push(at.x)
+    t.out.projectiles[place].y.push(at.y)
+    t.out.projectiles[place].z.push(at.z)
+}

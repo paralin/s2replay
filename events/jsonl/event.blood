@@ -1,0 +1,189 @@
+namespace s2replay.events.jsonl
+
+/// write_event writes an event as one line of the event stream. World and fields must be the ones that came with the event.
+pub fn write_event(e: s2replay.events.Event, world: s2replay.demo.World, fields: s2replay.events.Fields, mut w: s2replay.json.Writer) {
+    // Every event has the same header. A member that would be empty is left out.
+    w.open()
+    w.members([("schema_version", .Signed(s2replay.events.SCHEMA_VERSION.to_i64()))])
+    w.text("type", e.body.kind().name())
+    w.members([("tick", .Unsigned(e.tick.to_u64())), ("game_time", .Double(e.seconds)), ("entity", .Signed(e.entity.to_i64()))])
+    if e.serial != 0 { w.members([("entity_serial", .Unsigned(e.serial.to_u64()))]) }
+    w.members([("player_slot", .Signed(e.player_slot.to_i64()))])
+    if !e.owned_items.is_empty() {
+        w.key("owned_items")
+        w.open_list()
+        for item in e.owned_items { w.u64(item.to_u64()) }
+        w.close_list()
+    }
+
+    // The body stands under the name of its kind, but every sample under the same.
+    let is_sample = e.body is .EntitySample | .TrooperSample | .ProjectileSample
+    w.key(if is_sample { "entity_sample" } else { e.body.kind().name() })
+    w.open()
+    match e.body {
+        .EntitySample | .TrooperSample | .ProjectileSample => {
+            let index = std.num.max(e.entity, 0).to_u32()
+            put_sample(mut w, fields.sample(world, index), world.classes.at(world.entities.at(index).class).name, e)
+        },
+        .Modifier(m) => put_modifier(mut w, m),
+        .DamageSummary(m) => put_summary(mut w, m),
+        .PostMatch(m) => put_post_match(mut w, m),
+        .Damage(m) => put_damage(mut w, m),
+        .Purchase(m) => put_purchase(mut w, m),
+        .ControllerSample(m) => put_controller(mut w, m),
+        .KillStreak(m) => put_streak(mut w, m),
+        .StaminaConsumed(m) => put_stamina(mut w, m),
+        .ImportantAbilityUsed(m) => put_important(mut w, m),
+        .AbilityNotify(m) => put_notify(mut w, m),
+        .JumpState(m) => put_jumps(mut w, m),
+        .AbilityCharges(m) => put_charges(mut w, m),
+        .AbilityCast(m) => put_cast(mut w, m),
+        .Objective(m) => put_objective(mut w, m),
+    }
+    w.close()
+    w.close()
+    w.end_line()
+}
+
+/// put_streak writes the members of a kill streak.
+priv fn put_streak(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayKillStreak) {
+    w.members([
+        ("tick", .Unsigned(m.tick.to_u64())), ("game_time", .Double(m.game_time)), ("player_pawn", .Unsigned(m.player_pawn.to_u64())),
+        ("num_kills", .Signed(m.num_kills.to_i64())), ("is_first_blood", .Flag(m.is_first_blood)), ("streak_ended", .Flag(m.streak_ended)),
+        ("duration", .Float(m.duration)),
+    ])
+}
+
+/// put_stamina writes the members of a use of stamina.
+priv fn put_stamina(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayStaminaConsumed) {
+    w.members([
+        ("tick", .Unsigned(m.tick.to_u64())), ("game_time", .Double(m.game_time)), ("entindex_target", .Signed(m.entindex_target.to_i64())),
+        ("stamina_before", .Float(m.stamina_before)), ("stamina_after", .Float(m.stamina_after)), ("drained", .Flag(m.drained)),
+        ("stamina_max", .Float(m.stamina_max)), ("message_game_time", .Float(m.message_game_time)), ("has_entindex_target", .Flag(m.has_entindex_target)),
+        ("has_stamina_before", .Flag(m.has_stamina_before)), ("has_stamina_after", .Flag(m.has_stamina_after)), ("has_drained", .Flag(m.has_drained)),
+        ("has_stamina_max", .Flag(m.has_stamina_max)), ("has_message_game_time", .Flag(m.has_message_game_time)),
+    ])
+}
+
+/// put_important writes the members of an announced ability use.
+priv fn put_important(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayImportantAbilityUsed) {
+    w.members([
+        ("tick", .Unsigned(m.tick.to_u64())), ("game_time", .Double(m.game_time)), ("player", .Unsigned(m.player.to_u64())),
+        ("caster", .Unsigned(m.caster.to_u64())),
+    ])
+    w.text("ability_name", m.ability_name)
+    w.members([
+        ("has_player", .Flag(m.has_player)), ("has_caster", .Flag(m.has_caster)), ("has_ability_name", .Flag(m.has_ability_name)),
+    ])
+}
+
+/// put_notify writes the members of the touch of an ability.
+priv fn put_notify(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayAbilityNotify) {
+    w.members([
+        ("tick", .Unsigned(m.tick.to_u64())), ("game_time", .Double(m.game_time)), ("entindex_victim", .Signed(m.entindex_victim.to_i64())),
+        ("entindex_attacker", .Signed(m.entindex_attacker.to_i64())), ("ability_id", .Unsigned(m.ability_id.to_u64())),
+        ("status_impact", .Unsigned(m.status_impact.to_u64())), ("has_entindex_victim", .Flag(m.has_entindex_victim)),
+        ("has_entindex_attacker", .Flag(m.has_entindex_attacker)), ("has_ability_id", .Flag(m.has_ability_id)), ("has_status_impact", .Flag(m.has_status_impact)),
+    ])
+}
+
+/// put_jumps writes the members of the state of a hero's jumps.
+priv fn put_jumps(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayJumpState) {
+    w.members([("tick", .Unsigned(m.tick.to_u64())), ("game_time", .Double(m.game_time))])
+    w.text("class_name", m.class_name)
+    w.members([
+        ("initial_observation", .Flag(m.initial_observation)), ("jumped", .Flag(m.jumped)), ("desired_air_jump_count", .Signed(m.desired_air_jump_count.to_i64())),
+        ("executed_air_jump_count", .Signed(m.executed_air_jump_count.to_i64())), ("consecutive_air_jumps", .Signed(m.consecutive_air_jumps.to_i64())),
+        ("consecutive_wall_jumps", .Signed(m.consecutive_wall_jumps.to_i64())), ("can_dash_jump", .Flag(m.can_dash_jump)), ("in_slide_jump", .Flag(m.in_slide_jump)),
+        ("has_jumped", .Flag(m.has_jumped)), ("has_desired_air_jump_count", .Flag(m.has_desired_air_jump_count)),
+        ("has_executed_air_jump_count", .Flag(m.has_executed_air_jump_count)), ("has_consecutive_air_jumps", .Flag(m.has_consecutive_air_jumps)),
+        ("has_consecutive_wall_jumps", .Flag(m.has_consecutive_wall_jumps)), ("has_can_dash_jump", .Flag(m.has_can_dash_jump)),
+        ("has_in_slide_jump", .Flag(m.has_in_slide_jump)), ("changed_jumped", .Flag(m.changed_jumped)),
+        ("changed_desired_air_jump_count", .Flag(m.changed_desired_air_jump_count)), ("changed_executed_air_jump_count", .Flag(m.changed_executed_air_jump_count)),
+        ("changed_consecutive_air_jumps", .Flag(m.changed_consecutive_air_jumps)), ("changed_consecutive_wall_jumps", .Flag(m.changed_consecutive_wall_jumps)),
+        ("changed_can_dash_jump", .Flag(m.changed_can_dash_jump)), ("changed_in_slide_jump", .Flag(m.changed_in_slide_jump)),
+    ])
+}
+
+/// put_charges writes the members of the charges of an ability.
+priv fn put_charges(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayAbilityCharges) {
+    w.members([("tick", .Unsigned(m.tick.to_u64())), ("game_time", .Double(m.game_time))])
+    w.text("class_name", m.class_name)
+    w.members([("remaining_charges", .Signed(m.remaining_charges.to_i64()))])
+}
+
+/// put_cast writes the members of an ability use.
+priv fn put_cast(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayAbilityCast) {
+    // The order is that of the event stream.
+    w.members([("tick", .Unsigned(m.tick.to_u64())), ("game_time", .Double(m.game_time))])
+    w.text("class_name", m.class_name)
+    w.members([
+        ("owner_entity", .Signed(m.owner_entity.to_i64())), ("cooldown_start", .Float(m.cooldown_start)), ("cooldown_end", .Float(m.cooldown_end)),
+        ("cast_completed_time", .Float(m.cast_completed_time)),
+    ])
+    if m.ability_slot != 0 { w.members([("ability_slot", .Unsigned(m.ability_slot.to_u64()))]) }
+    if m.has_ability_slot { w.members([("has_ability_slot", .Flag(m.has_ability_slot))]) }
+    if m.subclass_id != 0 { w.members([("subclass_id", .Unsigned(m.subclass_id.to_u64()))]) }
+    if m.has_subclass_id { w.members([("has_subclass_id", .Flag(m.has_subclass_id))]) }
+}
+
+/// put_objective writes the members of what happens to an objective.
+priv fn put_objective(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayObjective) {
+    w.text("kind", m.kind)
+    w.members([
+        ("objective_team", .Signed(m.objective_team.to_i64())), ("objective_id", .Signed(m.objective_id.to_i64())),
+        ("killing_team", .Signed(m.killing_team.to_i64())), ("entity_type", .Signed(m.entity_type.to_i64())),
+        ("bosses_remaining", .Signed(m.bosses_remaining.to_i64())), ("game_time_f", .Float(m.game_time_f)),
+    ])
+}
+
+/// put_damage writes the members of a hit.
+priv fn put_damage(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayDamage) {
+    w.members([
+        ("tick", .Unsigned(m.tick.to_u64())), ("game_time", .Double(m.game_time)), ("damage", .Signed(m.damage.to_i64())), ("pre_damage", .Float(m.pre_damage)),
+        ("victim_health_new", .Signed(m.victim_health_new.to_i64())), ("victim_health_max", .Signed(m.victim_health_max.to_i64())),
+        ("damage_absorbed", .Float(m.damage_absorbed)), ("effectiveness", .Float(m.effectiveness)), ("crit_damage", .Float(m.crit_damage)),
+        ("hits", .Signed(m.hits.to_i64())), ("attacker", .Signed(m.attacker.to_i64())), ("victim", .Signed(m.victim.to_i64())),
+        ("inflictor", .Signed(m.inflictor.to_i64())), ("ability_entity", .Signed(m.ability_entity.to_i64())), ("ability_id", .Unsigned(m.ability_id.to_u64())),
+        ("damage_type", .Signed(m.damage_type.to_i64())), ("citadel_damage_type", .Signed(m.citadel_damage_type.to_i64())),
+        ("attacking_object", .Signed(m.attacking_object.to_i64())), ("victim_shield_new", .Signed(m.victim_shield_new.to_i64())),
+        ("victim_shield_max", .Signed(m.victim_shield_max.to_i64())), ("health_lost", .Signed(m.health_lost.to_i64())),
+        ("hitgroup_id", .Signed(m.hitgroup_id.to_i64())), ("is_secondary_stat", .Flag(m.is_secondary_stat)), ("origin_x", .Float(m.origin_x)),
+        ("origin_y", .Float(m.origin_y)), ("origin_z", .Float(m.origin_z)), ("damage_direction_x", .Float(m.damage_direction_x)),
+        ("damage_direction_y", .Float(m.damage_direction_y)), ("damage_direction_z", .Float(m.damage_direction_z)), ("server_tick", .Signed(m.server_tick.to_i64())),
+        ("flags", .Unsigned(m.flags)), ("attacker_class", .Unsigned(m.attacker_class.to_u64())), ("victim_class", .Unsigned(m.victim_class.to_u64())),
+        ("pre_damage_deprecated", .Signed(m.pre_damage_deprecated.to_i64())), ("damage_absorbed_deprecated", .Signed(m.damage_absorbed_deprecated.to_i64())),
+    ])
+}
+
+/// put_purchase writes the members of a trade.
+priv fn put_purchase(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayPurchase) {
+    w.members([
+        ("tick", .Unsigned(m.tick.to_u64())), ("game_time", .Double(m.game_time)), ("player_slot", .Signed(m.player_slot.to_i64())),
+        ("user_id", .Signed(m.user_id.to_i64())), ("ability_id", .Unsigned(m.ability_id.to_u64())),
+    ])
+    w.text("change", m.change)
+    w.members([("sell", .Flag(m.sell)), ("quickbuy", .Flag(m.quickbuy))])
+    w.text("source", m.source)
+}
+
+/// put_controller writes the members of a scoreboard.
+priv fn put_controller(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayControllerSample) {
+    // The order is that of the event stream.
+    w.members([
+        ("tick", .Unsigned(m.tick.to_u64())), ("game_time", .Double(m.game_time)), ("entity", .Signed(m.entity.to_i64())),
+        ("class_id", .Signed(m.class_id.to_i64())),
+    ])
+    w.text("class_name", m.class_name)
+    w.members([("steam_id", .Unsigned(m.steam_id))])
+    w.text("player_name", m.player_name)
+    w.members([
+        ("net_worth", .Signed(m.net_worth.to_i64())), ("hero_damage", .Signed(m.hero_damage.to_i64())), ("hero_healing", .Signed(m.hero_healing.to_i64())),
+        ("creep_gold", .Signed(m.creep_gold.to_i64())), ("creep_gold_kill", .Signed(m.creep_gold_kill.to_i64())),
+        ("creep_gold_neutral", .Signed(m.creep_gold_neutral.to_i64())), ("creep_gold_air_orb", .Signed(m.creep_gold_air_orb.to_i64())),
+        ("creep_gold_ground_orb", .Signed(m.creep_gold_ground_orb.to_i64())), ("creep_gold_deny", .Signed(m.creep_gold_deny.to_i64())),
+        ("creep_gold_solo_bonus", .Signed(m.creep_gold_solo_bonus.to_i64())), ("souls", .Signed(m.souls.to_i64())), ("level", .Signed(m.level.to_i64())),
+        ("last_hits", .Signed(m.last_hits.to_i64())), ("denies", .Signed(m.denies.to_i64())), ("kills", .Signed(m.kills.to_i64())),
+        ("assists", .Signed(m.assists.to_i64())), ("deaths", .Signed(m.deaths.to_i64())),
+    ])
+}

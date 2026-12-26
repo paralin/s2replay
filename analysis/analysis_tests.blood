@@ -1,0 +1,67 @@
+namespace s2replay.analysis
+
+/// purchase returns a change of the items of a player.
+priv fn purchase(tick: u32, slot: i32, items: Vec<u32>) -> s2replay.events.Event {
+    s2replay.events.Event {
+        tick, seconds: tick.to_f64(), player_slot: slot, owned_items: items.clone(), body: .Purchase(s2replay.pb.event.ReplayPurchase {}),
+    }
+}
+
+/// modifier returns a change of the modifier at an index.
+priv fn modifier(tick: u32, index: i32, transition: str) -> s2replay.events.Event {
+    let body = s2replay.pb.event.ReplayModifier { table_index: index, transition: transition.clone(), stack_count: tick.to_i32() }
+    s2replay.events.Event { tick, seconds: tick.to_f64(), body: .Modifier(body) }
+}
+
+/// damage returns a hit.
+priv fn damage(seconds: f64, attacker: i32, victim: i32) -> s2replay.events.Event {
+    let body = s2replay.pb.event.ReplayDamage { attacker, victim }
+    s2replay.events.Event { tick: 1, seconds, entity: attacker, body: .Damage(body) }
+}
+
+/// outline returns one word for each record.
+priv fn outline(windows: Option<WindowOptions>, events: [s2replay.events.Event]) -> str {
+    // The analyzer reads neither the world nor the fields.
+    let (world, fields) = (s2replay.demo.World.new(), s2replay.events.Fields.new())
+    let a = Analyzer.new(windows)
+    for event in events { s2replay.events.Sink.on_event(mut a, world, fields, event.clone()) }
+    a.finish()
+
+    // Keep the parts that the tests are about.
+    let out = ""
+    for r in a.records {
+        match r.record {
+            .Some(.Header(m)) => out.push("v${m.schema_version} "),
+            .Some(.Inventory(m)) => out.push("i${m.player_slot}:${m.start_tick}-${m.end_tick}${m.owned_items} "),
+            .Some(.Modifier(m)) => out.push("m${m.table_index}:${m.start_tick}-${m.end_tick}/${m.refreshes}/${m.stack_count}/${m.open} "),
+            .Some(.CombatWindow(m)) => out.push("w${m.first_event_index}-${m.last_event_index}:${m.entities}${m.damage_victims} "),
+            .Some(.Summary(m)) => {
+                let (refreshes, removes, open) = (m.unmatched_modifier_refreshes, m.unmatched_modifier_removes, m.open_modifier_intervals)
+                out.push("s${m.events}:${m.missing_player_slot_events}:$refreshes$removes$open")
+            },
+            .None => {},
+        }
+    }
+    out
+}
+
+test "an inventory lasts until the items differ" {
+    let events = [purchase(1, 4, [7]), purchase(2, 4, [7]), purchase(3, 2, [9]), purchase(5, 4, [7, 8]), purchase(6, -1, [])]
+    assert outline(.None, events) == "v3 i4:1-5[7] i2:3-6[9] i4:5-6[7, 8] s5:1:000"
+}
+
+test "a modifier lasts from its start to its end" {
+    let events = [modifier(1, 0, "add"), modifier(2, 0, "refresh"), modifier(3, 0, "refresh"), modifier(4, 0, "remove")]
+    assert outline(.None, events) == "v3 m0:1-4/2/4/false s4:0:000"
+}
+
+test "a modifier without an end is open" {
+    let events = [modifier(1, 1, "add"), modifier(2, 1, "add"), modifier(3, 0, "refresh"), modifier(4, 5, "remove")]
+    assert outline(.None, events) == "v3 m1:1-2/0/1/true m0:3-4/0/3/true m1:2-4/0/2/true s4:0:113"
+}
+
+test "a gap ends a combat window" {
+    let options = WindowOptions { max_gap: 2.0, kinds: s2replay.events.Kinds.of([.Damage]) }
+    let events = [damage(1.0, 5, 3), purchase(2, 4, [7]), damage(3.0, 3, 9), damage(5.5, 9, 3)]
+    assert outline(.Some(options), events) == "v3 w0-2:[3, 5, 9][3, 9] i4:2-1[7] w3-3:[3, 9][3] s4:0:000"
+}

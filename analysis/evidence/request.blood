@@ -1,0 +1,44 @@
+namespace s2replay.analysis.evidence
+
+/// MAX_ROWS bounds the rows of one range, over all players and ticks.
+pub const MAX_ROWS: u64 = 1_000_000
+
+/// MAX_SLOTS is the number of player slots that the engine has.
+pub const MAX_SLOTS: i32 = 64
+
+/// Request selects a range of ticks, both ends included.
+@derive(Eq, Show)
+pub struct Request {
+    /// start is the first tick.
+    pub start: u32
+    /// end is the last tick.
+    pub end: u32
+    /// lead_in is the number of ticks to add before the start. A lead-in longer than the demo begins at tick zero.
+    pub lead_in: u32 = 0
+    /// slots holds the players, or nothing for all.
+    pub slots: Vec<i32> = []
+    /// expected is the demo that the caller has in mind.
+    pub expected: Option<Expectation> = .None
+    /// max_age is the highest age in ticks that a value may have.
+    pub max_age: Option<u32> = .None
+}
+
+/// check refuses a request that has no answer or too large a one.
+pub fn Request.check(r: Request) fails { Error } {
+    // Every slot must exist, and only once.
+    for i in 0..r.slots.len() {
+        if r.slots[i] < 0 || r.slots[i] >= MAX_SLOTS { fail .BadSlots }
+        for k in 0..i { if r.slots[k] == r.slots[i] { fail .BadSlots } }
+    }
+
+    // Without slots all that the engine has could take part.
+    if r.start > r.end { fail .BadRange }
+    let span = r.end.to_u64() - r.start.to_u64() + 1 + r.lead_in.to_u64()
+    if span > std.u32.MAX.to_u64() { fail .BadRange }
+    if span * (if r.slots.is_empty() { MAX_SLOTS.to_u64() } else { r.slots.len() }) > MAX_ROWS { fail .TooManyRows }
+}
+
+/// first returns the first tick of the lead-in.
+pub fn Request.first(r: Request) -> u32 {
+    if r.lead_in <= r.start { r.start - r.lead_in } else { 0 }
+}

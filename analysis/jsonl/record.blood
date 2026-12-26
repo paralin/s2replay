@@ -1,0 +1,172 @@
+namespace s2replay.analysis.jsonl
+
+/// write_record writes a record as one line. As in every Protobuf message, a member with the zero of its type is left out.
+pub fn write_record(record: s2replay.pb.analysis.AnalysisRecord, mut w: s2replay.json.Writer) {
+    w.open()
+    match record.record {
+        .Some(.Header(m)) => {
+            begin(mut w, "header")
+            put_u32(mut w, "schemaVersion", m.schema_version)
+            w.close()
+        },
+        .Some(.Inventory(m)) => put_inventory(mut w, m),
+        .Some(.Modifier(m)) => put_modifier(mut w, m),
+        .Some(.CombatWindow(m)) => put_window(mut w, m),
+        .Some(.Summary(m)) => put_summary(mut w, m),
+        .None => {},
+    }
+    w.close()
+    w.end_line()
+}
+
+/// begin starts the member that holds the part of a record.
+priv fn begin(mut w: s2replay.json.Writer, name: str) {
+    w.key(name)
+    w.open()
+}
+
+/// put_u32 writes a number unless it is zero.
+priv fn put_u32(mut w: s2replay.json.Writer, name: str, value: u32) {
+    if value == 0 { return }
+    w.key(name)
+    w.u64(value.to_u64())
+}
+
+/// put_i32 writes a number unless it is zero.
+priv fn put_i32(mut w: s2replay.json.Writer, name: str, value: i32) {
+    if value == 0 { return }
+    w.key(name)
+    w.i64(value.to_i64())
+}
+
+/// put_f64 writes a number unless it is zero.
+priv fn put_f64(mut w: s2replay.json.Writer, name: str, value: f64) {
+    if value == 0.0 { return }
+    w.key(name)
+    w.f64(value)
+}
+
+/// put_i32s writes a list unless it is empty.
+priv fn put_i32s(mut w: s2replay.json.Writer, name: str, values: Vec<i32>) {
+    // The JSON form of a message has no empty lists.
+    if values.is_empty() { return }
+    w.key(name)
+    w.open_list()
+    for value in values { w.i64(value.to_i64()) }
+    w.close_list()
+}
+
+/// put_u32s writes a list unless it is empty.
+priv fn put_u32s(mut w: s2replay.json.Writer, name: str, values: Vec<u32>) {
+    // The JSON form of a message has no empty lists.
+    if values.is_empty() { return }
+    w.key(name)
+    w.open_list()
+    for value in values { w.u64(value.to_u64()) }
+    w.close_list()
+}
+
+/// put_inventory writes the items that a player owned for a time.
+priv fn put_inventory(mut w: s2replay.json.Writer, m: s2replay.pb.analysis.AnalysisInventory) {
+    // The interval comes before what it holds.
+    begin(mut w, "inventory")
+    put_i32(mut w, "playerSlot", m.player_slot)
+    put_u32(mut w, "startTick", m.start_tick)
+    put_u32(mut w, "endTick", m.end_tick)
+    put_f64(mut w, "startTime", m.start_time)
+    put_f64(mut w, "endTime", m.end_time)
+    put_u32s(mut w, "ownedItems", m.owned_items)
+    w.close()
+}
+
+/// put_modifier writes the life of a modifier.
+priv fn put_modifier(mut w: s2replay.json.Writer, m: s2replay.pb.analysis.AnalysisModifier) {
+    // The times come first.
+    begin(mut w, "modifier")
+    put_u32(mut w, "startTick", m.start_tick)
+    put_u32(mut w, "endTick", m.end_tick)
+    put_f64(mut w, "startTime", m.start_time)
+    put_f64(mut w, "endTime", m.end_time)
+    put_u32(mut w, "lastObservedTick", m.last_observed_tick)
+
+    // The next members say what it is and who has it.
+    put_i32(mut w, "tableIndex", m.table_index)
+    put_i32(mut w, "entityId", m.entity_id)
+    put_i32(mut w, "playerSlot", m.player_slot)
+    put_u32(mut w, "parent", m.parent)
+    put_u32(mut w, "modifierSubclass", m.modifier_subclass)
+    put_u32(mut w, "sourceId", m.source_id)
+    put_u32(mut w, "ability", m.ability)
+    put_u32(mut w, "caster", m.caster)
+
+    // Three members are there even when they are zero, if the game sent them.
+    put_i32(mut w, "stackCount", m.stack_count)
+    put_u32(mut w, "refreshes", m.refreshes)
+    if m.serial_number is .Some(value) {
+        w.key("serialNumber")
+        w.u64(value.to_u64())
+    }
+    for (name, value) in [("duration", m.duration), ("lastAppliedTime", m.last_applied_time)] {
+        if value is .Some(seconds) {
+            w.key(name)
+            w.f32(seconds)
+        }
+    }
+
+    // The end of the message holds the state and the raw entry.
+    if m.open {
+        w.key("open")
+        w.bool(true)
+    }
+    if !m.payload_proto.is_empty() {
+        w.key("payloadProto")
+        w.base64(m.payload_proto[0..m.payload_proto.len()])
+    }
+    w.close()
+}
+
+/// put_window writes a combat window.
+priv fn put_window(mut w: s2replay.json.Writer, m: s2replay.pb.analysis.AnalysisCombatWindow) {
+    // The times come first.
+    begin(mut w, "combatWindow")
+    put_u32(mut w, "startTick", m.start_tick)
+    put_u32(mut w, "endTick", m.end_tick)
+    put_f64(mut w, "startTime", m.start_time)
+    put_f64(mut w, "endTime", m.end_time)
+
+    // The counts follow.
+    put_u32(mut w, "events", m.events)
+    put_u32(mut w, "damageEvents", m.damage_events)
+    put_u32(mut w, "modifierEvents", m.modifier_events)
+    put_u32(mut w, "purchaseEvents", m.purchase_events)
+    put_u32(mut w, "entitySamples", m.entity_samples)
+    put_u32(mut w, "firstEventIndex", m.first_event_index)
+    put_u32(mut w, "lastEventIndex", m.last_event_index)
+
+    // The rest is who took part.
+    put_i32s(mut w, "playerSlots", m.player_slots)
+    put_i32s(mut w, "entities", m.entities)
+    put_i32s(mut w, "damageAttackers", m.damage_attackers)
+    put_i32s(mut w, "damageVictims", m.damage_victims)
+    put_u32s(mut w, "modifierParents", m.modifier_parents)
+    w.close()
+}
+
+/// put_summary writes the counts of the whole demo.
+priv fn put_summary(mut w: s2replay.json.Writer, m: s2replay.pb.analysis.AnalysisSummary) {
+    // The first counts cover every event.
+    begin(mut w, "summary")
+    put_u32(mut w, "events", m.events)
+    put_u32(mut w, "inventoryTransitions", m.inventory_transitions)
+    put_u32(mut w, "entitySamples", m.entity_samples)
+    put_u32(mut w, "modifierAdds", m.modifier_adds)
+    put_u32(mut w, "modifierRefreshes", m.modifier_refreshes)
+    put_u32(mut w, "modifierRemoves", m.modifier_removes)
+
+    // The last four say what the demo leaves open.
+    put_u32(mut w, "missingPlayerSlotEvents", m.missing_player_slot_events)
+    put_u32(mut w, "unmatchedModifierRefreshes", m.unmatched_modifier_refreshes)
+    put_u32(mut w, "unmatchedModifierRemoves", m.unmatched_modifier_removes)
+    put_u32(mut w, "openModifierIntervals", m.open_modifier_intervals)
+    w.close()
+}

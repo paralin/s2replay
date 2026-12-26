@@ -1,0 +1,121 @@
+namespace s2replay.events
+
+/// Kind names what an event reports.
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    /// Damage is one hit that the server reports, on any target.
+    Damage,
+    /// Modifier is a modifier that starts, changes or ends.
+    Modifier,
+    /// Purchase is a change of the items or abilities that a player owns.
+    Purchase,
+    /// EntitySample is an update of a hero.
+    EntitySample,
+    /// DamageSummary is the game's own summary of recent damage, as the death recap shows it.
+    DamageSummary,
+    /// PostMatch is the game's record of the finished match.
+    PostMatch,
+    /// ControllerSample is a player's scoreboard, about once a second.
+    ControllerSample,
+    /// KillStreak is a kill streak that grows or ends.
+    KillStreak,
+    /// StaminaConsumed is stamina that a hero spends or loses.
+    StaminaConsumed,
+    /// ImportantAbilityUsed is an ability use that the game announces.
+    ImportantAbilityUsed,
+    /// AbilityNotify is an ability that touches a target.
+    AbilityNotify,
+    /// JumpState is a change of a hero's jumps.
+    JumpState,
+    /// AbilityCharges is a change of the charges that an ability has left.
+    AbilityCharges,
+    /// TrooperSample is the position of a lane trooper, up to four times a second.
+    TrooperSample,
+    /// ProjectileSample is the position of a projectile in flight, up to eight times a second.
+    ProjectileSample,
+    /// AbilityCast is an ability or item whose cooldown starts.
+    AbilityCast,
+    /// Objective is a Mid-Boss spawn, damage to a boss, a boss kill or a change of the Rejuvenator.
+    Objective,
+}
+
+/// name returns the name of a kind on the wire.
+pub fn Kind.name(k: Kind) -> str {
+    match k {
+        .Damage => "damage",
+        .Modifier => "modifier",
+        .Purchase => "purchase",
+        .EntitySample => "entity_sample",
+        .DamageSummary => "damage_summary",
+        .PostMatch => "post_match",
+        .ControllerSample => "controller_sample",
+        .KillStreak => "kill_streak",
+        .StaminaConsumed => "stamina_consumed",
+        .ImportantAbilityUsed => "important_ability_used",
+        .AbilityNotify => "ability_notify",
+        .JumpState => "jump_state",
+        .AbilityCharges => "ability_charges",
+        .TrooperSample => "trooper_sample",
+        .ProjectileSample => "projectile_sample",
+        .AbilityCast => "ability_cast",
+        .Objective => "objective_event",
+    }
+}
+
+/// place returns the number of a kind's bit in a set.
+priv fn place(k: Kind) -> u32 {
+    match k {
+        .Damage => 0,
+        .Modifier => 1,
+        .Purchase => 2,
+        .EntitySample => 3,
+        .DamageSummary => 4,
+        .PostMatch => 5,
+        .ControllerSample => 6,
+        .KillStreak => 7,
+        .StaminaConsumed => 8,
+        .ImportantAbilityUsed => 9,
+        .AbilityNotify => 10,
+        .JumpState => 11,
+        .AbilityCharges => 12,
+        .TrooperSample => 13,
+        .ProjectileSample => 14,
+        .AbilityCast => 15,
+        .Objective => 16,
+    }
+}
+
+/// Kinds is a set of event kinds.
+@derive(Copy, Eq, Show)
+pub struct Kinds {
+    /// bits holds one bit for each kind.
+    priv bits: u32 = 0
+}
+
+/// none returns the empty set.
+pub fn Kinds.none() -> Kinds {
+    Kinds {}
+}
+
+/// all returns the set of every kind.
+pub fn Kinds.all() -> Kinds {
+    Kinds { bits: std.u32.MAX }
+}
+
+/// of returns the set of some kinds.
+pub fn Kinds.of(kinds: Vec<Kind>) -> Kinds {
+    let set = Kinds {}
+    for kind in kinds { set.add(kind) }
+    set
+}
+
+/// add puts a kind into the set.
+pub fn Kinds.add(mut s: Kinds, kind: Kind) {
+    s.bits |= 1u32 << place(kind)
+}
+
+/// has says whether a kind is in the set.
+@inline
+pub fn Kinds.has(s: Kinds, kind: Kind) -> bool {
+    (s.bits >> place(kind)) & 1 == 1
+}

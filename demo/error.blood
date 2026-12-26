@@ -1,0 +1,40 @@
+namespace s2replay.demo
+
+/// Error is the reason that the commands of a demo could not be read any further.
+@derive(Copy, Eq, Show)
+pub enum Error {
+    /// BadMagic means that the stream does not start like a demo.
+    BadMagic,
+    /// BadVarint means that a number of a command has too many bytes.
+    BadVarint,
+    /// BadBlock means that a compressed command is malformed.
+    BadBlock,
+    /// TooLarge means that a command exceeds MAX_COMMAND_BYTES.
+    TooLarge,
+    /// Truncated means that the stream ends inside a command.
+    Truncated,
+}
+
+/// Reason is the reason that one message could not be applied. The demo goes on behind it.
+@derive(Copy, Eq, Show)
+pub enum Reason {
+    /// Wire means that the bits of the message are malformed.
+    Wire(s2replay.wire.Error),
+    /// Proto means that the message is not valid Protobuf.
+    Proto(proto.Error),
+    /// Entity means that entity data does not fit the state.
+    Entity(s2replay.demo.entity.Error),
+    /// Table means that a string table is malformed.
+    Table(s2replay.demo.table.Error),
+}
+
+/// Failure is a message that could not be applied.
+@derive(Copy, Eq, Show)
+pub struct Failure {
+    /// kind is the number of the message, or minus one for the packet around the messages.
+    pub kind: i32
+    /// tick is the tick of the command that holds it.
+    pub tick: u32
+    /// reason says what is wrong with it.
+    pub reason: Reason
+}

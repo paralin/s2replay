@@ -1,0 +1,219 @@
+namespace s2replay.wire
+
+/// MAX_PATH_DEPTH is the number of parts that a field path can have. The engine nests at most seven.
+pub const MAX_PATH_DEPTH: u64 = 8
+
+/// FieldPath names one field of an entity by its index at each level of the send table. A corrupt stream can make a part
+/// negative, so the owner of the send table checks each one.
+@derive(Copy, Eq, Show)
+pub struct FieldPath {
+    /// parts holds the index at each level, with zeros behind the last.
+    priv parts: [i32; 8] = [0; 8]
+    /// last is the position of the last part.
+    priv last: u64 = 0
+}
+
+/// start returns the path before the first operation of a stream.
+priv fn start() -> FieldPath {
+    let path = FieldPath {}
+    path.parts[0] = -1
+    path
+}
+
+/// depth returns the number of parts, at least one.
+@inline
+@overflow(wrap)
+pub fn FieldPath.depth(p: FieldPath) -> u64 {
+    p.last + 1
+}
+
+/// part returns the index at a level, which must be below depth.
+@inline
+pub fn FieldPath.part(p: FieldPath, level: u64) -> i32 {
+    p.parts[level]
+}
+
+/// text returns the parts joined by slashes.
+pub fn FieldPath.text(p: FieldPath) -> str {
+    let out: str = ""
+    for level in 0..p.depth() {
+        if level > 0 { out.push("/") }
+        out.push("${p.parts[level]}")
+    }
+    out
+}
+
+/// add moves the last part by delta.
+@inline
+@overflow(wrap)
+priv fn add(mut p: FieldPath, delta: i32) {
+    p.parts[p.last] += delta
+}
+
+/// push adds a part.
+@inline
+@overflow(wrap)
+priv fn push(mut p: FieldPath, part: i32) fails { Error } {
+    if p.last + 1 >= MAX_PATH_DEPTH { fail .PathTooDeep }
+    p.last += 1
+    p.parts[p.last] = part
+}
+
+/// pop drops count parts, but never the first.
+priv fn pop(mut p: FieldPath, count: u64) {
+    for _ in 0..std.num.min(count, p.last) {
+        p.parts[p.last] = 0
+        p.last -= 1
+    }
+}
+
+/// push_steps adds count parts that the stream holds as path steps.
+priv fn push_steps(mut p: FieldPath, mut r: Reader, data: [u8], count: u32) fails { Error } {
+    for _ in 0..count { push(mut p, r.path_step(data)?.to_i32())? }
+}
+
+/// push_packed adds count parts of five bits.
+priv fn push_packed(mut p: FieldPath, mut r: Reader, data: [u8], count: u32) fails { Error } {
+    for _ in 0..count { push(mut p, r.bits(data, 5)?.to_i32())? }
+}
+
+/// adjust moves each part that the stream flags, by a varint and bias.
+@overflow(wrap)
+priv fn adjust(mut p: FieldPath, mut r: Reader, data: [u8], bias: i32) fails { Error } {
+    for level in 0..p.depth() {
+        if r.bool(data)? { p.parts[level] += r.varint32(data)? + bias }
+    }
+}
+
+/// apply runs one operation of a path stream. The numbers follow the engine's own list, which WEIGHTS also follows.
+@overflow(wrap)
+priv fn apply(op: u8, mut p: FieldPath, mut r: Reader, data: [u8]) fails { Error } {
+    match op {
+        // Move the last part.
+        0 => add(mut p, 1),
+        1 => add(mut p, 2),
+        2 => add(mut p, 3),
+        3 => add(mut p, 4),
+        4 => add(mut p, r.path_step(data)?.to_i32() + 5),
+        // Move the last part, then add one.
+        5 => push(mut p, 0)?,
+        6 => push_steps(mut p, mut r, data, 1)?,
+        7 => {
+            add(mut p, 1)
+            push(mut p, 0)?
+        },
+        8 => {
+            add(mut p, 1)
+            push_steps(mut p, mut r, data, 1)?
+        },
+        9 => {
+            add(mut p, r.path_step(data)?.to_i32())
+            push(mut p, 0)?
+        },
+        10 => {
+            add(mut p, r.path_step(data)?.to_i32() + 2)
+            push(mut p, r.path_step(data)?.to_i32() + 1)?
+        },
+        11 => {
+            add(mut p, r.bits(data, 3)?.to_i32() + 2)
+            push(mut p, r.bits(data, 3)?.to_i32() + 1)?
+        },
+        12 => {
+            add(mut p, r.bits(data, 4)?.to_i32() + 2)
+            push(mut p, r.bits(data, 4)?.to_i32() + 1)?
+        },
+        // Move the last part by 0, 1 or a number, then add several.
+        13 => push_steps(mut p, mut r, data, 2)?,
+        14 => push_packed(mut p, mut r, data, 2)?,
+        15 => push_steps(mut p, mut r, data, 3)?,
+        16 => push_packed(mut p, mut r, data, 3)?,
+        17 => {
+            add(mut p, 1)
+            push_steps(mut p, mut r, data, 2)?
+        },
+        18 => {
+            add(mut p, 1)
+            push_packed(mut p, mut r, data, 2)?
+        },
+        19 => {
+            add(mut p, 1)
+            push_steps(mut p, mut r, data, 3)?
+        },
+        20 => {
+            add(mut p, 1)
+            push_packed(mut p, mut r, data, 3)?
+        },
+        21 => {
+            add(mut p, r.ubitvar(data)?.to_i32() + 2)
+            push_steps(mut p, mut r, data, 2)?
+        },
+        22 => {
+            add(mut p, r.ubitvar(data)?.to_i32() + 2)
+            push_packed(mut p, mut r, data, 2)?
+        },
+        23 => {
+            add(mut p, r.ubitvar(data)?.to_i32() + 2)
+            push_steps(mut p, mut r, data, 3)?
+        },
+        24 => {
+            add(mut p, r.ubitvar(data)?.to_i32() + 2)
+            push_packed(mut p, mut r, data, 3)?
+        },
+        25 => {
+            let count = r.ubitvar(data)?
+            add(mut p, r.ubitvar(data)?.to_i32())
+            push_steps(mut p, mut r, data, count)?
+        },
+        26 => {
+            adjust(mut p, mut r, data, 1)?
+            let count = r.ubitvar(data)?
+            push_steps(mut p, mut r, data, count)?
+        },
+        // Drop parts, then move the new last one.
+        27 => {
+            pop(mut p, 1)
+            add(mut p, 1)
+        },
+        28 => {
+            pop(mut p, 1)
+            add(mut p, r.path_step(data)?.to_i32() + 1)
+        },
+        29 => {
+            pop(mut p, p.last)
+            add(mut p, 1)
+        },
+        30 => {
+            pop(mut p, p.last)
+            add(mut p, r.path_step(data)?.to_i32() + 1)
+        },
+        31 => {
+            pop(mut p, p.last)
+            add(mut p, r.bits(data, 3)?.to_i32() + 1)
+        },
+        32 => {
+            pop(mut p, p.last)
+            add(mut p, r.bits(data, 6)?.to_i32() + 1)
+        },
+        33 => {
+            pop(mut p, r.path_step(data)?.to_u64())
+            add(mut p, 1)
+        },
+        34 => {
+            pop(mut p, r.path_step(data)?.to_u64())
+            add(mut p, r.varint32(data)?)
+        },
+        35 => {
+            pop(mut p, r.path_step(data)?.to_u64())
+            adjust(mut p, mut r, data, 0)?
+        },
+        // Move any part.
+        36 => adjust(mut p, mut r, data, 0)?,
+        37 => {
+            let level = std.num.max(p.last, 1) - 1
+            p.parts[level] += 1
+        },
+        _ => for level in 0..p.depth() {
+            if r.bool(data)? { p.parts[level] += r.bits(data, 4)?.to_i32() - 7 }
+        },
+    }
+}

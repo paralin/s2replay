@@ -1,0 +1,67 @@
+namespace demosum
+
+/// SEED is the checksum of no words.
+priv const SEED: u64 = 14695981039346656037
+
+/// mix adds a word to a checksum.
+@inline
+@overflow(wrap)
+priv fn mix(hash: u64, word: u64) -> u64 {
+    (hash ^ word) * 1099511628211
+}
+
+/// mix_bytes adds bytes and their number to a checksum.
+priv fn mix_bytes(hash: u64, bytes: [u8]) -> u64 {
+    let out = mix(hash, bytes.len())
+    for byte in bytes { out = mix(out, byte.to_u64()) }
+    out
+}
+
+/// StateHash sums the checksums of the values of entities. A sum does not depend on their order.
+@derive(Copy, Eq)
+priv struct StateHash {
+    /// base is the checksum of the entity's index, class and serial number.
+    priv base: u64 = 0
+    /// sum is the sum over all values.
+    priv sum: u64 = 0
+    /// values is the number of values.
+    priv values: u64 = 0
+}
+
+impl s2replay.demo.entity.ValueVisitor for StateHash {
+    /// on_number adds one number.
+    fn on_number(mut v: StateHash, path: [u32], lane: u32, bits: u64, tick: u32) {
+        let hash = mix(mix(mix(hash_path(v.base, path), lane.to_u64()), bits), tick.to_u64())
+        v.sum = v.sum.wrapping_add(hash)
+        v.values += 1
+    }
+
+    /// on_bytes adds a text or a block.
+    fn on_bytes(mut v: StateHash, path: [u32], bytes: [u8], tick: u32) {
+        let hash = mix(mix_bytes(hash_path(v.base, path), bytes), tick.to_u64())
+        v.sum = v.sum.wrapping_add(hash)
+        v.values += 1
+    }
+}
+
+/// hash_path adds a path to a checksum.
+priv fn hash_path(base: u64, path: [u32]) -> u64 {
+    let out = base
+    for part in path { out = mix(out, part.to_u64()) }
+    out
+}
+
+/// hash_entities returns the checksum of every entity of a world.
+priv fn hash_entities(world: s2replay.demo.World) -> StateHash {
+    let out = StateHash {}
+    for index in 0..world.entities.len().to_u32() {
+        // A left entity still has its values.
+        let entity: view s2replay.demo.entity.Entity = world.entities.at(index)
+        if entity.phase is .Absent { continue }
+        let is_active = if entity.phase is .Active { 1u64 } else { 0u64 }
+        out.base = mix(mix(mix(mix(SEED, index.to_u64()), entity.class.to_u64()), entity.serial.to_u64()), is_active)
+        out.sum = out.sum.wrapping_add(out.base)
+        world.classes.visit(world.schema, entity, mut out)
+    }
+    out
+}

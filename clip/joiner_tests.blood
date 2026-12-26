@@ -1,0 +1,134 @@
+namespace s2replay.clip
+
+/// packet_with returns the stream of a packet with a server tick and an empty effect.
+priv fn packet_with(tick: u32) -> Vec<u8> fails { s2replay.wire.Error } {
+    let w = s2replay.wire.Writer.new()
+    let clock = s2replay.pb.engine.CNETMsg_Tick.encode(s2replay.pb.engine.CNETMsg_Tick { tick: .Some(tick) })
+    put_message(mut w, s2replay.demo.NET_TICK, clock[0..clock.len()])?
+    put_message(mut w, 300, [1, 2])?
+    w.finish()
+}
+
+/// demo_with returns a demo of six ticks whose server starts at tick 100. It has a full packet at tick zero and some send tables.
+priv fn demo_with(send_tables: [u8]) -> std.bytes.Bytes fails { s2replay.wire.Error } {
+    // The signon ends with a command of its own.
+    let out = std.bytes.Bytes.new()
+    push_magic(mut out)
+    let header = s2replay.pb.engine.CDemoFileHeader.encode(s2replay.pb.engine.CDemoFileHeader { demo_file_stamp: .Some("x"), server_start_tick: .Some(100) })
+    push_stored(mut out, s2replay.demo.DEM_FILE_HEADER, false, s2replay.demo.PRE_GAME_TICK, header[0..header.len()])
+    push_stored(mut out, s2replay.demo.DEM_SEND_TABLES, false, s2replay.demo.PRE_GAME_TICK, send_tables)
+    push_stored(mut out, s2replay.demo.DEM_SYNC_TICK, false, s2replay.demo.PRE_GAME_TICK, [])
+
+    // The server counts from 101 at tick zero.
+    let full = s2replay.pb.engine.CDemoFullPacket { packet: .Some(s2replay.pb.engine.CDemoPacket { data: .Some(packet_with(101)?) }) }
+    push_full(mut out, 0, full)
+    for tick in 1u32..6 { push_packet(mut out, tick, packet_with(101 + tick)?) }
+    push_stored(mut out, s2replay.demo.DEM_STOP, false, 5, [])
+    out
+}
+
+/// outline returns each command of a clip as its number and tick, with the server tick and the number of effects of a packet.
+priv fn outline(clip: [u8]) -> str fails { s2replay.demo.Error, s2replay.demo.entity.Error, s2replay.wire.Error, proto.Error } {
+    let out = ""
+    let commands = s2replay.demo.Commands.new()
+    commands.push(clip)
+    while commands.next()? is .Some(c) {
+        out.push("${c.kind}@${if c.tick == s2replay.demo.PRE_GAME_TICK { "-" } else { "${c.tick}" }}")
+        let payload = copy_of(commands.payload(c)?)
+        let data: Vec<u8> = match c.kind {
+            s2replay.demo.DEM_PACKET => s2replay.pb.engine.CDemoPacket.decode(payload[0..payload.len()], proto.Options {})?.data ?? [],
+            s2replay.demo.DEM_FULL_PACKET => {
+                let full = s2replay.pb.engine.CDemoFullPacket.decode(payload[0..payload.len()], proto.Options {})?
+                if full.packet is .Some(p) { p.data.clone() ?? [] } else { [] }
+            },
+            _ => [],
+        }
+        if !data.is_empty() {
+            let still = Carry { is_on: false, rewriter: s2replay.demo.entity.Rewriter.new() }
+            let world = s2replay.demo.World.new()
+            let stream = rewrite(data[0..data.len()], 0, .Copy, mut still, world) { _ => true }?
+            let bare = rewrite(data[0..data.len()], 0, .Copy, mut still, world) { kind => kind != 300 }?
+            out.push(":${stream.tick}${if stream.data.len() > bare.data.len() { "+" } else { "" }}")
+        }
+        out.push(" ")
+    }
+    out
+}
+
+/// joined returns the clip of some ranges, reading each demo in pieces of a size.
+priv fn joined(demos: [std.bytes.Bytes], ranges: [Range], piece: u64) -> std.bytes.Bytes fails { Error } {
+    let joiner = Joiner.new(Options {}, ranges)
+    let out = std.bytes.Bytes.new()
+    for range in ranges {
+        joiner.begin(range)
+        let demo: view std.bytes.Bytes = demos[range.source.to_u64()]
+        let at: u64 = 0
+        while at < demo.len() {
+            let end = std.num.min(at + piece, demo.len())
+            if joiner.push(demo.view_range(at, end))? is .Stop { break }
+            at = end
+        }
+        joiner.end()?
+        out.push_bytes(joiner.take_output().view_of())
+    }
+
+    // The header replaces the one that stands for it.
+    let header = joiner.finish()
+    out.push_bytes(joiner.take_output().view_of())
+    let whole = std.bytes.Bytes.new()
+    whole.push_bytes(header.view_of())
+    whole.push_bytes(out.view_range(header.len(), out.len()))
+    whole
+}
+
+test "a clip opens with the state before its range" {
+    let demos = [demo_with([])?]
+    let expected = "1@- 4@- 3@- 7@0:100+ 13@0:100+ 7@0:101 7@1:102+ 7@2:103+ 0@2 2@2 "
+    for piece in [1u64, 7, 4096] {
+        let clip = joined(demos, [Range { source: 0, from: 2, to: 3 }], piece)?
+        assert outline(clip.view_of())? == expected
+    }
+}
+
+test "the server ticks rise over a join" {
+    let demos = [demo_with([])?]
+    let ranges = [Range { source: 0, from: 4, to: 4 }, Range { source: 0, from: 1, to: 2 }]
+    let text = outline(joined(demos, ranges, 4096)?.view_of())?
+    assert text == "1@- 4@- 3@- 7@0:100+ 13@0:100+ 7@0:101 7@0:102 7@0:103 7@1:104+ 7@2:105+ 13@2:105+ 7@3:106+ 7@4:107+ 0@4 2@4 "
+}
+
+test "the header names the place of the file info" {
+    let clip = joined([demo_with([])?], [Range { source: 0, from: 2, to: 3 }], 4096)?
+    let at = clip.view_of()[8].to_u64() | clip.view_of()[9].to_u64() << 8
+    assert clip.view_of()[at].to_u32() == s2replay.demo.DEM_FILE_INFO
+}
+
+test "a demo that breaks off gives its whole commands" {
+    let demo = demo_with([])?
+    push_stored(mut demo, s2replay.demo.DEM_PACKET, false, 6, [1, 2, 3, 4])
+    let short = std.bytes.Bytes.new()
+    short.push_bytes(demo.view_range(0, demo.len() - 2))
+    let clip = joined([short], [Range { source: 0, from: 5, to: 9 }], 4096)?
+    assert outline(clip.view_of())?.ends_with("7@1:105+ 0@1 2@1 ")
+}
+
+test "ranges that cannot be cut are refused" {
+    // The full packet must stand before the range.
+    let demos = [demo_with([])?, demo_with([1])?]
+    assert (try joined(demos, [Range { source: 0, from: 0, to: 3 }], 4096)).err() == .Some(.NoFullPacket(0))
+    assert (try joined(demos, [Range { source: 0, from: 9, to: 12 }], 4096)).err() == .Some(.EmptyRange)
+
+    // Only demos of the same build fit together.
+    let both = [Range { source: 0, from: 2, to: 3 }, Range { source: 1, from: 2, to: 3 }]
+    assert (try joined(demos, both, 4096)).err() == .Some(.OtherSchema)
+    let text = std.bytes.Bytes.new()
+    text.push_str("this is no demo at all")
+    assert (try joined([text], [Range { source: 0, from: 2, to: 3 }], 4096)).err() == .Some(.BadDemo)
+}
+
+test "a fingerprint covers the signon only" {
+    let print = Fingerprint.new()
+    assert print.push(demo_with(std.bytes.of_str("abc"))?.view_of())? is .Stop
+    assert print.send_tables == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    assert print.classes == NO_DIGEST
+}

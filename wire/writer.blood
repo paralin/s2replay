@@ -1,0 +1,95 @@
+namespace s2replay.wire
+
+/// Writer appends bits, least significant bit first, as Reader reads them.
+pub struct Writer {
+    /// out holds the whole bytes written so far.
+    priv out: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// pending holds the bits behind the last whole byte.
+    priv pending: u64 = 0
+    /// count is the number of bits in pending, fewer than eight between calls.
+    priv count: u64 = 0
+}
+
+/// new returns an empty writer.
+pub fn Writer.new() -> Writer {
+    Writer {}
+}
+
+/// position returns the number of bits written so far.
+pub fn Writer.position(w: Writer) -> u64 {
+    w.out.len() * 8 + w.count
+}
+
+/// clear drops everything written and keeps the memory.
+pub fn Writer.clear(mut w: Writer) {
+    w.out.clear()
+    w.pending = 0
+    w.count = 0
+}
+
+/// bits appends the low count bits of value, at most 32.
+@overflow(wrap)
+pub fn Writer.bits(mut w: Writer, value: u32, count: u32) {
+    // Join the bits to the ones that wait for a whole byte.
+    let wide = std.num.min(count, 32).to_u64()
+    w.pending |= (value.to_u64() & ((1u64 << wide) - 1)) << w.count
+    w.count += wide
+
+    // Move the whole bytes out.
+    while w.count >= 8 {
+        w.out.push_byte(w.pending.to_u8())
+        w.pending >>= 8
+        w.count -= 8
+    }
+}
+
+/// uvarint32 appends an unsigned varint.
+pub fn Writer.uvarint32(mut w: Writer, value: u32) {
+    let left = value
+    while left >= 0x80 {
+        w.bits((left & 0x7f) | 0x80, 8)
+        left >>= 7
+    }
+    w.bits(left, 8)
+}
+
+/// ubitvar appends a number in the form that Reader.ubitvar reads, with the fewest bits.
+pub fn Writer.ubitvar(mut w: Writer, value: u32) {
+    if value < 16 {
+        w.bits(value, 6)
+    } else if value < 256 {
+        w.bits(0x10 | (value & 0xf) | ((value >> 4) << 6), 10)
+    } else if value < 4096 {
+        w.bits(0x20 | (value & 0xf) | ((value >> 4) << 6), 14)
+    } else {
+        w.bits(0x30 | (value & 0xf), 6)
+        w.bits(value >> 4, 28)
+    }
+}
+
+/// append appends the bits of data from one position up to another.
+pub fn Writer.append(mut w: Writer, data: [u8], from: u64, to: u64) fails { Error } {
+    // Refuse a range outside data before writing any of it.
+    let r = Reader.new(data)
+    r.skip(from)?
+    if to < from || to - from > r.remaining() { fail .Overflow }
+
+    // Copy whole bytes together when both sides are aligned.
+    let left = to - from
+    if w.count == 0 {
+        r.copy_into(data, left / 8 * 8, mut w.out)?
+        left %= 8
+    }
+    while left > 0 {
+        let width = std.num.min(left, 32)
+        w.bits(r.bits(data, width.to_u32())?, width.to_u32())
+        left -= width
+    }
+}
+
+/// finish returns the bytes, with zeros above the last bit.
+pub fn Writer.finish(move w: Writer) -> Vec<u8> {
+    let Writer { out, pending, count } = w
+    if count > 0 { out.push_byte(pending.to_u8()) }
+    out.into_vec()
+}

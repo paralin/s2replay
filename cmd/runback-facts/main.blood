@@ -1,0 +1,77 @@
+namespace runback_facts
+
+/// VERSION is the version of the command.
+priv const VERSION: str = "0.1.0"
+
+/// Action names the one operation of the command.
+@derive(Copy)
+priv enum Action {
+    /// Extract prints the facts.
+    Extract,
+}
+
+/// build describes the command line.
+priv fn build() -> blood_cli.App<Action> {
+    // The moment is a tick or a time.
+    let app: blood_cli.App<Action> = blood_cli.App.new(blood_cli.Command {
+        name: "runback-facts", usage: "print the state of a Deadlock demo at one tick as JSON", action: .Some(.Extract),
+        flags: [
+            blood_cli.Flag { name: "demo", value: .String(""), usage: "read `FILE`" },
+            blood_cli.Flag { name: "tick", value: .Uint64(0), usage: "reconstruct `TICK`" },
+            blood_cli.Flag { name: "clock", value: .Float64(0.0), usage: "reconstruct the first tick at `SECONDS` on the match clock" },
+        ],
+    })
+    app.version = VERSION
+    app
+}
+
+/// extract prints the facts at the tick that the flags name.
+priv fn extract(context: blood_cli.Context) needs { std.sys.Fs, std.sys.Stdio } fails { blood_cli.ExitError } {
+    // Exactly one flag names the moment.
+    let (path, tick, clock) = (context.string("demo"), context.uint64("tick"), context.float64("clock"))
+    if path == "" || (tick == 0) == !(clock > 0.0) || tick > 0xffff_ffff || context.args().len() != 0 {
+        fail blood_cli.ExitError { code: 2, message: "usage: runback-facts --demo FILE (--tick TICK | --clock SECONDS)" }
+    }
+    try { print_facts(path, if tick != 0 { tick.to_u32() } else { seek(path, clock)? })? } catch {
+        s2replay.demo.file.Trouble { message } => fail blood_cli.ExitError { message },
+    }
+}
+
+/// seek returns the first tick at a time on the match clock.
+priv fn seek(path: str, seconds: f64) -> u32 needs { std.sys.Fs } fails { s2replay.demo.file.Trouble } {
+    // The demo decodes only the rules of the match.
+    let demo = s2replay.demo.Demo.new(s2replay.analysis.runback.ClockSeeker.mask())
+    let seeker = s2replay.analysis.runback.ClockSeeker.new(seconds)
+    s2replay.demo.file.play(path, mut demo, mut seeker) { mut _ => .Ok(()) }?
+    let .Some(tick) = seeker.tick else { fail s2replay.demo.file.Trouble { message: "$path: the demo ends before $seconds seconds on the match clock" } }
+    tick
+}
+
+/// print_facts writes the facts at a tick to standard output.
+priv fn print_facts(path: str, tick: u32) needs { std.sys.Fs, std.sys.Stdio } fails { s2replay.demo.file.Trouble } {
+    // The demo stops behind the tick.
+    let demo = s2replay.demo.Demo.new(s2replay.analysis.runback.facts_mask())
+    let tracker = s2replay.analysis.runback.Tracker.new()
+    let moment = s2replay.analysis.evidence.Moment.new(tick, s2replay.analysis.runback.Tracker.kinds(), tracker)
+    s2replay.demo.file.play(path, mut demo, mut moment) { mut _ => .Ok(()) }?
+
+    // The digest needs the rest of the file too.
+    let file = s2replay.analysis.evidence.FileIdentity { sha256: s2replay.demo.file.sha256_of(path)? }
+    let facts = try s2replay.analysis.runback.Facts.new(moment, s2replay.analysis.runback.Request { tick }, file)
+    match move facts {
+        .Ok(found) => try { std.sys.Stdio.write_out(found.to_json().view_of())? } catch {
+            std.sys.IoError { kind, .. } => fail s2replay.demo.file.Trouble { message: "standard output: ${kind}" },
+        },
+        .Err(e) => fail s2replay.demo.file.Trouble { message: "$path: ${e.message()}" },
+    }
+}
+
+/// main runs the command with the arguments of the process and returns the exit status.
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let report = blood_cli.run(build(), std.os.args(), std.sys.Env.vars()) { _, context => try extract(context) }
+        if !report.stderr.is_empty() { std.sys.Stdio.eprintln(report.stderr.trim_end()) }
+        let is_written = (try std.sys.Stdio.write_out(report.stdout)).is_ok()
+        if is_written { report.code } else { 1 }
+    }
+}

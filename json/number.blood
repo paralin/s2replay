@@ -1,0 +1,106 @@
+namespace s2replay.json
+
+/// MIN_PLAIN_POINT is the lowest place of the decimal point, counted from the first digit, that a number has without an exponent.
+/// It belongs to one millionth.
+priv const MIN_PLAIN_POINT: i64 = -5
+
+/// MAX_PLAIN_POINT is the highest such place. It belongs to the numbers below 1e21.
+priv const MAX_PLAIN_POINT: i64 = 21
+
+/// push_number appends a number that std.json wrote in the layout of Go's encoders. They write no fraction for a whole number,
+/// and an exponent only below one millionth and from 1e21 on.
+priv fn push_number(mut out: std.bytes.Bytes, text: [u8]) {
+    // Most numbers differ in no more than the empty fraction.
+    let .Some(mark) = std.bytes.find_byte_opt(text, 'e') else {
+        let is_whole = text.len() > 2 && text[text.len() - 1] == '0' && text[text.len() - 2] == '.'
+        out.push_bytes(if is_whole { text[0..text.len() - 2] } else { text })
+        return
+    }
+
+    // Split the rest into a sign, digits and the place of the point.
+    let digits = std.bytes.Bytes.new()
+    let point: i64 = 0
+    let has_point = false
+    for i in 0..mark {
+        match text[i] {
+            '-' => out.push_byte('-'),
+            '.' => has_point = true,
+            digit => {
+                digits.push_byte(digit)
+                if !has_point { point += 1 }
+            },
+        }
+    }
+    point += exponent(text[mark + 1..text.len()])
+
+    // An exponent stands behind one digit.
+    let count = digits.len()
+    if point < MIN_PLAIN_POINT || point > MAX_PLAIN_POINT {
+        out.push_byte(digits.view_of()[0])
+        if count > 1 {
+            out.push_byte('.')
+            out.push_bytes(digits.view_of()[1..count])
+        }
+        out.push_str(if point > 0 { "e+" } else { "e-" })
+        out.push_u64(std.num.max(point - 1, 1 - point).to_u64())
+        return
+    }
+
+    // Without one, zeros fill the places up to the point.
+    if point <= 0 {
+        out.push_str("0.")
+        for _ in 0..(0 - point).to_u64() { out.push_byte('0') }
+        out.push_bytes(digits.view_of())
+        return
+    }
+    let whole = point.to_u64()
+    out.push_bytes(digits.view_of()[0..std.num.min(whole, count)])
+    if whole < count {
+        out.push_byte('.')
+        out.push_bytes(digits.view_of()[whole..count])
+    }
+    for _ in count..std.num.max(whole, count) { out.push_byte('0') }
+}
+
+/// exponent reads the number behind the letter e.
+priv fn exponent(text: [u8]) -> i64 {
+    let value: i64 = 0
+    for c in text { if c >= '0' && c <= '9' { value = value * 10 + (c - '0').to_i64() } }
+    if text.len() > 0 && text[0] == '-' { 0 - value } else { value }
+}
+
+/// escape_html replaces the characters with a meaning in HTML or JavaScript in the text from a byte on.
+priv fn escape_html(mut out: std.bytes.Bytes, from: u64) {
+    // Few texts have any.
+    if !has_html(out.view_of()[from..out.len()]) { return }
+    let text = std.bytes.Bytes.new()
+    text.push_bytes(out.view_of()[from..out.len()])
+    out.truncate(from)
+
+    // The two line separators take three bytes each, and differ in the last.
+    let bytes = text.view_of()
+    let at: u64 = 0
+    while at < bytes.len() {
+        let is_separator = bytes[at] == 0xe2 && at + 2 < bytes.len() && bytes[at + 1] == 0x80 && bytes[at + 2] | 1 == 0xa9
+        match bytes[at] {
+            '<' => out.push_str("\\u003c"),
+            '>' => out.push_str("\\u003e"),
+            '&' => out.push_str("\\u0026"),
+            _ => {
+                if is_separator {
+                    out.push_str(if bytes[at + 2] == 0xa8 { "\\u2028" } else { "\\u2029" })
+                    at += 2
+                } else {
+                    out.push_byte(bytes[at])
+                }
+            },
+        }
+        at += 1
+    }
+}
+
+/// has_html says whether a text has a byte that escape_html could replace.
+priv fn has_html(text: [u8]) -> bool {
+    for c in text { if c == '<' || c == '>' || c == '&' || c == 0xe2 { return true } }
+    false
+}

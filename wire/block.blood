@@ -1,0 +1,16 @@
+namespace s2replay.wire
+
+/// unpack replaces out with the bytes of a Snappy block, and keeps the memory that out already has. It checks the size
+/// that the block declares against limit before it reserves anything.
+pub fn unpack(block: [u8], limit: u64, mut out: Vec<u8>) fails { Error } {
+    out.clear()
+    try { let _ = snappy.decompress_into(block, limit, mut out)? } catch {
+        snappy.Error.OutputTooLarge => fail .BlockTooLarge,
+        _ => fail .BadBlock,
+    }
+}
+
+/// pack returns some bytes as a Snappy block, or nothing when they are too many for one.
+pub fn pack(bytes: [u8]) -> Option<Vec<u8>> {
+    (try snappy.compress(bytes)).ok()
+}

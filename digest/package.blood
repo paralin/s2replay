@@ -1,0 +1,6 @@
+/// s2replay.digest computes the SHA-256 digest that names a demo file. It tells files apart. Nobody has reviewed it for security, so
+/// use it for no secret and no signature.
+Package {
+    name: "s2replay.digest"
+    caps: []
+}

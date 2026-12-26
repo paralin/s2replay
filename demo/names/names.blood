@@ -1,0 +1,69 @@
+namespace s2replay.demo.names
+
+/// COMMANDS holds the numbers and names of the outer commands.
+priv const COMMANDS: [(u32, str); 19] = [
+    (0, "DEM_Stop"), (1, "DEM_FileHeader"), (2, "DEM_FileInfo"), (3, "DEM_SyncTick"), (4, "DEM_SendTables"), (5, "DEM_ClassInfo"),
+    (6, "DEM_StringTables"), (7, "DEM_Packet"), (8, "DEM_SignonPacket"), (9, "DEM_ConsoleCmd"), (10, "DEM_CustomData"),
+    (11, "DEM_CustomDataCallbacks"), (12, "DEM_UserCmd"), (13, "DEM_FullPacket"), (14, "DEM_SaveGame"), (15, "DEM_SpawnGroups"),
+    (16, "DEM_AnimationData"), (17, "DEM_AnimationHeader"), (18, "DEM_Recovery"),
+]
+
+/// MESSAGES holds the numbers and names of the messages in packets, in ascending order.
+priv const MESSAGES: [(u32, str); 184] = [
+    (0, "net_NOP"), (1, "net_Disconnect_Legacy"), (3, "net_SplitScreenUser"), (4, "net_Tick"), (5, "net_StringCmd"), (6, "net_SetConVar"),
+    (7, "net_SignonState"), (8, "net_SpawnGroup_Load"), (9, "net_SpawnGroup_ManifestUpdate"), (11, "net_SpawnGroup_SetCreationTick"),
+    (12, "net_SpawnGroup_Unload"), (13, "net_SpawnGroup_LoadCompleted"), (15, "net_DebugOverlay"), (40, "svc_ServerInfo"),
+    (41, "svc_FlattenedSerializer"), (42, "svc_ClassInfo"), (43, "svc_SetPause"), (44, "svc_CreateStringTable"), (45, "svc_UpdateStringTable"),
+    (46, "svc_VoiceInit"), (47, "svc_VoiceData"), (48, "svc_Print"), (49, "svc_Sounds"), (50, "svc_SetView"), (51, "svc_ClearAllStringTables"),
+    (52, "svc_CmdKeyValues"), (53, "svc_BSPDecal"), (54, "svc_SplitScreen"), (55, "svc_PacketEntities"), (56, "svc_Prefetch"), (57, "svc_Menu"),
+    (58, "svc_GetCvarValue"), (59, "svc_StopSound"), (60, "svc_PeerList"), (61, "svc_PacketReliable"), (62, "svc_HLTVStatus"),
+    (63, "svc_ServerSteamID"), (70, "svc_FullFrameSplit"), (71, "svc_RconServerDetails"), (72, "svc_UserMessage"), (74, "svc_Broadcast_Command"),
+    (75, "svc_HltvFixupOperatorStatus"), (76, "svc_UserCmds"), (77, "svc_NextMsgPredicted"), (101, "UM_AchievementEvent"), (102, "UM_CloseCaption"),
+    (103, "UM_CloseCaptionDirect"), (104, "UM_CurrentTimescale"), (105, "UM_DesiredTimescale"), (106, "UM_Fade"), (107, "UM_GameTitle"),
+    (110, "UM_HudMsg"), (111, "UM_HudText"), (113, "UM_ColoredText"), (114, "UM_RequestState"), (115, "UM_ResetHUD"), (116, "UM_Rumble"),
+    (117, "UM_SayText"), (118, "UM_SayText2"), (119, "UM_SayTextChannel"), (120, "UM_Shake"), (121, "UM_ShakeDir"), (122, "UM_WaterShake"),
+    (124, "UM_TextMsg"), (125, "UM_ScreenTilt"), (128, "UM_VoiceMask"), (130, "UM_SendAudio"), (131, "UM_ItemPickup"), (132, "UM_AmmoDenied"),
+    (134, "UM_ShowMenu"), (135, "UM_CreditsMsg"), (136, "EM_PlayJingle"), (137, "EM_ScreenOverlay"), (138, "EM_RemoveAllDecals"),
+    (139, "EM_PropagateForce"), (140, "EM_DoSpark"), (141, "EM_FixAngle"), (142, "UM_CloseCaptionPlaceholder"), (143, "UM_CameraTransition"),
+    (144, "UM_AudioParameter"), (145, "UM_ParticleManager"), (146, "UM_HudError"), (148, "UM_CustomGameEvent"), (149, "UM_AnimGraphUpdate"),
+    (150, "UM_HapticsManagerPulse"), (151, "UM_HapticsManagerEffect"), (153, "UM_UpdateCssClasses"), (154, "UM_ServerFrameTime"),
+    (155, "UM_LagCompensationError"), (156, "UM_RequestDllStatus"), (157, "UM_RequestUtilAction"), (158, "UM_UtilActionResponse"),
+    (159, "UM_DllStatusResponse"), (160, "UM_RequestInventory"), (161, "UM_InventoryResponse"), (162, "UM_RequestDiagnostic"),
+    (163, "UM_DiagnosticResponse"), (164, "UM_ExtraUserData"), (165, "UM_NotifyResponseFound"), (166, "UM_PlayResponseConditional"),
+    (200, "UM_MAX_BASE"), (201, "GE_PlaceDecalEvent"), (202, "GE_ClearWorldDecalsEvent"), (203, "GE_ClearEntityDecalsEvent"),
+    (204, "GE_ClearDecalsForEntityEvent"), (205, "GE_Source1LegacyGameEventList"), (206, "GE_Source1LegacyListenEvents"),
+    (207, "GE_Source1LegacyGameEvent"), (208, "GE_SosStartSoundEvent"), (209, "GE_SosStopSoundEvent"), (210, "GE_SosSetSoundEventParams"),
+    (211, "GE_SosSetLibraryStackFields"), (212, "GE_SosStopSoundEventHash"), (300, "k_EUserMsg_Damage"), (303, "k_EUserMsg_MapPing"),
+    (304, "k_EUserMsg_TeamRewards"), (306, "k_EUserMsg_AbilityFailed"), (308, "k_EUserMsg_TriggerDamageFlash"), (309, "k_EUserMsg_AbilitiesChanged"),
+    (310, "k_EUserMsg_RecentDamageSummary"), (311, "k_EUserMsg_SpectatorTeamChanged"), (312, "k_EUserMsg_ChatWheel"), (313, "k_EUserMsg_GoldHistory"),
+    (314, "k_EUserMsg_ChatMsg"), (315, "k_EUserMsg_QuickResponse"), (316, "k_EUserMsg_PostMatchDetails"), (317, "k_EUserMsg_ChatEvent"),
+    (318, "k_EUserMsg_AbilityInterrupted"), (319, "k_EUserMsg_HeroKilled"), (320, "k_EUserMsg_ReturnIdol"), (321, "k_EUserMsg_SetClientCameraAngles"),
+    (322, "k_EUserMsg_MapLine"), (323, "k_EUserMsg_BulletHit"), (324, "k_EUserMsg_ObjectiveMask"), (325, "k_EUserMsg_ModifierApplied"),
+    (326, "k_EUserMsg_CameraController"), (327, "k_EUserMsg_AuraModifierApplied"), (329, "k_EUserMsg_ObstructedShotFired"),
+    (330, "k_EUserMsg_AbilityLateFailure"), (331, "k_EUserMsg_AbilityPing"), (332, "k_EUserMsg_PostProcessingAnim"),
+    (333, "k_EUserMsg_DeathReplayData"), (334, "k_EUserMsg_PlayerLifetimeStatInfo"), (336, "k_EUserMsg_ForceShopClosed"),
+    (337, "k_EUserMsg_StaminaConsumed"), (338, "k_EUserMsg_AbilityNotify"), (339, "k_EUserMsg_GetDamageStatsResponse"),
+    (340, "k_EUserMsg_ParticipantStartSoundEvent"), (341, "k_EUserMsg_ParticipantStopSoundEvent"), (342, "k_EUserMsg_ParticipantStopSoundEventHash"),
+    (343, "k_EUserMsg_ParticipantSetSoundEventParams"), (344, "k_EUserMsg_ParticipantSetLibraryStackFields"), (345, "k_EUserMsg_CurrencyChanged"),
+    (346, "k_EUserMsg_GameOver"), (347, "k_EUserMsg_BossKilled"), (348, "k_EUserMsg_BossDamaged"), (349, "k_EUserMsg_MidBossSpawned"),
+    (350, "k_EUserMsg_RejuvStatus"), (351, "k_EUserMsg_KillStreak"), (352, "k_EUserMsg_TeamMsg"), (353, "k_EUserMsg_PlayerRespawned"),
+    (354, "k_EUserMsg_CallCheaterVote"), (355, "k_EUserMsg_MeleeHit"), (356, "k_EUserMsg_FlexSlotUnlocked"), (357, "k_EUserMsg_SeasonalKill"),
+    (359, "k_EUserMsg_AG2ParamTrigger"), (360, "k_EUserMsg_ItemPurchaseNotification"), (361, "k_EUserMsg_EntityPortalled"),
+    (362, "k_EUserMsg_StreetBrawlScoring"), (363, "k_EUserMsg_HudGameAnnouncement"), (364, "k_EUserMsg_ItemDraftReaction"),
+    (365, "k_EUserMsg_ImportantAbilityUsed"), (366, "k_EUserMsg_BannedHeroes"), (450, "GE_FireBullets"), (451, "GE_PlayerAnimEvent"),
+    (458, "GE_ParticleSystemManager"), (459, "GE_ScreenTextPretty"), (461, "GE_BulletImpact"), (462, "GE_EnableSatVolumesEvent"),
+    (463, "GE_PlaceSatVolumeEvent"), (464, "GE_DisableSatVolumesEvent"), (465, "GE_RemoveSatVolumeEvent"), (466, "GE_RemoveBullet"),
+    (500, "k_EEntityMsg_BreakablePropSpawnDebris"),
+]
+
+/// command_name returns the name of an outer command, or its number when the schema has none.
+pub fn command_name(kind: u32) -> str {
+    for (number, name) in COMMANDS { if number == kind { return name.clone() } }
+    "$kind"
+}
+
+/// message_name returns the name of a message in a packet, or kind with its number when the schema has none.
+pub fn message_name(kind: u32) -> str {
+    for (number, name) in MESSAGES { if number == kind { return name.clone() } }
+    "kind$kind"
+}

@@ -1,0 +1,158 @@
+namespace s2replay.events
+
+/// Tape is a sink that writes down what it gets.
+priv struct Tape {
+    /// text holds one word for each event, and a bar behind each command.
+    priv text: str = ""
+}
+
+impl Sink for Tape {
+    /// on_event notes the kind, the tick, the player and the items.
+    fn on_event(mut s: Tape, world: s2replay.demo.World, fields: Fields, move event: Event) {
+        s.text.push("${event.body.kind().name()}@${event.tick}:${event.player_slot}${event.owned_items} ")
+    }
+
+    /// on_settled notes the end of the command.
+    fn on_settled(mut s: Tape, world: s2replay.demo.World, fields: Fields, command: s2replay.demo.Command) -> s2replay.demo.Flow {
+        s.text.push("| ")
+        .Continue
+    }
+}
+
+/// push_varint appends an unsigned varint.
+priv fn push_varint(mut out: Vec<u8>, value: u64) {
+    let left = value
+    while left >= 0x80 {
+        out.push((left & 0x7f).to_u8() | 0x80)
+        left >>= 7
+    }
+    out.push(left.to_u8())
+}
+
+/// add_packet appends a packet command with some messages.
+priv fn add_packet(mut file: Vec<u8>, tick: u32, messages: Vec<(u32, Vec<u8>)>) {
+    // The messages share one stream of bits.
+    let w = s2replay.wire.Writer.new()
+    for (kind, payload) in messages {
+        w.ubitvar(kind)
+        w.uvarint32(payload.len().to_u32())
+        for byte in payload { w.bits(byte.to_u32(), 8) }
+    }
+    let packet = s2replay.pb.engine.CDemoPacket {}
+    packet.data = .Some(w.finish())
+
+    add_command(mut file, 7, tick, s2replay.pb.engine.CDemoPacket.encode(packet))
+}
+
+/// add_command appends a command.
+priv fn add_command(mut file: Vec<u8>, kind: u64, tick: u32, payload: Vec<u8>) {
+    push_varint(mut file, kind)
+    push_varint(mut file, tick.to_u64())
+    push_varint(mut file, payload.len())
+    file.push_bytes(payload[0..payload.len()])
+}
+
+/// add_modifier appends a full packet whose only entry adds, changes or ends the modifier at index zero.
+priv fn add_modifier(mut file: Vec<u8>, tick: u32, is_removal: bool) {
+    // The entry names the modifier by its serial number.
+    let entry = s2replay.pb.citadel.CModifierTableEntry {}
+    entry.entry_type = .Some(if is_removal { .Removed } else { .Active })
+    entry.serial_number = .Some(5)
+    let item = s2replay.pb.engine.CDemoStringTables_items_t {}
+    item.str = .Some("0")
+    item.data = .Some(s2replay.pb.citadel.CModifierTableEntry.encode(entry))
+
+    // A full packet repeats the string tables.
+    let table = s2replay.pb.engine.CDemoStringTables_table_t {}
+    table.table_name = .Some("ActiveModifiers")
+    table.items.push(item)
+    let tables = s2replay.pb.engine.CDemoStringTables {}
+    tables.tables.push(table)
+    let full = s2replay.pb.engine.CDemoFullPacket {}
+    full.string_table = .Some(tables)
+    add_command(mut file, 13, tick, s2replay.pb.engine.CDemoFullPacket.encode(full))
+}
+
+/// record plays some packets and returns what a sink got.
+priv fn record(kinds: Kinds, packets: Vec<u8>) -> (str, u64) fails { s2replay.demo.Error } {
+    let file: Vec<u8> = []
+    file.push_str("PBDEMS2")
+    for _ in 0..9 { file.push(0) }
+    file.push_bytes(packets[0..packets.len()])
+    let demo = s2replay.demo.Demo.new(mask_for(kinds))
+    let extractor = Extractor.new(kinds, Tape {})
+    let _ = demo.push(file[0..file.len()], mut extractor)?
+    demo.finish()?
+    (extractor.sink.text, extractor.undecoded)
+}
+
+/// change_of returns a message about a change of what a player owns.
+priv fn change_of(slot: i32, item: u32, change: s2replay.pb.citadel.CCitadelUserMsg_AbilitiesChanged_Change) -> (u32, Vec<u8>) {
+    let m = s2replay.pb.citadel.CCitadelUserMsg_AbilitiesChanged {}
+    m.purchaser_player_slot = .Some(slot)
+    m.ability_id = .Some(item)
+    m.change = .Some(change)
+    (ABILITIES_CHANGED, s2replay.pb.citadel.CCitadelUserMsg_AbilitiesChanged.encode(m))
+}
+
+test "trades keep the items of each player in order" {
+    let packets: Vec<u8> = []
+    add_packet(mut packets, 10, [change_of(3, 9, .EPurchased), change_of(3, 4, .EPurchased), change_of(5, 9, .EPurchased)])
+    add_packet(mut packets, 11, [change_of(3, 9, .ESold), change_of(3, 7, .EUpgraded)])
+    let (text, _) = record(Kinds.of([.Purchase]), packets)?
+    assert text == "purchase@10:3[9] purchase@10:3[4, 9] purchase@10:5[9] | purchase@11:3[4] purchase@11:3[4] | "
+}
+
+test "only the asked kinds arrive" {
+    let packets: Vec<u8> = []
+    add_packet(mut packets, 1, [change_of(3, 9, .EPurchased), (MID_BOSS_SPAWNED, []), (DAMAGE, [])])
+    let (objectives, _) = record(Kinds.of([.Objective]), packets)?
+    assert objectives == "objective_event@1:-1[] | "
+    let (nothing, _) = record(Kinds.none(), packets)?
+    assert nothing == "| "
+}
+
+test "a malformed message is counted and causes no event" {
+    let packets: Vec<u8> = []
+    add_packet(mut packets, 1, [(DAMAGE, [0xff]), (MID_BOSS_SPAWNED, [])])
+    let (text, undecoded) = record(Kinds.all(), packets)?
+    assert text == "objective_event@1:-1[] | "
+    assert undecoded == 1
+}
+
+test "a transform of the particle manager is no event" {
+    let packets: Vec<u8> = []
+    add_packet(mut packets, 1, [(145, [1, 2, 3])])
+    let (text, undecoded) = record(Kinds.all(), packets)?
+    assert text == "| "
+    assert undecoded == 0
+}
+
+test "a mask holds no modifiers unless they are asked for" {
+    assert !mask_for(Kinds.of([.Damage, .EntitySample])).is_modifiers
+    assert mask_for(Kinds.of([.Modifier])).is_modifiers
+    assert mask_for(Kinds.of([.Damage])).messages.has(DAMAGE)
+    assert !mask_for(Kinds.of([.Damage])).messages.has(BOSS_KILLED)
+}
+
+test "each change of a modifier arrives once, and only when it is asked for" {
+    let packets: Vec<u8> = []
+    add_modifier(mut packets, 1, false)
+    add_modifier(mut packets, 2, false)
+    add_modifier(mut packets, 3, true)
+    let (changes, _) = record(Kinds.of([.Modifier]), packets)?
+    assert changes == "modifier@1:-1[] | modifier@2:-1[] | modifier@3:-1[] | "
+    let (others, _) = record(Kinds.of([.Damage]), packets)?
+    assert others == "| | | "
+}
+
+test "a class has the first role that its name fits" {
+    assert role_of("CCitadelPlayerController") == .Controller
+    assert role_of("CCitadel_Ability_Jump") == .Jump
+    assert role_of("CCitadel_Ability_HeroSwap") == .Ability
+    assert role_of("CItemXP") == .Ability
+    assert role_of("CNPC_Trooper") == .Trooper
+    assert role_of("CNPC_TrooperNeutral") == .Other
+    assert role_of("CProjectile_Bomb") == .Projectile
+    assert role_of("CCitadelPlayerPawn") == .Hero
+}

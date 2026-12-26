@@ -1,0 +1,8 @@
+/// s2replay.pb.engine holds the Source 2 demo, network and user messages that every game shares.
+Package {
+    name: "s2replay.pb.engine"
+    deps: [
+        Dep { name: "proto", source: .Blood, caps: [] }
+    ]
+    caps: []
+}

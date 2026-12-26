@@ -1,0 +1,66 @@
+namespace s2replay.demo.table
+
+/// MAX_TABLE_BYTES is the size of the largest table message after decompression.
+pub const MAX_TABLE_BYTES: u64 = 1u64 << 24
+
+/// MAX_TABLES is the number of tables that a demo can create.
+priv const MAX_TABLES: u64 = 4096
+
+/// Tables holds the string tables of a demo by number.
+pub struct Tables {
+    /// items holds the tables in the order that the demo created them, which is how updates number them.
+    priv items: Vec<Table> = []
+}
+
+/// new returns no tables.
+pub fn Tables.new() -> Tables {
+    Tables {}
+}
+
+/// open returns the number of the table with a name, and creates the table when there is none.
+pub fn Tables.open(mut t: Tables, name: str) -> u64 fails { Error } {
+    if t.find(name) is .Some(known) { return known }
+    if t.items.len() == MAX_TABLES { fail .TooLarge }
+    t.items.push(Table { name: name.clone() })
+    t.items.len() - 1
+}
+
+/// find returns the number of the table with a name. A demo has a few dozen tables, and callers look one up by name rarely.
+pub fn Tables.find(t: Tables, name: str) -> Option<u64> {
+    for i in 0..t.items.len() { if t.items[i].name == name { return .Some(i) } }
+    .None
+}
+
+/// set_format sets the format of a table.
+pub fn Tables.set_format(mut t: Tables, table: u64, format: Format) {
+    t.items[table].format = format
+}
+
+/// at returns a table by its number.
+pub fn Tables.at(t: Tables, table: i32) -> view Table fails { Error } {
+    if table < 0 || table.to_u64() >= t.items.len() { fail .UnknownTable }
+    t.items[table.to_u64()]
+}
+
+/// put stores the parts of an entry that a message changed. A value of no bytes leaves the old one.
+pub fn Tables.put(mut t: Tables, table: u64, index: u32, key: Option<[u8]>, value: Option<[u8]>) fails { Error } {
+    // Entries can come in any order and leave gaps.
+    let at = index.to_u64()
+    if at >= MAX_ENTRIES { fail .BadIndex }
+    while t.items[table].places.len() <= at { t.items[table].places.push(0) }
+    if t.items[table].places[at] == 0 {
+        t.items[table].rows.push(Row {})
+        t.items[table].places[at] = t.items[table].rows.len().to_u32()
+    }
+
+    // Write over the old bytes.
+    let row = t.items[table].places[at].to_u64() - 1
+    if key is .Some(bytes) && bytes.len() > 0 {
+        t.items[table].rows[row].key.clear()
+        t.items[table].rows[row].key.push_bytes(bytes)
+    }
+    if value is .Some(bytes) && bytes.len() > 0 {
+        t.items[table].rows[row].value.clear()
+        t.items[table].rows[row].value.push_bytes(bytes)
+    }
+}

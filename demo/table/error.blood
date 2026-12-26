@@ -1,0 +1,14 @@
+namespace s2replay.demo.table
+
+/// Error is the reason that a string table could not be read.
+@derive(Copy, Eq, Show)
+pub enum Error {
+    /// BadCount means that a message announces more entries than its bytes can hold.
+    BadCount,
+    /// BadIndex means that an entry lies outside the largest table.
+    BadIndex,
+    /// TooLarge means that a value or its declared size exceeds the limit.
+    TooLarge,
+    /// UnknownTable means that an update names a table that does not exist.
+    UnknownTable,
+}

@@ -1,0 +1,134 @@
+namespace s2replay.demo
+
+/// MIN_MESSAGE_BITS is the number of bits that a packet must have left to hold another message. Fewer are padding.
+priv const MIN_MESSAGE_BITS: u64 = 9
+
+/// is_state says whether the demo itself applies a message.
+priv fn is_state(mask: ConsumerMask, kind: u32) -> bool {
+    match kind {
+        NET_TICK | NET_SPAWN_GROUP_LOAD | NET_SPAWN_GROUP_UNLOAD | SVC_SERVER_INFO | SVC_CLASS_INFO => true,
+        SVC_CREATE_STRING_TABLE | SVC_UPDATE_STRING_TABLE | SVC_USER_MESSAGE => true,
+        SVC_PACKET_ENTITIES => mask.wants_entities(),
+        _ => false,
+    }
+}
+
+/// read_packet applies the messages of a packet, and passes over the ones that nobody reads. A message that cannot be applied
+/// does not stop the ones behind it.
+priv fn read_packet<C: Consumer>(
+    mut w: World, mut s: Strings, mut buffer: std.bytes.Bytes, mask: ConsumerMask, data: [u8], tick: u32, mut c: C,
+) fails { s2replay.wire.Error } {
+    let r = s2replay.wire.Reader.new(data)
+    while r.remaining() >= MIN_MESSAGE_BITS {
+        // Skipping costs the same for every size.
+        let kind = r.ubitvar(data)?
+        let bits = r.uvarint32(data)?.to_u64() * 8
+        if !is_state(mask, kind) && !mask.messages.has(kind) {
+            r.skip(bits)?
+            continue
+        }
+
+        // A message can start inside a byte, so it needs a copy. Take the buffer while the message is in use.
+        buffer.clear()
+        r.copy_into(data, bits, mut buffer)?
+        let message = std.mem.replace(mut buffer, std.bytes.Bytes.new())
+        if is_state(mask, kind) { attempt(mut w, mut s, mut buffer, mask, .Message(kind), message.view_of(), tick, mut c) }
+        if mask.messages.has(kind) { c.on_message(w, Message { kind, tick }, message.view_of()) }
+        buffer = message
+    }
+}
+
+/// Work names a part of the demo that can fail by itself.
+@derive(Copy, Eq, Show)
+priv enum Work {
+    /// Command is an outer command by its number.
+    Command(u32),
+    /// Message is a message of a packet by its number.
+    Message(u32),
+}
+
+/// attempt applies a part of the demo to the state, and counts a failure when it cannot. What came before the failure stays.
+priv fn attempt<C: Consumer>(
+    mut w: World, mut s: Strings, mut buffer: std.bytes.Bytes, mask: ConsumerMask, work: Work, data: [u8], tick: u32, mut c: C,
+) {
+    // Bring the errors of every package into one type.
+    let reason: Option<Reason> = try {
+        match work {
+            .Command(kind) => play_command(mut w, mut s, mut buffer, mask, kind, data, tick, mut c)?,
+            .Message(kind) => apply_message(mut w, mut s, mask, kind, data, tick, mut c)?,
+        }
+        .None
+    } catch {
+        s2replay.wire.Error.Overflow => .Some(.Wire(.Overflow)),
+        s2replay.wire.Error.BadVarint => .Some(.Wire(.BadVarint)),
+        s2replay.wire.Error.TextTooLong => .Some(.Wire(.TextTooLong)),
+        s2replay.wire.Error.PathTooDeep => .Some(.Wire(.PathTooDeep)),
+        s2replay.wire.Error.BadBlock => .Some(.Wire(.BadBlock)),
+        s2replay.wire.Error.BlockTooLarge => .Some(.Wire(.BlockTooLarge)),
+        proto.Error { at, fault } => .Some(.Proto(proto.Error { at, fault })),
+        s2replay.demo.entity.Error.BadSymbol => .Some(.Entity(.BadSymbol)),
+        s2replay.demo.entity.Error.UnknownField => .Some(.Entity(.UnknownField)),
+        s2replay.demo.entity.Error.UnknownClass => .Some(.Entity(.UnknownClass)),
+        s2replay.demo.entity.Error.UnknownEntity => .Some(.Entity(.UnknownEntity)),
+        s2replay.demo.entity.Error.BadIndex => .Some(.Entity(.BadIndex)),
+        s2replay.demo.entity.Error.BadValue => .Some(.Entity(.BadValue)),
+        s2replay.demo.entity.Error.TooLarge => .Some(.Entity(.TooLarge)),
+        s2replay.demo.entity.Error.BadLengths => .Some(.Entity(.BadLengths)),
+        s2replay.demo.table.Error.BadCount => .Some(.Table(.BadCount)),
+        s2replay.demo.table.Error.BadIndex => .Some(.Table(.BadIndex)),
+        s2replay.demo.table.Error.TooLarge => .Some(.Table(.TooLarge)),
+        s2replay.demo.table.Error.UnknownTable => .Some(.Table(.UnknownTable)),
+    }
+
+    // A packet that breaks off has no number of its own.
+    if reason is .Some(why) { fail_with(mut w, Failure { kind: if work is .Message(kind) { kind.to_i32() } else { -1 }, tick, reason: why }) }
+}
+
+/// apply_message applies a message to the state.
+priv fn apply_message<C: Consumer>(
+    mut w: World, mut s: Strings, mask: ConsumerMask, kind: u32, message: [u8], tick: u32, mut c: C,
+) fails { s2replay.wire.Error, proto.Error, s2replay.demo.entity.Error, s2replay.demo.table.Error } {
+    match kind {
+        NET_TICK => {
+            // The signon repeats an old tick.
+            let net = s2replay.pb.engine.CNETMsg_Tick.decode(message, proto.Options {})?
+            if tick != PRE_GAME_TICK && net.tick is .Some(server) { w.clock.server = .Some(ServerTick { tick: server, seen_at: tick }) }
+        },
+        NET_SPAWN_GROUP_LOAD => put_spawn_group(mut w, message)?,
+        NET_SPAWN_GROUP_UNLOAD => {
+            let unload = s2replay.pb.engine.CNETMsg_SpawnGroup_Unload.decode(message, proto.Options {})?
+            unload_root(mut w, unload.spawngrouphandle ?? 0)
+        },
+        SVC_SERVER_INFO => put_server_info(mut w, message)?,
+        SVC_CLASS_INFO => put_class_info(mut w, mask, message)?,
+        SVC_CREATE_STRING_TABLE => create_table(mut w, mut s, mask, message, tick, mut c)?,
+        SVC_UPDATE_STRING_TABLE => update_table(mut w, mut s, message, tick, mut c)?,
+        SVC_PACKET_ENTITIES => put_entities(mut w, message, tick, mut c)?,
+        SVC_USER_MESSAGE => unwrap_message(w, mask, message, tick, mut c)?,
+        _ => {},
+    }
+}
+
+/// put_entities applies an encoded CSVCMsg_PacketEntities.
+priv fn put_entities<C: Consumer>(
+    mut w: World, message: [u8], tick: u32, mut c: C,
+) fails { s2replay.wire.Error, proto.Error, s2replay.demo.entity.Error } {
+    let frame = s2replay.demo.entity.Frame.open(message)?
+    while w.entities.next(mut w.classes, w.schema, mut frame, message, tick)? is .Some((index, change)) { c.on_entity(w, index, change) }
+}
+
+/// unwrap_message passes on the user message inside an encoded CSVCMsg_UserMessage.
+priv fn unwrap_message<C: Consumer>(w: World, mask: ConsumerMask, message: [u8], tick: u32, mut c: C) fails { proto.Error } {
+    // Find the parts without copying the payload again.
+    let kind: u32 = 0
+    let payload = message[0..0]
+    let r = proto.Reader.new(message, proto.Options { max_message_bytes: message.len() })?
+    while r.next(message)? is .Some(f) {
+        match f.number() {
+            1 => kind = std.num.max(r.int32(message, f)?, 0).to_u32(),
+            2 => payload = r.bytes_view(message, f)?,
+            _ => {},
+        }
+    }
+    if mask.messages.has(kind) { c.on_message(w, Message { kind, tick }, payload) }
+}

@@ -1,0 +1,18 @@
+namespace s2replay.wire
+
+/// Error is the reason a bit stream could not be read.
+@derive(Copy, Eq, Show)
+pub enum Error {
+    /// Overflow means that a read would pass the end of the stream.
+    Overflow,
+    /// BadVarint means that a varint holds more bits than its type.
+    BadVarint,
+    /// TextTooLong means that a string exceeds the caller's limit.
+    TextTooLong,
+    /// PathTooDeep means that a field path nests further than MAX_PATH_DEPTH.
+    PathTooDeep,
+    /// BadBlock means that a Snappy block is malformed.
+    BadBlock,
+    /// BlockTooLarge means that a Snappy block would expand past the caller's limit.
+    BlockTooLarge,
+}

@@ -1,0 +1,125 @@
+namespace s2replay.wire
+
+/// ROUND_DOWN marks an encoding that sends a flag for its low value and stops short of its high one.
+pub const ROUND_DOWN: u32 = 1
+
+/// ROUND_UP marks an encoding that sends a flag for its high value and starts above its low one.
+pub const ROUND_UP: u32 = 2
+
+/// ENCODE_ZERO marks an encoding that sends a flag for zero.
+pub const ENCODE_ZERO: u32 = 4
+
+/// ENCODE_INTEGERS marks an encoding that hits every integer in its range.
+pub const ENCODE_INTEGERS: u32 = 8
+
+/// ZERO_EPSILON is the magnitude below which a quantized value counts as zero.
+priv const ZERO_EPSILON: f32 = 0.000001
+
+/// SHRINK lists the factors that keep a scale within its range after rounding, tried in order.
+priv const SHRINK: [f32; 5] = [0.9999, 0.99, 0.9, 0.8, 0.7]
+
+/// Quantized is the encoding of one float field: a number of steps between two bounds, and flags for the values that
+/// the steps miss. It copies, so a compiled field can hold it.
+@derive(Copy, Eq, Show)
+pub struct Quantized {
+    /// low is the value of step zero.
+    priv low: f32
+    /// high is the value of the last step.
+    priv high: f32
+    /// step is the inverse of the number of steps.
+    priv step: f32
+    /// bits is the width of the step number. An encoding of 32 bits is a plain float.
+    priv bits: u32
+    /// flags holds the ROUND_DOWN, ROUND_UP and ENCODE_ZERO flags that the stream sends.
+    priv flags: u32
+}
+
+/// new returns the encoding that a send table declares. A width of zero, or of 32 and more, means a plain float. For a
+/// bound that the table leaves out, pass 0 as low or 1 as high.
+pub fn Quantized.new(bits: u32, declared: u32, low: f32, high: f32) -> Quantized {
+    // A plain float has no steps.
+    if bits == 0 || bits >= 32 { return Quantized { low: 0.0, high: 0.0, step: 0.0, bits: 32, flags: 0 } }
+    let q = Quantized { low, high, step: 0.0, bits, flags: settle_flags(declared, low, high) }
+
+    // Rounding one way gives up the bound at that end, which a flag sends instead.
+    let steps = 1u64 << bits.to_u64()
+    let offset = (high - low) / steps.to_f32()
+    if q.flags & ROUND_DOWN != 0 {
+        q.high -= offset
+    } else if q.flags & ROUND_UP != 0 {
+        q.low += offset
+    }
+
+    // Integers need a power of two as the range, and at least two steps for each.
+    if q.flags & ENCODE_INTEGERS != 0 {
+        let span = std.num.max(q.high + q.low, 1.0f32)
+        let range: u64 = 1
+        while range < 0x8000_0000 && range.to_f32() < span { range *= 2 }
+        while q.bits < 31 && (1u64 << q.bits.to_u64()) <= range { q.bits += 1 }
+        steps = 1u64 << q.bits.to_u64()
+        q.high = q.low + range.to_f32() - range.to_f32() / steps.to_f32()
+    }
+
+    // The stream sends no flag for a value that a step already hits.
+    let scale = step_scale(q)
+    q.step = 1.0f32 / (steps - 1).to_f32()
+    if q.flags & ROUND_DOWN != 0 && q.nearest(scale, q.low) == q.low { q.flags &= ~ROUND_DOWN }
+    if q.flags & ROUND_UP != 0 && q.nearest(scale, q.high) == q.high { q.flags &= ~ROUND_UP }
+    if q.flags & ENCODE_ZERO != 0 && q.nearest(scale, 0.0) == 0.0 { q.flags &= ~ENCODE_ZERO }
+    q
+}
+
+/// settle_flags returns the declared flags without the ones that the bounds make redundant.
+priv fn settle_flags(declared: u32, low: f32, high: f32) -> u32 {
+    // Rounding away from a bound of zero already sends zero.
+    let flags = declared
+    if (low == 0.0 && flags & ROUND_DOWN != 0) || (high == 0.0 && flags & ROUND_UP != 0) { flags &= ~ENCODE_ZERO }
+    if low == 0.0 && flags & ENCODE_ZERO != 0 { flags = (flags | ROUND_UP) & ~ENCODE_ZERO }
+    if high == 0.0 && flags & ENCODE_ZERO != 0 { flags = (flags | ROUND_DOWN) & ~ENCODE_ZERO }
+
+    // Zero outside the bounds needs no flag, and integers need none at all.
+    if low > 0.0 || high < 0.0 { flags &= ~ENCODE_ZERO }
+    if flags & ENCODE_INTEGERS != 0 { flags &= ~(ROUND_UP | ROUND_DOWN | ENCODE_ZERO) }
+    flags
+}
+
+/// step_scale returns the factor from a distance above low to a step number.
+priv fn step_scale(q: Quantized) -> f32 {
+    // Rounding can carry the product past the last step, whose exact number may not fit in 32 bits of float.
+    let range = q.high - q.low
+    let exact = (1u64 << q.bits.to_u64()) - 1
+    let last = exact.to_f32()
+    let scale = if range == 0.0 { last } else { last / range }
+    if (scale * range).to_f64() <= exact.to_f64() { return scale }
+
+    // Shrink the scale until it no longer does.
+    for factor in SHRINK {
+        scale = last / range * factor
+        if (scale * range).to_f64() <= exact.to_f64() { break }
+    }
+    scale
+}
+
+/// nearest returns the value that the stream's steps give for value.
+priv fn Quantized.nearest(q: Quantized, scale: f32, value: f32) -> f32 {
+    if value < q.low { return q.low }
+    if value > q.high { return q.high }
+    let out = q.value(((value - q.low) * scale).to_u32())
+    if out.abs() < ZERO_EPSILON { 0.0 } else { out }
+}
+
+/// value returns the value of a step.
+@inline
+priv fn Quantized.value(q: Quantized, step: u32) -> f32 {
+    q.low + (q.high - q.low) * step.to_f32() * q.step
+}
+
+/// read reads one value.
+pub fn Quantized.read(q: Quantized, mut r: Reader, data: [u8]) -> f32 fails { Error } {
+    // A flag sends the values that the steps miss.
+    if q.bits == 32 { return r.float32(data)? }
+    if q.flags & ROUND_DOWN != 0 && r.bool(data)? { return q.low }
+    if q.flags & ROUND_UP != 0 && r.bool(data)? { return q.high }
+    if q.flags & ENCODE_ZERO != 0 && r.bool(data)? { return 0.0 }
+    q.value(r.bits(data, q.bits)?)
+}

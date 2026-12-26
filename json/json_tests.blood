@@ -1,0 +1,70 @@
+namespace s2replay.json
+
+/// written returns the text that a call writes.
+priv fn written(dialect: Dialect, put: (mut Writer) -> ()) -> str {
+    let w = Writer.new(dialect)
+    put(mut w)
+    std.text.from_utf8_lossy(w.view_of())
+}
+
+test "numbers have the layout of go's encoders" {
+    // Whole numbers have no fraction.
+    assert written(.Plain) { mut w => w.f64(100.0) } == "100"
+    assert written(.Plain) { mut w => w.f64(0.0) } == "0"
+    assert written(.Plain) { mut w => w.f64(-0.0) } == "-0"
+    assert written(.Plain) { mut w => w.f32(-65.61361) } == "-65.61361"
+    assert written(.Plain) { mut w => w.f32(0.1) } == "0.1"
+
+    // The exponent starts below one millionth and at 1e21.
+    assert written(.Plain) { mut w => w.f64(0.000001) } == "0.000001"
+    assert written(.Plain) { mut w => w.f64(0.0000015) } == "0.0000015"
+    assert written(.Plain) { mut w => w.f64(0.00000015) } == "1.5e-7"
+    assert written(.Plain) { mut w => w.f64(1e20) } == "100000000000000000000"
+    assert written(.Plain) { mut w => w.f64(-1.5e17) } == "-150000000000000000"
+    assert written(.Plain) { mut w => w.f64(1e21) } == "1e+21"
+    assert written(.Plain) { mut w => w.f64(1.25e-10) } == "1.25e-10"
+    assert written(.Plain) { mut w => w.f32(1e15) } == "1000000000000000"
+}
+
+test "commas stand between the values of objects and lists" {
+    let text = written(.Plain) { mut w =>
+        w.open()
+        w.key("a")
+        w.u64(1)
+        w.key("b")
+        w.open_list()
+        w.i64(-1)
+        w.bool(true)
+        w.open()
+        w.close()
+        w.close_list()
+        w.key("c")
+        w.null()
+        w.close()
+        w.end_line()
+        w.open()
+        w.close()
+    }
+    assert text == "{\"a\":1,\"b\":[-1,true,{}],\"c\":null}\n{}"
+}
+
+test "texts escape html only in its dialect" {
+    assert written(.Plain) { mut w => w.str("a<b>&\"\\\n") } == "\"a<b>&\\\"\\\\\\n\""
+    assert written(.Html) { mut w => w.str("a<b>&\u{2028}\u{2029}é") } == "\"a\\u003cb\\u003e\\u0026\\u2028\\u2029é\""
+    assert written(.Plain) { mut w => w.base64([1, 2, 3, 4]) } == "\"AQIDBA==\""
+}
+
+test "members keep the type of each value" {
+    let text = written(.Plain) { mut w =>
+        w.open()
+        w.members([("a", .Unsigned(1)), ("b", .Signed(-2)), ("c", .Float(0.1)), ("d", .Double(0.1)), ("e", .Flag(false))])
+        w.text("f", "x")
+        w.close()
+    }
+    assert text == "{\"a\":1,\"b\":-2,\"c\":0.1,\"d\":0.1,\"e\":false,\"f\":\"x\"}"
+}
+
+test "a float that is not finite becomes zero in a value" {
+    assert written(.Plain) { mut w => w.value(.Float(1.0 / 0.0)) } == "0"
+    assert Value.is_zero(.Signed(0)) && Value.is_zero(.Flag(false)) && !Value.is_zero(.Float(0.5))
+}

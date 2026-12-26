@@ -1,0 +1,107 @@
+namespace s2replay
+
+/// REPORT_COMMANDS is the number of commands between two lines of the report.
+priv const REPORT_COMMANDS: u64 = 20_000
+
+/// Report counts the commands of a demo and collects lines about it.
+priv struct Report {
+    /// text holds the lines that are ready.
+    priv text: str = ""
+    /// total is the number of commands.
+    priv total: u64 = 0
+    /// counts holds the number of commands of each kind.
+    priv counts: Map<u32, u64> = Map.new()
+    /// last_tick is the tick of the last command with one.
+    priv last_tick: u32 = 0
+    /// max_tick is the highest tick.
+    priv max_tick: u32 = 0
+    /// is_monotonic says whether no tick was lower than the one before.
+    priv is_monotonic: bool = true
+}
+
+impl s2replay.demo.Consumer for Report {
+    /// on_message is never called, because the mask asks for no message.
+    fn on_message(mut c: Report, world: s2replay.demo.World, message: s2replay.demo.Message, payload: [u8]) {}
+
+    /// on_entity is never called, because the mask asks for no class.
+    fn on_entity(mut c: Report, world: s2replay.demo.World, index: u32, change: s2replay.demo.entity.Change) {}
+
+    /// on_modifier is never called, because the mask asks for no modifiers.
+    fn on_modifier(mut c: Report, world: s2replay.demo.World, index: u32, change: s2replay.demo.ModifierChange) {}
+
+    /// on_command counts a command and follows the clock.
+    fn on_command(mut c: Report, world: s2replay.demo.World, command: s2replay.demo.Command, payload: [u8]) -> s2replay.demo.Flow {
+        // Only the header has a payload here.
+        c.total += 1
+        c.counts.insert(command.kind, (c.counts.lookup(command.kind) ?? 0) + 1)
+        if command.kind == s2replay.demo.DEM_FILE_HEADER { c.text.push(header_lines(payload)) }
+        if command.tick == s2replay.demo.PRE_GAME_TICK { return .Continue }
+
+        // The ticks of a whole demo never go back.
+        if command.tick < c.last_tick { c.is_monotonic = false }
+        c.last_tick = command.tick
+        c.max_tick = std.num.max(c.max_tick, command.tick)
+        if c.total % REPORT_COMMANDS == 0 {
+            c.text.push("  command ${c.total}: tick ${world.clock.tick}  game_time ${fixed(world.clock.seconds(), 2)}s\n")
+        }
+        .Continue
+    }
+}
+
+/// header_lines returns the lines about the header of the file.
+priv fn header_lines(payload: [u8]) -> str {
+    // A file without a readable header can still be played.
+    let .Ok(h) = try s2replay.pb.engine.CDemoFileHeader.decode(payload, proto.Options {}) else { return "demo file header: malformed\n" }
+
+    // The magic ends with a zero, which is no text.
+    let stamp = (h.demo_file_stamp ?? "").replace("\0", "")
+    let out = "demo file header:\n"
+    out.push("  stamp:    $stamp\n  server:   ${h.server_name ?? ""}\n")
+    out.push("  map:      ${h.map_name ?? ""}\n")
+    out.push("  game_dir: ${h.game_directory ?? ""}\n")
+    out.push("  build:    ${h.build_num ?? 0}\n")
+    out.push("  addons:   ${h.addons ?? ""}\n")
+    out
+}
+
+/// parse prints a report on the header, the clock and the commands of a file.
+priv fn parse(path: str) needs { std.sys.Fs, std.sys.Stdio } fails { s2replay.demo.file.Trouble } {
+    // The report needs one payload, and nothing from the packets but the clock.
+    let mask = s2replay.demo.ConsumerMask.none()
+    mask.commands.add(s2replay.demo.DEM_FILE_HEADER)
+    let demo = s2replay.demo.Demo.new(mask)
+    let report = Report {}
+    s2replay.demo.file.play(path, mut demo, mut report) { mut r =>
+        let written = try print(std.bytes.of_str(r.text))
+        r.text = ""
+        written
+    }?
+
+    // Close with the totals.
+    let clock = demo.world.clock
+    let out = "\ncommands: ${report.total}\n"
+    out.push("last tick: ${report.max_tick}  game_time: ${fixed(clock.seconds(), 2)}s  (tick_interval ${fixed(clock.interval, 6)}s)\n")
+    out.push("tick stream monotonic: ${report.is_monotonic}\ncommand kinds:\n")
+
+    // List the most frequent commands first.
+    let rows: Vec<(u32, u64)> = []
+    for kind in 0u32..64 { if report.counts.lookup(kind) is .Some(count) { rows.push((kind, count)) } }
+    rows.sort_by { a, b => b.1.cmp(a.1) }
+    for (kind, count) in rows {
+        let name = s2replay.demo.names.command_name(kind)
+        while name.len() < 28 { name.push(" ") }
+        out.push("  $name $count\n")
+    }
+    print(std.bytes.of_str(out))?
+}
+
+/// fixed returns a number of at least zero with a fixed count of digits behind the point.
+priv fn fixed(value: f64, digits: u64) -> str {
+    // Work with whole units of the last digit.
+    let scale: u64 = 1
+    for _ in 0..digits { scale *= 10 }
+    let units = (value * scale.to_f64()).round().to_u64()
+    let rest = "${units % scale}"
+    while rest.len() < digits { rest = "0$rest" }
+    "${units / scale}.$rest"
+}

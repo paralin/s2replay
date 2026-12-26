@@ -1,0 +1,9 @@
+/// s2replay.demo.names gives the schema's names for the numbers of commands and messages, for reports that people read.
+Package {
+    name: "s2replay.demo.names"
+    deps: [
+        Dep { name: "s2replay.pb.citadel", caps: [] }
+        Dep { name: "s2replay.pb.engine", caps: [] }
+    ]
+    caps: []
+}

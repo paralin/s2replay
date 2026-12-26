@@ -1,0 +1,194 @@
+namespace s2replay.wire
+
+/// Reader is a cursor over a stream of bits, least significant bit first. It copies, holds no bytes and never allocates.
+/// Pass the slice it was made from to every read. A read that fails leaves the cursor somewhere inside the stream.
+@derive(Copy, Eq, Show)
+pub struct Reader {
+    /// at is the position of the next bit.
+    priv at: u64
+    /// end is the position behind the last bit.
+    priv end: u64
+}
+
+/// new returns a reader at the first bit of data.
+pub fn Reader.new(data: [u8]) -> Reader {
+    Reader { at: 0, end: data.len() * 8 }
+}
+
+/// position returns the number of bits read so far.
+@inline
+pub fn Reader.position(r: Reader) -> u64 {
+    r.at
+}
+
+/// remaining returns the number of bits left to read.
+@inline
+pub fn Reader.remaining(r: Reader) -> u64 {
+    r.end - r.at
+}
+
+/// skip moves past count bits without looking at them.
+@inline
+pub fn Reader.skip(mut r: Reader, count: u64) fails { Error } {
+    if count > r.end - r.at { fail .Overflow }
+    r.at += count
+}
+
+/// tail returns the bits from at when fewer than eight bytes follow it, with zeros behind the last.
+@overflow(wrap)
+priv fn tail(data: [u8], at: u64) -> u64 {
+    let out: u64 = 0
+    let shift: u64 = 0
+    for i in at >> 3..data.len() {
+        out |= data[i].to_u64() << shift
+        shift += 8
+    }
+    out >> (at & 7)
+}
+
+/// window returns at least the next 57 bits, with zeros behind the last bit of the stream.
+@inline
+@overflow(wrap)
+priv fn window(data: [u8], at: u64) -> u64 {
+    let first = at >> 3
+    if first + 8 <= data.len() { std.bytes.load_u64_le(data, first) >> (at & 7) } else { tail(data, at) }
+}
+
+/// peek returns the next 32 bits without reading them, with zeros behind the last bit of the stream.
+@inline
+pub fn Reader.peek(r: Reader, data: [u8]) -> u32 {
+    window(data, r.at).to_u32()
+}
+
+/// bits reads count bits, at most 32, as the low bits of the result.
+@inline
+@overflow(wrap)
+pub fn Reader.bits(mut r: Reader, data: [u8], count: u32) -> u32 fails { Error } {
+    // One window covers the widest read at any alignment.
+    let wide = count.to_u64()
+    if wide > 32 || wide > r.end - r.at { fail .Overflow }
+    let word = window(data, r.at)
+    r.at += wide
+    (word & ((1u64 << wide) - 1)).to_u32()
+}
+
+/// bool reads one bit.
+@inline
+pub fn Reader.bool(mut r: Reader, data: [u8]) -> bool fails { Error } {
+    r.bits(data, 1)? == 1
+}
+
+/// uvarint32 reads an unsigned varint of at most five bytes.
+@overflow(wrap)
+pub fn Reader.uvarint32(mut r: Reader, data: [u8]) -> u32 fails { Error } {
+    // Five bytes fit in one window, so take them without another load.
+    let word = window(data, r.at)
+    let out: u64 = 0
+    for i in 0u64..5 {
+        // Stop at the byte that lacks the continuation bit.
+        let byte = (word >> (i * 8)) & 0xff
+        if (i + 1) * 8 > r.end - r.at { fail .Overflow }
+        out |= (byte & 0x7f) << (i * 7)
+        if byte < 0x80 {
+            if out > 0xffff_ffff { fail .BadVarint }
+            r.at += (i + 1) * 8
+            return out.to_u32()
+        }
+    }
+    fail .BadVarint
+}
+
+/// varint32 reads a zigzag varint of at most five bytes.
+@inline
+@overflow(wrap)
+pub fn Reader.varint32(mut r: Reader, data: [u8]) -> i32 fails { Error } {
+    let raw = r.uvarint32(data)?
+    ((raw >> 1) ^ (0u32 - (raw & 1))).to_i32()
+}
+
+/// uvarint64 reads an unsigned varint of at most ten bytes.
+@overflow(wrap)
+pub fn Reader.uvarint64(mut r: Reader, data: [u8]) -> u64 fails { Error } {
+    let out: u64 = 0
+    for i in 0u64..10 {
+        // The tenth byte has room for one bit.
+        let byte = r.bits(data, 8)?.to_u64()
+        if i == 9 && byte > 1 { fail .BadVarint }
+        out |= (byte & 0x7f) << (i * 7)
+        if byte < 0x80 { return out }
+    }
+    fail .BadVarint
+}
+
+/// ubitvar reads an unsigned number whose first six bits say whether 0, 4, 8 or 28 more follow.
+@inline
+@overflow(wrap)
+pub fn Reader.ubitvar(mut r: Reader, data: [u8]) -> u32 fails { Error } {
+    let head = r.bits(data, 6)?
+    let extra: u32 = match head >> 4 {
+        0 => return head,
+        1 => 4,
+        2 => 8,
+        _ => 28,
+    }
+    (head & 0xf) | (r.bits(data, extra)? << 4)
+}
+
+/// path_step reads the unsigned number that field path operations use: up to four flags choose 2, 4, 10, 17 or 31 bits.
+pub fn Reader.path_step(mut r: Reader, data: [u8]) -> u32 fails { Error } {
+    // The first set flag gives the width.
+    if r.bool(data)? { return r.bits(data, 2)? }
+    if r.bool(data)? { return r.bits(data, 4)? }
+    if r.bool(data)? { return r.bits(data, 10)? }
+    if r.bool(data)? { return r.bits(data, 17)? }
+    r.bits(data, 31)?
+}
+
+/// fixed64 reads a little-endian number of eight bytes.
+@overflow(wrap)
+pub fn Reader.fixed64(mut r: Reader, data: [u8]) -> u64 fails { Error } {
+    let low = r.bits(data, 32)?.to_u64()
+    low | (r.bits(data, 32)?.to_u64() << 32)
+}
+
+/// copy_into appends the next count bits to out, with zeros above the last bit in the last byte.
+pub fn Reader.copy_into(mut r: Reader, data: [u8], count: u64, mut out: std.bytes.Bytes) fails { Error } {
+    // Check the count first, so that a corrupt one reserves nothing.
+    if count > r.end - r.at { fail .Overflow }
+    out.reserve((count + 7) / 8)
+
+    // Copy whole bytes together when the stream is aligned.
+    let left = count
+    if r.at % 8 == 0 {
+        let first = r.at / 8
+        let whole = count / 8
+        out.push_bytes(data[first..first + whole])
+        r.at += whole * 8
+        left = count % 8
+    }
+
+    // Shift the rest into place a word at a time.
+    while left >= 32 {
+        out.push_u32_le(r.bits(data, 32)?)
+        left -= 32
+    }
+    while left > 0 {
+        let width = std.num.min(left, 8)
+        out.push_byte(r.bits(data, width.to_u32())?.to_u8())
+        left -= width
+    }
+}
+
+/// text_into appends the bytes before the next zero byte to out, and reads that zero. It fails when limit bytes do not
+/// reach the zero.
+pub fn Reader.text_into(mut r: Reader, data: [u8], limit: u64, mut out: std.bytes.Bytes) fails { Error } {
+    let size: u64 = 0
+    while true {
+        // The zero may follow exactly limit bytes.
+        let byte = r.bits(data, 8)?.to_u8()
+        if byte == 0 { return }
+        if size == limit { fail .TextTooLong }
+        out.push_byte(byte)
+        size += 1
+    }
+}

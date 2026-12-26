@@ -1,0 +1,14 @@
+/// runback_facts prints the state of a Deadlock demo at one tick as JSON.
+Package {
+    name: "runback_facts"
+    entry: "runback_facts.main"
+    deps: [
+        Dep { name: "blood_cli", source: .Git { url: "https://github.com/aperturerobotics/blood-cli.git", rev: "195a945201279273b8f2ed961a597d071dcd790c" } }
+        Dep { name: "s2replay.analysis.evidence", caps: [] }
+        Dep { name: "s2replay.analysis.runback", caps: [] }
+        Dep { name: "s2replay.demo", caps: [] }
+        Dep { name: "s2replay.demo.file", caps: [.Fs] }
+        Dep { name: "s2replay.json", caps: [] }
+    ]
+    caps: [.Env, .Fs, .Stdio]
+}

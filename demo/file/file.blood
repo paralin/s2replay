@@ -1,0 +1,43 @@
+namespace s2replay.demo.file
+
+/// PIECE_BYTES is the number of bytes to read from a file at a time.
+priv const PIECE_BYTES: u64 = 1u64 << 18
+
+/// Trouble is the reason that a file could not be read or written, for the person who named it.
+@derive(Eq, Show)
+pub struct Trouble {
+    /// message names the file and the problem.
+    pub message: str
+}
+
+/// play plays a file to its end, or until the consumer stops it. After_piece runs after each piece of the file, so that a
+/// consumer can hand on what it has collected.
+pub fn play<C: s2replay.demo.Consumer>(
+    path: str, mut demo: s2replay.demo.Demo, mut consumer: C, after_piece: (mut C) -> Result<(), Trouble>,
+) needs { std.sys.Fs } fails { Trouble } {
+    try { play_pieces(path, mut demo, mut consumer, after_piece)? } catch {
+        Trouble { message } => fail Trouble { message },
+        std.sys.IoError { kind, path: at } => fail Trouble { message: "${if at.is_empty() { path } else { at }}: ${kind}" },
+        s2replay.demo.Error.BadMagic => fail Trouble { message: "$path: the file is not a demo" },
+        s2replay.demo.Error.Truncated => fail Trouble { message: "$path: the file ends inside a command" },
+        s2replay.demo.Error.TooLarge => fail Trouble { message: "$path: a command is too large" },
+        s2replay.demo.Error.BadVarint | s2replay.demo.Error.BadBlock => fail Trouble { message: "$path: a command is malformed" },
+    }
+}
+
+/// play_pieces plays a file and passes every error on.
+priv fn play_pieces<C: s2replay.demo.Consumer>(
+    path: str, mut demo: s2replay.demo.Demo, mut consumer: C, after_piece: (mut C) -> Result<(), Trouble>,
+) needs { std.sys.Fs } fails { Trouble, std.sys.IoError, s2replay.demo.Error } {
+    // The memory for the piece serves the whole file.
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let piece = std.bytes.Bytes.with_capacity(PIECE_BYTES)
+    while std.sys.Fs.read_some(fd, mut piece)? > 0 {
+        let flow = demo.push(piece.view_of(), mut consumer)?
+        after_piece(mut consumer)?
+        if flow is .Stop { return }
+        piece.clear()
+    }
+    demo.finish()?
+}

@@ -1,0 +1,143 @@
+namespace s2replay.demo
+
+/// MAGIC is the text at the start of a demo.
+priv const MAGIC: str = "PBDEMS2\0"
+
+/// HEADER_BYTES is the length of the magic and the two offsets behind it.
+priv const HEADER_BYTES: u64 = 16
+
+/// MAX_COMMAND_BYTES bounds one command, before and after decompression. A full packet takes a few megabytes.
+pub const MAX_COMMAND_BYTES: u64 = 1u64 << 28
+
+/// PACKED is the flag of a compressed command.
+priv const PACKED: u64 = 64
+
+/// PRE_GAME_TICK is the tick of commands from before the first tick.
+pub const PRE_GAME_TICK: u32 = 0xffff_ffff
+
+/// DEM_STOP is the command that ends a demo.
+pub const DEM_STOP: u32 = 0
+
+/// DEM_FILE_HEADER is the command with the name of the map and the build.
+pub const DEM_FILE_HEADER: u32 = 1
+
+/// DEM_FILE_INFO is the command with the length of the demo and the result of the match.
+pub const DEM_FILE_INFO: u32 = 2
+
+/// DEM_SYNC_TICK is the command that ends the signon.
+pub const DEM_SYNC_TICK: u32 = 3
+
+/// DEM_SEND_TABLES is the command with the layouts of the entities.
+pub const DEM_SEND_TABLES: u32 = 4
+
+/// DEM_CLASS_INFO is the command with the classes of the entities.
+pub const DEM_CLASS_INFO: u32 = 5
+
+/// DEM_STRING_TABLES is the command with the contents of every string table.
+pub const DEM_STRING_TABLES: u32 = 6
+
+/// DEM_PACKET is the command with the messages of one tick.
+pub const DEM_PACKET: u32 = 7
+
+/// DEM_SIGNON_PACKET is a packet from before the first tick.
+pub const DEM_SIGNON_PACKET: u32 = 8
+
+/// DEM_FULL_PACKET is a packet that repeats the whole state, so that a player can start there.
+pub const DEM_FULL_PACKET: u32 = 13
+
+/// DEM_SPAWN_GROUPS is the command with the messages that load parts of the map.
+pub const DEM_SPAWN_GROUPS: u32 = 15
+
+/// DEM_RECOVERY is the command with the spawn group that a player loads first.
+pub const DEM_RECOVERY: u32 = 18
+
+/// Commands cuts a stream of bytes into the commands of a demo. It holds only the bytes that no command has used yet, and it
+/// reserves nothing for a size that the stream only announces.
+pub struct Commands {
+    /// input holds the bytes that were pushed.
+    priv input: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// at is the place of the next command in input.
+    priv at: u64 = 0
+    /// dropped is the number of bytes of the stream before input.
+    priv dropped: u64 = 0
+    /// has_header says whether the header was read.
+    priv has_header: bool = false
+    /// unpacked holds the last payload that was compressed.
+    priv unpacked: Vec<u8> = []
+}
+
+/// new returns a reader at the start of a demo.
+pub fn Commands.new() -> Commands {
+    Commands {}
+}
+
+/// push adds the next bytes of the stream. It ends the use of every command from before.
+pub fn Commands.push(mut c: Commands, bytes: [u8]) {
+    c.input.consume(c.at)
+    c.dropped += c.at
+    c.at = 0
+    c.input.push_bytes(bytes)
+}
+
+/// next returns the next command, or nothing until more bytes are pushed.
+pub fn Commands.next(mut c: Commands) -> Option<Command> fails { Error } {
+    // The header comes first.
+    let input = c.input.view_of()
+    if !c.has_header {
+        if input.len() < HEADER_BYTES { return .None }
+        if !std.slice.eq(input[0..MAGIC.len()], MAGIC) { fail .BadMagic }
+        c.has_header = true
+        c.at = HEADER_BYTES
+    }
+
+    // Three numbers precede the payload.
+    let at = c.at
+    let start = c.dropped + at
+    let .Some(kind) = uvarint(input, mut at)? else { return .None }
+    let .Some(tick) = uvarint(input, mut at)? else { return .None }
+    let .Some(size) = uvarint(input, mut at)? else { return .None }
+    if size > MAX_COMMAND_BYTES { fail .TooLarge }
+    if kind > 0xffff || tick > 0xffff_ffff { fail .BadVarint }
+
+    // Wait for the whole payload.
+    if input.len() - at < size { return .None }
+    c.at = at + size
+    .Some(Command { kind: (kind & ~PACKED).to_u32(), tick: tick.to_u32(), is_packed: kind & PACKED != 0, start, from: at, to: at + size })
+}
+
+/// stored returns the bytes of the last command as the stream holds them.
+pub fn Commands.stored(c: Commands, command: Command) -> [u8] {
+    c.input.view_range(command.from, command.to)
+}
+
+/// payload returns the bytes of the last command, and unpacks them first when they are compressed.
+pub fn Commands.payload(mut c: Commands, command: Command) -> [u8] fails { Error } {
+    if !command.is_packed { return c.input.view_range(command.from, command.to) }
+    try { s2replay.wire.unpack(c.input.view_range(command.from, command.to), MAX_COMMAND_BYTES, mut c.unpacked)? } catch {
+        s2replay.wire.Error.BlockTooLarge => fail .TooLarge,
+        _ => fail .BadBlock,
+    }
+    c.unpacked[0..c.unpacked.len()]
+}
+
+/// finish says whether the stream ended behind a command.
+pub fn Commands.finish(c: Commands) fails { Error } {
+    if !c.has_header { fail .BadMagic }
+    if c.at != c.input.len() { fail .Truncated }
+}
+
+/// uvarint reads an unsigned varint and moves at behind it. It returns nothing when the bytes end first.
+@overflow(wrap)
+priv fn uvarint(data: [u8], mut at: u64) -> Option<u64> fails { Error } {
+    let out: u64 = 0
+    for i in 0u64..10 {
+        // The tenth byte has room for one bit.
+        if at == data.len() { return .None }
+        let byte = data[at].to_u64()
+        at += 1
+        if i == 9 && byte > 1 { fail .BadVarint }
+        out |= (byte & 0x7f) << (i * 7)
+        if byte < 0x80 { return .Some(out) }
+    }
+    fail .BadVarint
+}

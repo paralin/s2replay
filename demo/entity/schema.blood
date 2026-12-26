@@ -1,0 +1,296 @@
+namespace s2replay.demo.entity
+
+/// MAX_ROW_CELLS is the largest number of cells and of lists in a row, so that both fit a slot.
+priv const MAX_ROW_CELLS: u32 = 0xffff
+
+/// Shape says what lies below a field.
+@derive(Copy, Eq, Show)
+priv enum Shape {
+    /// Value is one value.
+    Value,
+    /// Array is a list of values without a length.
+    Array,
+    /// List is a list of values with a length.
+    List,
+    /// Member is a part that can be absent. Its fields follow in the same row. It holds the number of their layout.
+    Member(u32),
+    /// Rows is a list of parts with a length. It holds the number of the layout of a part.
+    Rows(u32),
+}
+
+/// Field is one field of a layout.
+@derive(Copy, Eq, Show)
+priv struct Field {
+    /// shape says what lies below the field.
+    priv shape: Shape
+    /// codec is the way the stream holds the value, or each element.
+    priv codec: Codec
+    /// cell is the place of the field's first cell in its layout.
+    priv cell: u32 = 0
+    /// link is the place of the field's first list among the lists of its layout.
+    priv link: u32 = 0
+}
+
+/// Layout is a serializer with a place for each field.
+priv struct Layout {
+    /// name is the serializer's name, which is also the name of its class.
+    priv name: str
+    /// fields holds the fields in the order that paths count them.
+    priv fields: Vec<Field> = []
+    /// names holds the full name of each field, such as m_vecOrigin.m_cellX.
+    priv names: Vec<str> = []
+    /// cells is the number of cells in a row.
+    priv cells: u32 = 0
+    /// links is the number of lists in a row.
+    priv links: u32 = 0
+}
+
+/// Schema holds the compiled send tables of a demo.
+pub struct Schema {
+    /// layouts holds every layout, each behind the ones that its fields use.
+    priv layouts: Vec<Layout> = []
+    /// numbers maps a name to the last layout with that name, which is the one of the class.
+    priv numbers: Map<str, u32> = Map.new()
+    /// versions maps a name and a version to a layout. A component has a version for each set of fields that some class sends.
+    priv versions: Map<str, u32> = Map.new()
+    /// encodings holds the quantized encodings that codecs number.
+    priv encodings: Vec<s2replay.wire.Quantized> = []
+}
+
+/// new returns a schema without send tables.
+pub fn Schema.new() -> Schema {
+    Schema {}
+}
+
+/// layout_named returns the number of the layout with a name.
+pub fn Schema.layout_named(s: Schema, name: str) -> Option<u32> {
+    s.numbers.lookup_str(name)
+}
+
+/// add compiles the serializers of a message, which may use the ones that came before.
+pub fn Schema.add(mut s: Schema, tables: s2replay.pb.engine.CSVCMsg_FlattenedSerializer) fails { Error } {
+    for serializer in tables.serializers {
+        // A serializer lists its fields by their number in the message.
+        let layout = Layout { name: symbol(tables, serializer.serializer_name_sym) }
+        for number in serializer.fields_index {
+            if number < 0 || number.to_u64() >= tables.fields.len() { fail .BadSymbol }
+            place_field(mut s, mut layout, tables, tables.fields[number.to_u64()])?
+        }
+
+        // Fields name their serializer with its version, and classes without one.
+        let number = s.layouts.len().to_u32()
+        s.versions.insert(version_key(layout.name, serializer.serializer_version), number)
+        s.numbers.insert(layout.name.clone(), number)
+        s.layouts.push(layout)
+    }
+}
+
+/// symbol returns the text that a number stands for, or no text.
+priv fn symbol(tables: s2replay.pb.engine.CSVCMsg_FlattenedSerializer, number: Option<i32>) -> str {
+    let at = number ?? -1
+    if at < 0 || at.to_u64() >= tables.symbols.len() { "" } else { tables.symbols[at.to_u64()].clone() }
+}
+
+/// version_key returns the key of a serializer among the versions.
+priv fn version_key(name: str, version: Option<i32>) -> str {
+    "$name/${version ?? 0}"
+}
+
+/// place_field appends a field to a layout and gives it cells and lists.
+priv fn place_field(
+    mut s: Schema, mut layout: Layout, tables: s2replay.pb.engine.CSVCMsg_FlattenedSerializer, raw: s2replay.pb.engine.ProtoFlattenedSerializerField_t,
+) fails { Error } {
+    // The engine picks the encoding of these times by name.
+    let name = symbol(tables, raw.var_name_sym)
+    let encoder = match name {
+        "m_flSimulationTime" | "m_flAnimTime" => "simtime",
+        "m_flRuneTime" => "runetime",
+        _ => symbol(tables, raw.var_encoder_sym),
+    }
+
+    // A field with a serializer is a part or a list of parts.
+    let typ = parse_type(symbol(tables, raw.var_type_sym))
+    let part = s.versions.lookup_str(version_key(symbol(tables, raw.field_serializer_name_sym), raw.field_serializer_version))
+    let shape: Shape = if part is .Some(number) {
+        if typ.is_pointer { .Member(number) } else { .Rows(number) }
+    } else if is_vector(typ) {
+        .List
+    } else if typ.is_array && typ.base != "char" {
+        .Array
+    } else {
+        .Value
+    }
+
+    // Parts and lengths need no codec. A list has the codec of its elements.
+    let base = if shape is .List { parse_type(typ.element).base } else { typ.base.clone() }
+    let codec: Codec = if shape is .Member(_) | .Rows(_) { .Unsigned } else { codec_of(mut s.encodings, base, encoder, raw) }
+    layout.fields.push(Field { shape, codec, cell: layout.cells, link: layout.links })
+    let node = symbol(tables, raw.send_node_sym)
+    layout.names.push(if node.is_empty() || node == "(root)" { name } else { "$node.$name" })
+
+    // The fields of a member take their place in the same row.
+    match shape {
+        .Value => layout.cells += lanes(codec),
+        .Array => {
+            layout.cells += lanes(codec)
+            layout.links += 1
+        },
+        .List | .Rows(_) => {
+            layout.cells += 1
+            layout.links += 1
+        },
+        .Member(number) => {
+            layout.cells += 1 + s.layouts[number.to_u64()].cells
+            layout.links += s.layouts[number.to_u64()].links
+        },
+    }
+    if layout.cells > MAX_ROW_CELLS || layout.links > MAX_ROW_CELLS { fail .TooLarge }
+}
+
+/// slot_at returns the place that a field path leads to in a layout.
+pub fn Schema.slot_at(s: Schema, layout: u32, path: s2replay.wire.FieldPath) -> Slot fails { Error } {
+    // Follow the path from layout to layout, and add up the places on the way.
+    let slot = Slot {}
+    let depth = path.depth()
+    let (table, cell, link) = (layout, 0u32, 0u32)
+    let at: u64 = 0
+    while at < depth {
+        // The stream can hold any index.
+        let part = path.part(at)
+        let fields: view Vec<Field> = s.layouts[table.to_u64()].fields
+        if part < 0 || part.to_u64() >= fields.len() { fail .UnknownField }
+        let field = fields[part.to_u64()]
+        at += 1
+        cell += field.cell
+        link += field.link
+
+        // A path can end at a field or go on below it.
+        slot.codec = field.codec
+        match field.shape {
+            .Value => {
+                if at < depth { slot.role = .Dropped }
+                break
+            },
+            .Array | .List => {
+                if at == depth {
+                    if field.shape is .List { end_at_length(mut slot, link) }
+                    break
+                }
+                push_hop(mut slot, Hop { link: link.to_u16(), row: row_of(path.part(at))?, cells: lanes(field.codec).to_u16() })?
+                cell = 0
+                if at + 1 < depth { slot.role = .Dropped }
+                if at + 1 < depth && field.shape is .List { slot.codec = .Unsigned }
+                break
+            },
+            .Member(number) => {
+                if at == depth {
+                    let below: view Layout = s.layouts[number.to_u64()]
+                    slot.codec = .Bool
+                    slot.role = .Presence { link: link.to_u16(), cells: below.cells.to_u16(), links: below.links.to_u16() }
+                    break
+                }
+                table = number
+                cell += 1
+            },
+            .Rows(number) => {
+                if at == depth {
+                    end_at_length(mut slot, link)
+                    break
+                }
+                let below: view Layout = s.layouts[number.to_u64()]
+                push_hop(mut slot, Hop { link: link.to_u16(), row: row_of(path.part(at))?, cells: below.cells.to_u16(), links: below.links.to_u16() })?
+                at += 1
+                if at == depth { slot.role = .Dropped }
+                table = number
+                cell = 0
+                link = 0
+            },
+        }
+    }
+    slot.cell = cell.to_u16()
+    slot
+}
+
+/// end_at_length makes a slot the length of the list at link.
+priv fn end_at_length(mut slot: Slot, link: u32) {
+    slot.codec = .Unsigned
+    slot.role = .Length { link: link.to_u16() }
+}
+
+/// row_of returns the row that a part of a path names.
+priv fn row_of(part: i32) -> u16 fails { Error } {
+    if part < 0 || part > 0xffff { fail .TooLarge }
+    part.to_u16()
+}
+
+/// slot_named returns the place of a field by its full name, such as m_vecItems.0002.m_nCount. The name of a list alone is its
+/// length, and the name of a member alone is whether it exists.
+pub fn Schema.slot_named(s: Schema, layout: u32, name: str) -> Option<Slot> {
+    find(s, layout, name, 0, Slot {}, (0, 0))
+}
+
+/// find looks for the rest of a name, from a byte on, below a row that slot and the places in base lead to.
+priv fn find(s: Schema, layout: u32, name: str, from: u64, slot: Slot, base: (u32, u32)) -> Option<Slot> {
+    let fields: view Vec<Field> = s.layouts[layout.to_u64()].fields
+    for i in 0..fields.len() {
+        // The field's name must end where a word of the name ends.
+        let own: view str = s.layouts[layout.to_u64()].names[i]
+        let end = from + own.len()
+        if !name.matches_at(from, own) || (end < name.len() && name.byte(end) != '.') { continue }
+        let place = (base.0 + fields[i].cell, base.1 + fields[i].link)
+        if find_below(s, fields[i], name, end, slot, place) is .Some(found) { return .Some(found) }
+    }
+    .None
+}
+
+/// find_below resolves what follows the name of a field, from the end of that name on.
+priv fn find_below(s: Schema, field: Field, name: str, end: u64, above: Slot, place: (u32, u32)) -> Option<Slot> {
+    // A name can end at the field.
+    let slot = above
+    let (cell, link) = place
+    slot.cell = cell.to_u16()
+    slot.codec = field.codec
+    if end == name.len() {
+        match field.shape {
+            .Value | .Array => {},
+            .List | .Rows(_) => end_at_length(mut slot, link),
+            .Member(number) => {
+                let below: view Layout = s.layouts[number.to_u64()]
+                slot.codec = .Bool
+                slot.role = .Presence { link: link.to_u16(), cells: below.cells.to_u16(), links: below.links.to_u16() }
+            },
+        }
+        return .Some(slot)
+    }
+
+    // The fields of a member follow at once. A list takes the number of a row first.
+    if field.shape is .Value { return .None }
+    if field.shape is .Member(number) { return find(s, number, name, end + 1, slot, (cell + 1, link)) }
+    let (row, next) = row_named(name, end + 1)?
+    let hop = Hop { link: link.to_u16(), row, cells: lanes(field.codec).to_u16() }
+    if field.shape is .Rows(number) {
+        hop.cells = s.layouts[number.to_u64()].cells.to_u16()
+        hop.links = s.layouts[number.to_u64()].links.to_u16()
+    }
+    slot.cell = 0
+    if (try push_hop(mut slot, hop)).is_err() { return .None }
+
+    // A row of parts has no value of its own, and a row of values has nothing below it.
+    let is_end = next == name.len()
+    if field.shape is .Rows(number) { return if is_end { .None } else { find(s, number, name, next + 1, slot, (0, 0)) } }
+    if is_end { .Some(slot) } else { .None }
+}
+
+/// row_named reads the decimal number of a row and returns it with the end of its digits.
+priv fn row_named(name: str, from: u64) -> Option<(u16, u64)> {
+    let row: u64 = 0
+    let at = from
+    while at < name.len() && name.byte(at) != '.' {
+        let digit = name.byte(at)
+        if digit < '0' || digit > '9' { return .None }
+        row = row * 10 + (digit - '0').to_u64()
+        if row > 0xffff { return .None }
+        at += 1
+    }
+    if at == from { .None } else { .Some((row.to_u16(), at)) }
+}

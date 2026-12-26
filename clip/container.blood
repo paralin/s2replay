@@ -1,0 +1,51 @@
+namespace s2replay.clip
+
+/// MIN_PACKED_BYTES is the length from which a payload is worth compressing.
+priv const MIN_PACKED_BYTES: u64 = 513
+
+/// PACKED is the flag of a compressed command.
+priv const PACKED: u32 = 64
+
+/// copy_of returns a copy of some bytes.
+priv fn copy_of(bytes: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_bytes(bytes)
+    out
+}
+
+/// push_uvarint appends an unsigned varint.
+priv fn push_uvarint(mut out: std.bytes.Bytes, value: u64) {
+    let left = value
+    while left >= 0x80 {
+        out.push_byte((left & 0x7f).to_u8() | 0x80)
+        left >>= 7
+    }
+    out.push_byte(left.to_u8())
+}
+
+/// push_stored appends a command whose payload is as the container stores it.
+priv fn push_stored(mut out: std.bytes.Bytes, kind: u32, is_packed: bool, tick: u32, payload: [u8]) {
+    push_uvarint(mut out, (if is_packed { kind | PACKED } else { kind }).to_u64())
+    push_uvarint(mut out, tick.to_u64())
+    push_uvarint(mut out, payload.len())
+    out.push_bytes(payload)
+}
+
+/// push_payload appends a command, and compresses a payload that is not short.
+priv fn push_payload(mut out: std.bytes.Bytes, kind: u32, tick: u32, payload: [u8]) {
+    let packed: Option<Vec<u8>> = if payload.len() < MIN_PACKED_BYTES { .None } else { s2replay.wire.pack(payload) }
+    if packed is .Some(block) { push_stored(mut out, kind, true, tick, block[0..block.len()]) } else { push_stored(mut out, kind, false, tick, payload) }
+}
+
+/// push_packet appends a packet command with a stream of messages.
+priv fn push_packet(mut out: std.bytes.Bytes, tick: u32, move data: Vec<u8>) {
+    let payload = s2replay.pb.engine.CDemoPacket.encode(s2replay.pb.engine.CDemoPacket { data: .Some(data) })
+    push_payload(mut out, s2replay.demo.DEM_PACKET, tick, payload[0..payload.len()])
+}
+
+/// put_message appends a message to the stream of a packet.
+priv fn put_message(mut w: s2replay.wire.Writer, kind: u32, body: [u8]) fails { s2replay.wire.Error } {
+    w.ubitvar(kind)
+    w.uvarint32(body.len().to_u32())
+    w.append(body, 0, body.len() * 8)?
+}

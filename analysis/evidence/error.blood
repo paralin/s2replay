@@ -1,0 +1,58 @@
+namespace s2replay.analysis.evidence
+
+/// Error is the reason that a demo or a request cannot give evidence.
+@derive(Eq, Show)
+pub enum Error {
+    /// NoHeader means that the demo has no readable file header.
+    NoHeader,
+    /// NoTick means that a request names the tick before the first one.
+    NoTick,
+    /// TickNotObserved means that no command of the demo has the requested tick.
+    TickNotObserved(u32),
+    /// NotFinite names a value of an entity that is not a finite number.
+    NotFinite {
+        /// entity is the index of the entity.
+        entity: u32,
+        /// field is the name of the value.
+        field: str,
+    },
+    /// LateSource names a value of an entity whose tick is behind the requested one.
+    LateSource {
+        /// entity is the index of the entity.
+        entity: u32,
+        /// field is the name of the value.
+        field: str,
+    },
+    /// BadRange means that a range ends before it starts, or is too long for 32 bits.
+    BadRange,
+    /// BadSlots means that a request names a player's slot twice, or one that no server has.
+    BadSlots,
+    /// TooManyRows means that a range has more rows than MAX_ROWS.
+    TooManyRows,
+    /// AllPlayersOnly means that a teamfight request names slots.
+    AllPlayersOnly,
+    /// AmbiguousRows means that one player has two different rows at one tick.
+    AmbiguousRows,
+    /// PlayerCount holds the number of players in a demo that cannot be a teamfight.
+    PlayerCount(u64),
+    /// SharedSlot holds a slot that two heroes claim.
+    SharedSlot(i32),
+}
+
+/// message returns the reason for the person who asked.
+pub fn Error.message(e: Error) -> str {
+    match e {
+        .NoHeader => "the demo has no readable file header",
+        .NoTick => "the requested tick is before the first one",
+        .TickNotObserved(tick) => "the demo has no tick $tick",
+        .NotFinite { entity, field } => "entity $entity has a $field that is not a finite number",
+        .LateSource { entity, field } => "entity $entity has a $field from behind the requested tick",
+        .BadRange => "the range of ticks is empty or too long",
+        .BadSlots => "a player slot is out of range or occurs twice",
+        .TooManyRows => "the range has more than $MAX_ROWS rows",
+        .AllPlayersOnly => "a teamfight covers every player, so it cannot name slots",
+        .AmbiguousRows => "a player has two different rows at one tick",
+        .PlayerCount(count) => "a teamfight has $TEAMFIGHT_PLAYERS players, and the demo has $count",
+        .SharedSlot(slot) => "two heroes claim the player slot $slot",
+    }
+}

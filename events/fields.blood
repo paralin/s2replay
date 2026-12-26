@@ -1,0 +1,267 @@
+namespace s2replay.events
+
+/// Role says which events come from the entities of a class.
+@derive(Copy, Eq, Show)
+pub enum Role {
+    /// Other means none.
+    Other,
+    /// Controller is a player's controller, which holds the scoreboard.
+    Controller,
+    /// Jump is the ability that every hero jumps with.
+    Jump,
+    /// Ability is any other ability or an item.
+    Ability,
+    /// Trooper is a trooper that walks a lane.
+    Trooper,
+    /// Projectile is a thrown or fired ability in flight.
+    Projectile,
+    /// Hero is a hero's pawn, or another class with Hero in its name.
+    Hero,
+}
+
+/// role_of returns the role of a class. The order matters, because the name of an ability can also name a projectile or a hero.
+pub fn role_of(name: str) -> Role {
+    // Abilities and items share most of their fields.
+    if name.contains("CitadelPlayerController") { return .Controller }
+    if name == "CCitadel_Ability_Jump" { return .Jump }
+    if name.contains("Ability") || name.starts_with("CItem") || name.contains("Item") || name.contains("Upgrade") { return .Ability }
+    if name == "CNPC_Trooper" { return .Trooper }
+    if name == "CCitadelProjectile" || name == "CCitadelTrackedProjectile" || name.starts_with("CProjectile_") { return .Projectile }
+    if name.contains("CitadelPlayerPawn") || name.contains("Hero") { .Hero } else { .Other }
+}
+
+/// ORIGINS holds the members that can hold the origin of an entity, the current one first.
+priv const ORIGINS: [str; 4] = [
+    "CBodyComponent.m_skeletonInstance.m_vecOrigin", "m_CBodyComponent.m_skeletonInstance.m_vecOrigin", "CBodyComponent", "m_CBodyComponent",
+]
+
+/// Pick holds the places of the fields that can hold one value, in the order to try them.
+priv struct Pick {
+    /// slots holds the places in this class. Few classes have more than one.
+    priv slots: Vec<(s2replay.demo.entity.Slot, u8)> = []
+}
+
+/// Angles holds the places of three numbers, which the game sends as one field or as one for each axis.
+priv struct Angles {
+    /// whole holds the fields with all three.
+    priv whole: Pick = Pick {}
+    /// axes holds the fields of the axes.
+    priv axes: [Pick; 3] = [Pick {}, Pick {}, Pick {}]
+}
+
+/// ClassFields holds the places of all fields that events read in the entities of one class.
+priv struct ClassFields {
+    /// role says which events come from the class.
+    priv role: Role = .Other
+    /// life_state is zero while the entity is alive.
+    priv life_state: Pick = Pick {}
+    /// health is the health.
+    priv health: Pick = Pick {}
+    /// max_health is the full health.
+    priv max_health: Pick = Pick {}
+    /// shield is the shield.
+    priv shield: Pick = Pick {}
+    /// max_shield is the full shield.
+    priv max_shield: Pick = Pick {}
+    /// hero_id is the number of the hero.
+    priv hero_id: Pick = Pick {}
+    /// team is the number of the team.
+    priv team: Pick = Pick {}
+    /// ground is the handle of the entity under the feet.
+    priv ground: Pick = Pick {}
+    /// ducked says whether the hero crouches.
+    priv ducked: Pick = Pick {}
+    /// subclass_id names the ability, item or unit behind a shared class.
+    priv subclass_id: Pick = Pick {}
+    /// ability_slot is the place of an ability or item on its hero.
+    priv ability_slot: Pick = Pick {}
+    /// upgrade_info is the packed state of an ability's upgrades.
+    priv upgrade_info: Pick = Pick {}
+    /// level is the level of the hero.
+    priv level: Pick = Pick {}
+    /// owner is the handle of the owner.
+    priv owner: Pick = Pick {}
+    /// pawn is the handle of a controller's hero.
+    priv pawn: Pick = Pick {}
+    /// net_worth is the net worth in souls.
+    priv net_worth: Pick = Pick {}
+    /// souls is the souls that the player has not spent.
+    priv souls: Pick = Pick {}
+    /// lane is the lane that the player started in.
+    priv lane: Pick = Pick {}
+    /// remaining_charges is the charges that an ability has left.
+    priv remaining_charges: Pick = Pick {}
+    /// stamina_latch_time is the server time in seconds at which stamina had its latch value.
+    priv stamina_latch_time: Pick = Pick {}
+    /// stamina_latch_value is the stamina at the latch time, not the current one.
+    priv stamina_latch_value: Pick = Pick {}
+    /// cooldown_start is the server time in seconds at which the cooldown starts.
+    priv cooldown_start: Pick = Pick {}
+    /// cooldown_end is the server time in seconds at which the cooldown ends.
+    priv cooldown_end: Pick = Pick {}
+    /// charge_recharge_start is the server time in seconds at which a charge starts to come back.
+    priv charge_recharge_start: Pick = Pick {}
+    /// charge_recharge_end is the server time in seconds at which the charge is back.
+    priv charge_recharge_end: Pick = Pick {}
+    /// deaths is the number of deaths.
+    priv deaths: Pick = Pick {}
+    /// last_hits is the number of last hits.
+    priv last_hits: Pick = Pick {}
+    /// denies is the number of denies.
+    priv denies: Pick = Pick {}
+    /// kill_streak is the kills since the last death.
+    priv kill_streak: Pick = Pick {}
+    /// hero_damage is the damage to heroes.
+    priv hero_damage: Pick = Pick {}
+    /// own_slot is the player's slot, in any of the fields that can hold it.
+    priv own_slot: Pick = Pick {}
+    /// jumped says whether the hero is in a jump.
+    priv jumped: Pick = Pick {}
+    /// desired_air_jump_count is the number of air jumps that the player asked for.
+    priv desired_air_jump_count: Pick = Pick {}
+    /// executed_air_jump_count is the number of air jumps that the hero made.
+    priv executed_air_jump_count: Pick = Pick {}
+    /// consecutive_air_jumps is the number of air jumps since the hero last stood.
+    priv consecutive_air_jumps: Pick = Pick {}
+    /// consecutive_wall_jumps is the number of wall jumps since the hero last stood.
+    priv consecutive_wall_jumps: Pick = Pick {}
+    /// can_dash_jump says whether a dash can turn into a jump.
+    priv can_dash_jump: Pick = Pick {}
+    /// in_slide_jump says whether the jump began in a slide.
+    priv in_slide_jump: Pick = Pick {}
+    /// cast_completed_time is the server time in seconds at which the cast ended.
+    priv cast_completed_time: Pick = Pick {}
+    /// board holds the numbers of the scoreboard, in the order of BOARD_NAMES.
+    priv board: Vec<Pick> = []
+    /// steam_id is the player's Steam ID.
+    priv steam_id: Pick = Pick {}
+    /// player_name is the player's name.
+    priv player_name: Pick = Pick {}
+    /// camera holds the angles of the player's camera.
+    priv camera: Angles = Angles {}
+    /// facing holds the angles that the entity looks along.
+    priv facing: Angles = Angles {}
+    /// velocity holds the velocity.
+    priv velocity: Angles = Angles {}
+    /// cells holds the cell of the origin on each axis.
+    priv cells: [Pick; 3] = [Pick {}, Pick {}, Pick {}]
+    /// offsets holds the offset in the cell on each axis.
+    priv offsets: [Pick; 3] = [Pick {}, Pick {}, Pick {}]
+}
+
+/// Fields finds the fields that events read, once for each class.
+pub struct Fields {
+    /// classes holds the places by the number of the class.
+    priv classes: Vec<Option<ClassFields>> = []
+}
+
+/// new returns the fields of no class.
+pub fn Fields.new() -> Fields {
+    Fields {}
+}
+
+/// forget drops every place. Call it when the classes or the send tables may have changed.
+pub fn Fields.forget(mut f: Fields) {
+    f.classes.clear()
+}
+
+/// learn finds the fields of a class, unless they are known.
+pub fn Fields.learn(mut f: Fields, world: s2replay.demo.World, class: u32) {
+    // Classes have numbers without large gaps.
+    while f.classes.len() <= class.to_u64() { f.classes.push(.None) }
+    if f.classes[class.to_u64()] is .Some(_) { return }
+
+    // A value has one name, or several from different builds of the game. First, the state of a hero.
+    let c = ClassFields { role: role_of(world.classes.at(class).name) }
+    c.life_state = pick(world, class, ["m_lifeState"])
+    c.health = pick(world, class, ["m_iHealth", "m_iCurrentHealth", "m_flHealth", "m_CCitadelHealthComponent.m_iHealth"])
+    c.max_health = pick(world, class, ["m_iMaxHealth", "m_flMaxHealth", "m_CCitadelHealthComponent.m_iMaxHealth"])
+    c.shield = pick(world, class, ["m_iShield", "m_flShield", "m_CCitadelHealthComponent.m_iShield"])
+    c.max_shield = pick(world, class, ["m_iMaxShield", "m_flMaxShield", "m_CCitadelHealthComponent.m_iMaxShield"])
+    c.hero_id = pick(world, class, ["m_CCitadelHeroComponent.m_spawnedHero.m_nHeroID", "m_CCitadelHeroComponent.m_loadingHero.m_nHeroID"])
+    c.team = pick(world, class, ["m_iTeamNum"])
+
+    // The links between a hero, its abilities and its controller.
+    c.ground = pick(world, class, ["m_hGroundEntity"])
+    c.ducked = pick(world, class, ["m_pMovementServices.m_bDucked"])
+    c.subclass_id = pick(world, class, ["m_nSubclassID"])
+    c.ability_slot = pick(world, class, ["m_eAbilitySlot"])
+    c.upgrade_info = pick(world, class, ["m_nUpgradeInfo"])
+    c.owner = pick(world, class, ["m_hOwnerEntity"])
+    c.pawn = pick(world, class, ["m_hHeroPawn", "m_hPawn"])
+    c.own_slot = pick(world, class, ["m_iPlayerSlot", "m_nPlayerSlot", "m_iPlayerID", "m_nPlayerID", "m_iPlayerIndex", "m_nPlayerIndex", "m_unLobbyPlayerSlot"])
+
+    // The scoreboard.
+    c.net_worth = pick(world, class, ["m_PlayerDataGlobal.m_iGoldNetWorth"])
+    c.souls = pick(world, class, ["m_PlayerDataGlobal.m_iGold"])
+    c.lane = pick(world, class, ["m_nOriginalLaneAssignment", "m_nAssignedLane"])
+    c.deaths = pick(world, class, ["m_PlayerDataGlobal.m_iDeaths"])
+    c.last_hits = pick(world, class, ["m_PlayerDataGlobal.m_iLastHits"])
+    c.denies = pick(world, class, ["m_PlayerDataGlobal.m_iDenies"])
+    c.kill_streak = pick(world, class, ["m_PlayerDataGlobal.m_iKillStreak"])
+    c.hero_damage = pick(world, class, ["m_PlayerDataGlobal.m_iHeroDamage"])
+
+    // Timers and charges.
+    c.remaining_charges = pick(world, class, ["m_iRemainingCharges"])
+    c.stamina_latch_time = pick(world, class, ["m_CCitadelAbilityComponent.m_ResourceStamina.m_flLatchTime"])
+    c.stamina_latch_value = pick(world, class, ["m_CCitadelAbilityComponent.m_ResourceStamina.m_flLatchValue"])
+    c.cooldown_start = pick(world, class, ["m_flCooldownStart"])
+    c.cooldown_end = pick(world, class, ["m_flCooldownEnd"])
+    c.charge_recharge_start = pick(world, class, ["m_flChargeRechargeStart"])
+    c.charge_recharge_end = pick(world, class, ["m_flChargeRechargeEnd"])
+
+    // Jumps have a state of their own.
+    c.jumped = pick(world, class, ["m_bJumped"])
+    c.desired_air_jump_count = pick(world, class, ["m_nDesiredAirJumpCount"])
+    c.executed_air_jump_count = pick(world, class, ["m_nExecutedAirJumpCount"])
+    c.consecutive_air_jumps = pick(world, class, ["m_nConsecutiveAirJumps"])
+    c.consecutive_wall_jumps = pick(world, class, ["m_nConsecutiveWallJumps"])
+    c.can_dash_jump = pick(world, class, ["m_bCanDashJump"])
+    c.in_slide_jump = pick(world, class, ["m_bInSlideJump"])
+    c.cast_completed_time = pick(world, class, ["m_flCastCompletedTime"])
+
+    // The controller knows the player.
+    for name in BOARD_NAMES { c.board.push(pick(world, class, ["m_PlayerDataGlobal.$name"])) }
+    c.steam_id = pick(world, class, ["m_steamID"])
+    c.player_name = pick(world, class, ["m_iszPlayerName"])
+
+    // The rest belongs to one kind of class each. Vectors come whole or by axis.
+    c.level = pick(world, class, ["m_nLevel", "m_PlayerDataGlobal.m_iLevel"])
+    c.camera = pick_angles(world, class, [CAMERA_FIELD], ANGLE_AXES)
+    c.facing = pick_angles(world, class, FACING_FIELDS, ANGLE_AXES)
+    c.velocity = pick_angles(world, class, [VELOCITY_FIELD], VECTOR_AXES)
+    for i in 0u64..3 {
+        c.cells[i] = pick(world, class, origin_names("m_cell${PLACE_AXES[i]}"))
+        c.offsets[i] = pick(world, class, origin_names("m_vec${PLACE_AXES[i]}"))
+    }
+    f.classes[class.to_u64()] = .Some(c)
+}
+
+/// role returns the role of a class, or Other while its fields are unknown.
+pub fn Fields.role(f: Fields, class: u32) -> Role {
+    if class.to_u64() >= f.classes.len() { return .Other }
+    if f.classes[class.to_u64()] is .Some(c) { c.role } else { .Other }
+}
+
+/// pick finds the fields with some names in a class.
+priv fn pick(world: s2replay.demo.World, class: u32, names: [str]) -> Pick {
+    let out = Pick {}
+    for i in 0..names.len() {
+        if world.classes.slot(world.schema, class, names[i]) is .Some(slot) { out.slots.push((slot, i.to_u8())) }
+    }
+    out
+}
+
+/// pick_angles finds the fields of three numbers in a class. The fields for one axis go with the first name.
+priv fn pick_angles(world: s2replay.demo.World, class: u32, whole: [str], axes: [str]) -> Angles {
+    let out = Angles { whole: pick(world, class, whole) }
+    for i in 0u64..3 { out.axes[i] = pick(world, class, ["${whole[0]}${axes[i]}"]) }
+    out
+}
+
+/// origin_names returns the names of one part of the origin in every member that can hold it.
+priv fn origin_names(part: str) -> Vec<str> {
+    let names: Vec<str> = []
+    for origin in ORIGINS { names.push("$origin.$part") }
+    names
+}

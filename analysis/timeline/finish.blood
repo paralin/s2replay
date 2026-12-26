@@ -1,0 +1,68 @@
+namespace s2replay.analysis.timeline
+
+/// finish ends the timeline and returns it. It lists the players who controlled a hero.
+pub fn Timeline.finish(move t: Timeline) -> s2replay.pb.analysis.MatchTimeline {
+    if t.out.track_step_seconds > 0.0 {
+        t.track_samples = (t.out.duration_seconds / t.out.track_step_seconds).to_u64() + 1
+        fill_tracks(mut t)
+    }
+    let Timeline { out, players, samples, .. } = move t
+    publish(move out, move players, samples)
+}
+
+/// snapshot returns the timeline up to now, and leaves the original as it is.
+pub fn Timeline.snapshot(t: Timeline) -> s2replay.pb.analysis.MatchTimeline {
+    let players: Vec<Player> = []
+    for p in t.players {
+        players.push(Player { row: p.row.clone(), board: p.board, frame: p.frame, is_seen: p.is_seen, damaged_max_health: p.damaged_max_health })
+    }
+    publish(t.out.clone(), move players, t.samples)
+}
+
+/// publish keeps the players who controlled a hero, brings their columns to one length and gives them new numbers.
+priv fn publish(
+    move out: s2replay.pb.analysis.MatchTimeline, move players: Vec<Player>, samples: u64,
+) -> s2replay.pb.analysis.MatchTimeline {
+    // The new number is the place in the output.
+    let numbers: Vec<u32> = []
+    for p in move players {
+        if !p.is_seen || p.row.hero_id == 0 {
+            numbers.push(NOBODY)
+            continue
+        }
+        fill(mut p, samples)
+        align(mut p.row.farm_damage, samples)
+        align(mut p.row.objective_damage, samples)
+        align(mut p.row.mid_boss_damage, samples)
+        align(mut p.row.trooper_damage_taken, samples)
+        align(mut p.row.neutral_damage, samples)
+        numbers.push(out.players.len().to_u32())
+        out.players.push(p.row)
+    }
+
+    // Drop what the others did.
+    out.hits.retain { x => lookup(numbers, x.attacker) != NOBODY && lookup(numbers, x.victim) != NOBODY }
+    out.casts.retain { x => lookup(numbers, x.player) != NOBODY }
+    out.ability_casts.retain { x => lookup(numbers, x.player) != NOBODY }
+    out.purchases.retain { x => lookup(numbers, x.player) != NOBODY }
+    out.melees.retain { x => lookup(numbers, x.player) != NOBODY }
+    out.parries.retain { x => lookup(numbers, x.player) != NOBODY }
+    out.stuns.retain { x => lookup(numbers, x.player) != NOBODY }
+    out.projectiles.retain { x => lookup(numbers, x.player) != NOBODY }
+
+    // Give the rest their new numbers.
+    for hit in mut out.hits {
+        hit.attacker = lookup(numbers, hit.attacker)
+        hit.victim = lookup(numbers, hit.victim)
+    }
+    for x in mut out.casts { x.player = lookup(numbers, x.player) }
+    for x in mut out.ability_casts { x.player = lookup(numbers, x.player) }
+    for x in mut out.purchases { x.player = lookup(numbers, x.player) }
+    for x in mut out.melees { x.player = lookup(numbers, x.player) }
+    for x in mut out.parries { x.player = lookup(numbers, x.player) }
+    for x in mut out.stuns { x.player = lookup(numbers, x.player) }
+
+    // Projectiles come last.
+    for x in mut out.projectiles { x.player = lookup(numbers, x.player) }
+    out
+}

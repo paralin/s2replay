@@ -1,0 +1,139 @@
+namespace s2replay.events.jsonl
+
+/// put_modifier writes the members of a modifier's change.
+priv fn put_modifier(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayModifier) {
+    // The payload comes first, with everything that the other members leave out.
+    if !m.payload_proto.is_empty() {
+        w.key("payload_proto")
+        w.base64(m.payload_proto.view_of())
+    }
+    w.members([("tick", .Unsigned(m.tick.to_u64())), ("game_time", .Double(m.game_time))])
+    w.text("transition", m.transition)
+    w.members([
+        ("table_index", .Signed(m.table_index.to_i64())), ("parent", .Unsigned(m.parent.to_u64())), ("has_serial_number", .Flag(m.has_serial_number)),
+        ("serial_number", .Unsigned(m.serial_number.to_u64())), ("modifier_subclass", .Unsigned(m.modifier_subclass.to_u64())),
+        ("stack_count", .Signed(m.stack_count.to_i64())), ("max_stack_count", .Signed(m.max_stack_count.to_i64())),
+        ("has_last_applied_time", .Flag(m.has_last_applied_time)), ("last_applied_time", .Float(m.last_applied_time)), ("has_duration", .Flag(m.has_duration)),
+        ("duration", .Float(m.duration)), ("caster", .Unsigned(m.caster.to_u64())), ("ability", .Unsigned(m.ability.to_u64())),
+        ("aura_provider_serial_number", .Signed(m.aura_provider_serial_number.to_i64())), ("aura_provider_ehandle", .Unsigned(m.aura_provider_ehandle.to_u64())),
+        ("ability_subclass", .Unsigned(m.ability_subclass.to_u64())), ("in_aura_range", .Flag(m.in_aura_range)), ("matched_prior", .Flag(m.matched_prior)),
+    ])
+}
+
+/// put_list opens a member that holds a list, and says whether it has items. An empty list is null.
+priv fn put_list(mut w: s2replay.json.Writer, name: str, count: u64) -> bool {
+    w.key(name)
+    if count == 0 { w.null() } else { w.open_list() }
+    count > 0
+}
+
+/// put_summary writes the members of a damage summary.
+priv fn put_summary(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayDamageSummary) {
+    // The header comes before the lists.
+    w.members([
+        ("tick", .Unsigned(m.tick.to_u64())), ("game_time", .Double(m.game_time)), ("player_slot", .Signed(m.player_slot.to_i64())),
+        ("total_damage", .Signed(m.total_damage.to_i64())), ("lost_gold", .Signed(m.lost_gold.to_i64())), ("start_time", .Float(m.start_time)),
+        ("end_time", .Float(m.end_time)),
+    ])
+    if put_list(mut w, "damage_records", m.damage_records.len()) {
+        for r in m.damage_records {
+            w.open()
+            w.members([
+                ("damage", .Signed(r.damage.to_i64())), ("hits", .Signed(r.hits.to_i64())), ("damage_type", .Unsigned(r.damage_type.to_u64())),
+                ("hero_id", .Unsigned(r.hero_id.to_u64())), ("ability_id", .Unsigned(r.ability_id.to_u64())), ("attacker_class", .Unsigned(r.attacker_class.to_u64())),
+                ("damage_absorbed", .Float(r.damage_absorbed)), ("is_killing_blow", .Flag(r.is_killing_blow)), ("victim_hero_id", .Unsigned(r.victim_hero_id.to_u64())),
+                ("pre_damage", .Float(r.pre_damage)), ("crit_damage", .Float(r.crit_damage)),
+            ])
+            w.close()
+        }
+        w.close_list()
+    }
+
+    // Each modifier has an object of its own.
+    if put_list(mut w, "modifier_records", m.modifier_records.len()) {
+        for r in m.modifier_records {
+            w.open()
+            w.members([
+                ("ability_id", .Unsigned(r.ability_id.to_u64())), ("modifier_type_id", .Unsigned(r.modifier_type_id.to_u64())),
+                ("entindex_caster", .Signed(r.entindex_caster.to_i64())), ("start_time", .Float(r.start_time)), ("end_time", .Float(r.end_time)),
+                ("debuff", .Flag(r.debuff)),
+            ])
+            w.close()
+        }
+        w.close_list()
+    }
+}
+
+/// put_post_match writes the members of the record of a match.
+priv fn put_post_match(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayPostMatch) {
+    // The header comes before the lists.
+    w.members([
+        ("match_id", .Unsigned(m.match_id)), ("duration_s", .Unsigned(m.duration_s.to_u64())), ("match_outcome", .Signed(m.match_outcome.to_i64())),
+        ("winning_team", .Signed(m.winning_team.to_i64())), ("game_mode", .Signed(m.game_mode.to_i64())), ("match_mode", .Signed(m.match_mode.to_i64())),
+    ])
+    if put_list(mut w, "players", m.players.len()) {
+        for player in m.players { put_player(mut w, player) }
+        w.close_list()
+    }
+
+    // Each objective has an object of its own.
+    if put_list(mut w, "objectives", m.objectives.len()) {
+        for r in m.objectives {
+            w.open()
+            w.members([
+                ("legacy_objective_id", .Signed(r.legacy_objective_id.to_i64())), ("team_objective_id", .Signed(r.team_objective_id.to_i64())),
+                ("team", .Signed(r.team.to_i64())), ("destroyed_time_s", .Unsigned(r.destroyed_time_s.to_u64())),
+                ("first_damage_time_s", .Unsigned(r.first_damage_time_s.to_u64())), ("creep_damage", .Unsigned(r.creep_damage.to_u64())),
+                ("creep_damage_mitigated", .Unsigned(r.creep_damage_mitigated.to_u64())), ("player_damage", .Unsigned(r.player_damage.to_u64())),
+                ("player_damage_mitigated", .Unsigned(r.player_damage_mitigated.to_u64())), ("player_spirit_damage", .Unsigned(r.player_spirit_damage.to_u64())),
+            ])
+            w.close()
+        }
+        w.close_list()
+    }
+}
+
+/// put_player writes one player of the record of a match.
+priv fn put_player(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayPostMatchPlayer) {
+    // The totals come before the lists.
+    w.open()
+    w.members([
+        ("account_id", .Unsigned(m.account_id.to_u64())), ("player_slot", .Unsigned(m.player_slot.to_u64())), ("team", .Signed(m.team.to_i64())),
+        ("kills", .Unsigned(m.kills.to_u64())), ("deaths", .Unsigned(m.deaths.to_u64())), ("assists", .Unsigned(m.assists.to_u64())),
+        ("net_worth", .Unsigned(m.net_worth.to_u64())), ("hero_id", .Unsigned(m.hero_id.to_u64())), ("last_hits", .Unsigned(m.last_hits.to_u64())),
+        ("denies", .Unsigned(m.denies.to_u64())), ("ability_points", .Unsigned(m.ability_points.to_u64())), ("level", .Unsigned(m.level.to_u64())),
+    ])
+    if put_list(mut w, "items", m.items.len()) {
+        for r in m.items {
+            w.open()
+            w.members([
+                ("item_id", .Unsigned(r.item_id.to_u64())), ("game_time_s", .Unsigned(r.game_time_s.to_u64())), ("sold_time_s", .Unsigned(r.sold_time_s.to_u64())),
+                ("upgrade_id", .Unsigned(r.upgrade_id.to_u64())), ("flags", .Unsigned(r.flags.to_u64())), ("imbued_ability_id", .Unsigned(r.imbued_ability_id.to_u64())),
+                ("upgrade_info", .Unsigned(r.upgrade_info.to_u64())),
+            ])
+            w.close()
+        }
+        w.close_list()
+    }
+
+    // Each scoreboard has an object of its own.
+    if put_list(mut w, "stats", m.stats.len()) {
+        for r in m.stats {
+            w.open()
+            w.members([
+                ("time_stamp_s", .Unsigned(r.time_stamp_s.to_u64())), ("net_worth", .Unsigned(r.net_worth.to_u64())), ("kills", .Unsigned(r.kills.to_u64())),
+                ("deaths", .Unsigned(r.deaths.to_u64())), ("assists", .Unsigned(r.assists.to_u64())), ("level", .Unsigned(r.level.to_u64())),
+                ("last_hits", .Unsigned(r.last_hits.to_u64())), ("denies", .Unsigned(r.denies.to_u64())), ("player_damage", .Unsigned(r.player_damage.to_u64())),
+                ("player_damage_taken", .Unsigned(r.player_damage_taken.to_u64())), ("player_healing", .Unsigned(r.player_healing.to_u64())),
+                ("creep_damage", .Unsigned(r.creep_damage.to_u64())), ("neutral_damage", .Unsigned(r.neutral_damage.to_u64())),
+                ("boss_damage", .Unsigned(r.boss_damage.to_u64())), ("damage_absorbed", .Unsigned(r.damage_absorbed.to_u64())),
+                ("damage_mitigated", .Unsigned(r.damage_mitigated.to_u64())), ("shots_hit", .Unsigned(r.shots_hit.to_u64())),
+                ("shots_missed", .Unsigned(r.shots_missed.to_u64())), ("weapon_power", .Unsigned(r.weapon_power.to_u64())),
+                ("tech_power", .Unsigned(r.tech_power.to_u64())),
+            ])
+            w.close()
+        }
+        w.close_list()
+    }
+    w.close()
+}

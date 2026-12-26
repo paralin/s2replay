@@ -1,0 +1,88 @@
+namespace s2replay.analysis
+
+/// SCHEMA_VERSION is the version of the records, which the header carries.
+pub const SCHEMA_VERSION: u32 = 3
+
+/// Analyzer is a sink that turns events into records. A record is ready as soon as what it describes has ended, so the analyzer
+/// holds only what is still open, and its memory does not grow with the length of the demo.
+///
+/// Take the records behind each piece of the demo, call finish at its end, and take the rest.
+pub struct Analyzer {
+    /// records holds the records that are ready, in the order in which they closed. The caller empties it.
+    pub records: Vec<s2replay.pb.analysis.AnalysisRecord>
+    /// summary counts the events.
+    priv summary: s2replay.pb.analysis.AnalysisSummary = s2replay.pb.analysis.AnalysisSummary {}
+    /// inventories holds the open interval of each player with items.
+    priv inventories: Vec<s2replay.pb.analysis.AnalysisInventory> = []
+    /// modifiers holds the open interval of each index in the table of modifiers.
+    priv modifiers: Vec<Option<s2replay.pb.analysis.AnalysisModifier>> = []
+    /// grouper collects combat windows. Without windows it takes no kind of event.
+    priv grouper: Grouper
+    /// last is the time of the last event.
+    priv last: Moment = Moment {}
+}
+
+/// Moment is the time of an event.
+@derive(Copy, Eq, Show)
+priv struct Moment {
+    /// tick is the tick of the demo.
+    priv tick: u32 = 0
+    /// seconds is the time since the start of the demo.
+    priv seconds: f64 = 0.0
+}
+
+/// new returns an analyzer whose header is ready. Windows asks for combat windows.
+pub fn Analyzer.new(windows: Option<WindowOptions>) -> Analyzer {
+    let header = record(.Header(s2replay.pb.analysis.AnalysisHeader { schema_version: SCHEMA_VERSION }))
+    Analyzer { records: [header], grouper: Grouper { options: windows ?? WindowOptions { max_gap: 0.0, kinds: s2replay.events.Kinds.none() } } }
+}
+
+/// record wraps a part in a record.
+priv fn record(move part: s2replay.pb.analysis.AnalysisRecord_Record) -> s2replay.pb.analysis.AnalysisRecord {
+    s2replay.pb.analysis.AnalysisRecord { record: .Some(part) }
+}
+
+impl s2replay.events.Sink for Analyzer {
+    /// on_event counts an event and adds it to its interval and window.
+    fn on_event(mut a: Analyzer, world: s2replay.demo.World, fields: s2replay.events.Fields, move event: s2replay.events.Event) {
+        // Events are numbered from zero.
+        let number = a.summary.events
+        a.summary.events += 1
+        a.last = Moment { tick: event.tick, seconds: event.seconds }
+        match event.body {
+            .Purchase(_) => add_purchase(mut a, event),
+            .EntitySample => {
+                if event.player_slot < 0 { a.summary.missing_player_slot_events += 1 }
+                a.summary.entity_samples += 1
+            },
+            .Modifier(m) => add_modifier(mut a, event, m),
+            _ => {},
+        }
+        if group(mut a.grouper, event, number) is .Some(window) { a.records.push(record(.CombatWindow(window))) }
+    }
+
+    /// on_settled goes on.
+    fn on_settled(
+        mut a: Analyzer, world: s2replay.demo.World, fields: s2replay.events.Fields, command: s2replay.demo.Command,
+    ) -> s2replay.demo.Flow {
+        .Continue
+    }
+}
+
+/// finish closes everything that is open at the last event: the inventories by player, the modifiers by index and the window. The
+/// summary follows as the last record.
+pub fn Analyzer.finish(mut a: Analyzer) {
+    // An inventory lasts to the end of the match. The lowest slot comes off the end of the list first.
+    let inventories = std.mem.replace(mut a.inventories, [])
+    inventories.sort_by { x, y => y.player_slot.cmp(x.player_slot) }
+    while inventories.try_pop() is .Some(open) {
+        open.end_tick = a.last.tick
+        open.end_time = a.last.seconds
+        a.records.push(record(.Inventory(open)))
+    }
+
+    // Nothing ended these modifiers.
+    for index in 0..a.modifiers.len() { abandon(mut a, index) }
+    if close(mut a.grouper) is .Some(window) { a.records.push(record(.CombatWindow(window))) }
+    a.records.push(record(.Summary(a.summary.clone())))
+}

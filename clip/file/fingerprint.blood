@@ -1,0 +1,22 @@
+namespace s2replay.clip.file
+
+/// fingerprint identifies the send tables and the classes of a file. It reads only the signon.
+pub fn fingerprint(path: str) -> s2replay.clip.Fingerprint needs { std.sys.Fs } fails { s2replay.demo.file.Trouble } {
+    let found = s2replay.clip.Fingerprint.new()
+    try { read_pieces(path, mut found)? } catch {
+        std.sys.IoError { kind, .. } => fail s2replay.demo.file.Trouble { message: "$path: ${kind}" },
+        _ => fail s2replay.demo.file.Trouble { message: "$path: the demo is malformed" },
+    }
+    found
+}
+
+/// read_pieces gives a fingerprint the file in pieces.
+priv fn read_pieces(path: str, mut found: s2replay.clip.Fingerprint) needs { std.sys.Fs } fails { std.sys.IoError, s2replay.demo.Error } {
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let piece = std.bytes.Bytes.with_capacity(PIECE_BYTES)
+    while std.sys.Fs.read_some(fd, mut piece)? > 0 {
+        if found.push(piece.view_of())? is .Stop { return }
+        piece.clear()
+    }
+}

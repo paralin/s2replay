@@ -1,0 +1,23 @@
+/// s2replay prints what a Deadlock demo holds: a report, its events or an analysis.
+Package {
+    name: "s2replay"
+    entry: "s2replay.main"
+    deps: [
+        Dep { name: "blood_cli", source: .Git { url: "https://github.com/aperturerobotics/blood-cli.git", rev: "195a945201279273b8f2ed961a597d071dcd790c" } }
+        Dep { name: "proto", source: .Blood, caps: [] }
+        Dep { name: "s2replay.analysis", caps: [] }
+        Dep { name: "s2replay.analysis.jsonl", caps: [] }
+        Dep { name: "s2replay.analysis.timeline", caps: [] }
+        Dep { name: "s2replay.demo", caps: [] }
+        Dep { name: "s2replay.demo.entity", caps: [] }
+        Dep { name: "s2replay.demo.file", caps: [.Fs] }
+        Dep { name: "s2replay.demo.names", caps: [] }
+        Dep { name: "s2replay.events", caps: [] }
+        Dep { name: "s2replay.events.jsonl", caps: [] }
+        Dep { name: "s2replay.json", caps: [] }
+        Dep { name: "s2replay.pb.analysis", caps: [] }
+        Dep { name: "s2replay.pb.engine", caps: [] }
+        Dep { name: "s2replay.pb.event", caps: [] }
+    ]
+    caps: [.Env, .Fs, .Stdio]
+}

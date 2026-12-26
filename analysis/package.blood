@@ -1,0 +1,11 @@
+/// s2replay.analysis reduces the events of a demo to the intervals and windows that a review reads.
+Package {
+    name: "s2replay.analysis"
+    deps: [
+        Dep { name: "s2replay.demo", caps: [] }
+        Dep { name: "s2replay.events", caps: [] }
+        Dep { name: "s2replay.pb.analysis", caps: [] }
+        Dep { name: "s2replay.pb.event", caps: [] }
+    ]
+    caps: []
+}

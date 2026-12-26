@@ -1,0 +1,15 @@
+/// s2replay.events turns the messages and entities of a Deadlock demo into attributed events.
+Package {
+    name: "s2replay.events"
+    deps: [
+        Dep { name: "proto", source: .Blood, caps: [] }
+        Dep { name: "s2replay.demo", caps: [] }
+        Dep { name: "s2replay.demo.entity", caps: [] }
+        Dep { name: "s2replay.json", caps: [] }
+        Dep { name: "s2replay.pb.citadel", caps: [] }
+        Dep { name: "s2replay.pb.engine", caps: [] }
+        Dep { name: "s2replay.pb.event", caps: [] }
+        Dep { name: "s2replay.wire", caps: [] }
+    ]
+    caps: []
+}

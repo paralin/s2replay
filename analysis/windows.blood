@@ -1,0 +1,123 @@
+namespace s2replay.analysis
+
+/// WindowOptions says which events form a combat window.
+@derive(Copy, Eq, Show)
+pub struct WindowOptions {
+    /// max_gap is the longest time in seconds between two events of one window.
+    pub max_gap: f64
+    /// kinds holds the kinds of events that count.
+    pub kinds: s2replay.events.Kinds = s2replay.events.Kinds.all()
+}
+
+/// Window is the combat window that is open.
+priv struct Window {
+    /// message holds the times and the counts.
+    priv message: s2replay.pb.analysis.AnalysisCombatWindow
+    /// players holds the slots of the players in it.
+    priv players: Set<i32> = Set.new()
+    /// entities holds the indexes of the entities in it.
+    priv entities: Set<i32> = Set.new()
+    /// attackers holds the entities that dealt damage.
+    priv attackers: Set<i32> = Set.new()
+    /// victims holds the entities that took damage.
+    priv victims: Set<i32> = Set.new()
+    /// parents holds the handles of the entities with modifiers.
+    priv parents: Set<u32> = Set.new()
+}
+
+/// Grouper collects events into windows.
+priv struct Grouper {
+    /// options says which events count.
+    priv options: WindowOptions
+    /// open is the current window.
+    priv open: Option<Window> = .None
+    /// players holds the slot of each hero by its index, counted from one, or zero.
+    priv players: Vec<i32> = []
+}
+
+/// player_of returns the slot of the player whose hero is at an index.
+priv fn player_of(g: Grouper, entity: i32) -> Option<i32> {
+    if entity < 0 || entity.to_u64() >= g.players.len() || g.players[entity.to_u64()] == 0 { return .None }
+    .Some(g.players[entity.to_u64()] - 1)
+}
+
+/// group adds an event to the open window. It returns the old window when the event comes too late for it.
+priv fn group(mut g: Grouper, event: s2replay.events.Event, number: u32) -> Option<s2replay.pb.analysis.AnalysisCombatWindow> {
+    // Every sample says whose hero is where, even when samples do not count.
+    if event.body is .EntitySample && event.player_slot >= 0 && event.entity >= 0 {
+        let at = event.entity.to_u64()
+        if at >= g.players.len() { g.players.append_copy(Vec.filled(at + 1 - g.players.len(), 0)) }
+        g.players[at] = event.player_slot + 1
+    }
+    if !g.options.kinds.has(event.body.kind()) { return .None }
+
+    // The gap counts from the last event of the window.
+    let is_late = if g.open is .Some(w) { event.seconds - w.message.end_time > g.options.max_gap } else { false }
+    let old: Option<s2replay.pb.analysis.AnalysisCombatWindow> = if is_late { close(mut g) } else { .None }
+    let window = if move std.mem.replace(mut g.open, .None) is .Some(w) { w } else {
+        Window { message: s2replay.pb.analysis.AnalysisCombatWindow { start_tick: event.tick, start_time: event.seconds, first_event_index: number } }
+    }
+    extend(g, mut window, event, number)
+    g.open = .Some(window)
+    old
+}
+
+/// extend adds an event to a window.
+priv fn extend(g: Grouper, mut w: Window, event: s2replay.events.Event, number: u32) {
+    // The window ends with its last event.
+    w.message.end_tick = event.tick
+    w.message.end_time = event.seconds
+    w.message.last_event_index = number
+    w.message.events += 1
+    if event.player_slot >= 0 { let _ = w.players.insert(event.player_slot) }
+    if event.entity >= 0 {
+        let _ = w.entities.insert(event.entity)
+        if player_of(g, event.entity) is .Some(slot) { let _ = w.players.insert(slot) }
+    }
+
+    // Four kinds have a count of their own.
+    match event.body {
+        .Damage(m) => {
+            w.message.damage_events += 1
+            for entity in [m.attacker, m.victim] { let _ = w.entities.insert(entity) }
+            let _ = w.attackers.insert(m.attacker)
+            let _ = w.victims.insert(m.victim)
+            if player_of(g, m.victim) is .Some(slot) { let _ = w.players.insert(slot) }
+        },
+        .Modifier(m) => {
+            w.message.modifier_events += 1
+            if m.parent != 0 { let _ = w.parents.insert(m.parent) }
+        },
+        .Purchase(_) => w.message.purchase_events += 1,
+        .EntitySample => w.message.entity_samples += 1,
+        _ => {},
+    }
+}
+
+/// close ends the open window and returns it.
+priv fn close(mut g: Grouper) -> Option<s2replay.pb.analysis.AnalysisCombatWindow> {
+    // The lists have a fixed order, which the sets do not.
+    let Window { message, players, entities, attackers, victims, parents } = move std.mem.replace(mut g.open, .None)?
+    message.player_slots = sorted(players)
+    message.entities = sorted(entities)
+    message.damage_attackers = sorted(attackers)
+    message.damage_victims = sorted(victims)
+    message.modifier_parents = sorted_handles(parents)
+    .Some(message)
+}
+
+/// sorted returns the members of a set in ascending order.
+priv fn sorted(set: Set<i32>) -> Vec<i32> {
+    let out: Vec<i32> = []
+    for item in set.items_view() { out.push(item) }
+    out.sort()
+    out
+}
+
+/// sorted_handles returns the members of a set of handles in ascending order.
+priv fn sorted_handles(set: Set<u32>) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for item in set.items_view() { out.push(item) }
+    out.sort()
+    out
+}

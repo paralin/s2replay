@@ -1,0 +1,137 @@
+namespace s2replay.events
+
+/// SCHEMA_VERSION is the version of the event stream, which every event carries.
+pub const SCHEMA_VERSION: i32 = 1
+
+/// Body is what an event says beyond who and when. The messages are the ones of the wire format. A sample has none, since a sink
+/// reads the parts that it needs from the entity with Fields.
+pub enum Body {
+    /// Damage holds the message of a damage event.
+    Damage(s2replay.pb.event.ReplayDamage),
+    /// Modifier holds the message of a modifier event.
+    Modifier(s2replay.pb.event.ReplayModifier),
+    /// Purchase holds the message of a purchase event.
+    Purchase(s2replay.pb.event.ReplayPurchase),
+    /// EntitySample stands for the current values of the event's entity.
+    EntitySample,
+    /// DamageSummary holds the message of a damage_summary event.
+    DamageSummary(s2replay.pb.event.ReplayDamageSummary),
+    /// PostMatch holds the message of a post_match event.
+    PostMatch(s2replay.pb.event.ReplayPostMatch),
+    /// ControllerSample holds the message of a controller_sample event.
+    ControllerSample(s2replay.pb.event.ReplayControllerSample),
+    /// KillStreak holds the message of a kill_streak event.
+    KillStreak(s2replay.pb.event.ReplayKillStreak),
+    /// StaminaConsumed holds the message of a stamina_consumed event.
+    StaminaConsumed(s2replay.pb.event.ReplayStaminaConsumed),
+    /// ImportantAbilityUsed holds the message of a important_ability_used event.
+    ImportantAbilityUsed(s2replay.pb.event.ReplayImportantAbilityUsed),
+    /// AbilityNotify holds the message of a ability_notify event.
+    AbilityNotify(s2replay.pb.event.ReplayAbilityNotify),
+    /// JumpState holds the message of a jump_state event.
+    JumpState(s2replay.pb.event.ReplayJumpState),
+    /// AbilityCharges holds the message of a ability_charges event.
+    AbilityCharges(s2replay.pb.event.ReplayAbilityCharges),
+    /// TrooperSample stands for the current values of the event's entity.
+    TrooperSample,
+    /// ProjectileSample stands for the current values of the event's entity.
+    ProjectileSample,
+    /// AbilityCast holds the message of a ability_cast event.
+    AbilityCast(s2replay.pb.event.ReplayAbilityCast),
+    /// Objective holds the message of a objective_event event.
+    Objective(s2replay.pb.event.ReplayObjective),
+}
+
+/// kind returns the kind of a body.
+pub fn Body.kind(b: Body) -> Kind {
+    match b {
+        .Damage(_) => .Damage,
+        .Modifier(_) => .Modifier,
+        .Purchase(_) => .Purchase,
+        .EntitySample => .EntitySample,
+        .DamageSummary(_) => .DamageSummary,
+        .PostMatch(_) => .PostMatch,
+        .ControllerSample(_) => .ControllerSample,
+        .KillStreak(_) => .KillStreak,
+        .StaminaConsumed(_) => .StaminaConsumed,
+        .ImportantAbilityUsed(_) => .ImportantAbilityUsed,
+        .AbilityNotify(_) => .AbilityNotify,
+        .JumpState(_) => .JumpState,
+        .AbilityCharges(_) => .AbilityCharges,
+        .TrooperSample => .TrooperSample,
+        .ProjectileSample => .ProjectileSample,
+        .AbilityCast(_) => .AbilityCast,
+        .Objective(_) => .Objective,
+    }
+}
+
+/// Event is one thing that happened in a match.
+pub struct Event {
+    /// tick is the demo's tick. A sample from before the match has PRE_GAME_TICK, and any other event zero.
+    pub tick: u32
+    /// seconds is the time since the start of the demo.
+    pub seconds: f64
+    /// entity is the index of the entity that the event is about, or minus one.
+    pub entity: i32 = -1
+    /// serial is the serial number of a sample's entity.
+    pub serial: u32 = 0
+    /// player_slot is the slot of the player behind the event, or minus one.
+    pub player_slot: i32 = -1
+    /// owned_items holds the items of that player in ascending order. Only damage and purchases have them.
+    pub owned_items: Vec<u32> = []
+    /// body says what happened.
+    pub body: Body
+}
+
+/// Sink receives the events of a demo.
+pub trait Sink {
+    /// on_event gets an event while the world is right behind the change that it reports. Fields reads the entity of a sample.
+    fn on_event(mut s: Self, world: s2replay.demo.World, fields: Fields, move event: Event)
+    /// on_settled is called behind each command, when the world has every change of its tick.
+    fn on_settled(mut s: Self, world: s2replay.demo.World, fields: Fields, command: s2replay.demo.Command) -> s2replay.demo.Flow
+}
+
+/// to_proto turns an event into the message of the wire format. World and fields must be the ones that came with the event.
+pub fn Event.to_proto(move e: Event, world: s2replay.demo.World, fields: Fields) -> s2replay.pb.event.ReplayEvent {
+    // Every event has the same header.
+    let index = std.num.max(e.entity, 0).to_u32()
+    let out = s2replay.pb.event.ReplayEvent {
+        schema_version: SCHEMA_VERSION, r#type: e.body.kind().name(), tick: e.tick, game_time: e.seconds, entity: e.entity, player_slot: e.player_slot,
+    }
+    let Event { owned_items, body, tick, seconds, .. } = move e
+    out.owned_items = owned_items
+
+    // A sample takes the current values of its entity.
+    match move body {
+        .Damage(m) => out.damage = .Some(m),
+        .Modifier(m) => out.modifier = .Some(m),
+        .Purchase(m) => out.purchase = .Some(m),
+        .EntitySample => out.entity_sample = .Some(sample_message(world, fields, index, tick, seconds)),
+        .DamageSummary(m) => out.damage_summary = .Some(m),
+        .PostMatch(m) => out.post_match = .Some(m),
+        .ControllerSample(m) => out.controller_sample = .Some(m),
+        .KillStreak(m) => out.kill_streak = .Some(m),
+        .StaminaConsumed(m) => out.stamina_consumed = .Some(m),
+        .ImportantAbilityUsed(m) => out.important_ability_used = .Some(m),
+        .AbilityNotify(m) => out.ability_notify = .Some(m),
+        .JumpState(m) => out.jump_state = .Some(m),
+        .AbilityCharges(m) => out.ability_charges = .Some(m),
+        .TrooperSample => out.entity_sample = .Some(sample_message(world, fields, index, tick, seconds)),
+        .ProjectileSample => out.entity_sample = .Some(sample_message(world, fields, index, tick, seconds)),
+        .AbilityCast(m) => out.ability_cast = .Some(m),
+        .Objective(m) => out.objective_event = .Some(m),
+    }
+    out
+}
+
+/// sample_message returns the part of a sample that the wire format has.
+priv fn sample_message(world: s2replay.demo.World, fields: Fields, index: u32, tick: u32, seconds: f64) -> s2replay.pb.event.ReplayEntitySample {
+    let s = fields.sample(world, index)
+    s2replay.pb.event.ReplayEntitySample {
+        tick, game_time: seconds, entity: index.to_i32(), class_id: s.class.to_i32(), class_name: world.classes.at(s.class).name.clone(),
+        health: s.health.value, max_health: s.max_health.value, shield: s.shield.value, max_shield: s.max_shield.value,
+        position_x: s.position.values[0], position_y: s.position.values[1], position_z: s.position.values[2], hero_id: s.hero_id.value, team: s.team.value,
+        has_health: s.health.is_set, has_shield: s.shield.is_set, has_position: s.position.is_whole(), has_hero_id: s.hero_id.is_set, has_team: s.team.is_set,
+        facing_x: s.facing.values[0], facing_y: s.facing.values[1], facing_z: s.facing.values[2], has_facing: s.facing.is_whole(),
+    }
+}

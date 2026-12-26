@@ -1,0 +1,8 @@
+/// s2replay.pb.analysis holds the analysis records and the MatchTimeline that tools downstream read.
+Package {
+    name: "s2replay.pb.analysis"
+    deps: [
+        Dep { name: "proto", source: .Blood, caps: [] }
+    ]
+    caps: []
+}

@@ -1,0 +1,116 @@
+namespace s2replay.analysis.evidence
+
+/// SEGMENT_VERSION is the version of the JSON form of a segment.
+pub const SEGMENT_VERSION: i32 = 1
+
+/// MAX_LISTED bounds the missing rows that a quality names one by one.
+priv const MAX_LISTED: u64 = 64
+
+/// Quality says how much of a range the demo shows.
+@derive(Eq, Show)
+pub struct Quality {
+    /// expected is the number of rows that the range should have.
+    pub expected: u64
+    /// observed is the number of rows that the demo has.
+    pub observed: u64
+    /// lead_in is the number of expected rows before the start.
+    pub lead_in: u64
+    /// facing is the number of rows with all angles.
+    pub facing: u64 = 0
+    /// velocity is the number of rows with a whole velocity.
+    pub velocity: u64 = 0
+    /// has_start says whether every player has a row at the start.
+    pub has_start: bool
+    /// has_end says whether every player has a row at the end.
+    pub has_end: bool
+    /// missing_slots holds the requested players that the demo lacks.
+    pub missing_slots: Vec<i32>
+    /// missing_rows holds the tick and the slot of the first missing rows from the start on.
+    pub missing_rows: Vec<(u32, i32)> = []
+    /// missing is the number of missing rows from the start on.
+    pub missing: u64 = 0
+    /// coalesced is the number of rows that replaced one at the same tick.
+    pub coalesced: u64 = 0
+    /// ambiguous is the number of those that differed from the one before.
+    pub ambiguous: u64 = 0
+    /// ambiguous_slots holds the players whose hero or team changed.
+    pub ambiguous_slots: Vec<i32> = []
+}
+
+/// SegmentEvidence is the motion of the players in a range of ticks, with the source of every value.
+pub struct SegmentEvidence {
+    /// source is the demo.
+    pub source: Source
+    /// correspondence says whether it is the expected one.
+    pub correspondence: Correspondence
+    /// request is the range.
+    pub request: Request
+    /// participants holds the players by slot.
+    pub participants: Vec<Participant>
+    /// rows holds the rows that the demo has, by tick and slot. The JSON form also names the missing ones.
+    pub rows: Vec<Row>
+    /// quality says how much the demo shows.
+    pub quality: Quality
+    /// eligibility says whether the values are fresh enough.
+    pub eligibility: Eligibility
+    /// reasons says why not.
+    pub reasons: Vec<str>
+}
+
+/// measure counts what a range has. Rows must be in order.
+priv fn measure(request: Request, participants: Vec<Participant>, rows: Vec<Row>, missing: Vec<i32>) -> Quality {
+    // Every player should have one row at each tick.
+    let players = participants.len()
+    let (start, end) = (count_at(rows, request.start), count_at(rows, request.end))
+    let q = Quality {
+        expected: (request.end.to_u64() - request.first().to_u64() + 1) * players, observed: rows.len(),
+        lead_in: (request.start - request.first()).to_u64() * players, has_start: players > 0 && start == players, has_end: players > 0 && end == players,
+        missing_slots: missing.clone(),
+    }
+    for p in participants { if p.is_ambiguous { q.ambiguous_slots.push(p.slot) } }
+
+    // Walk both in the same order.
+    let at: u64 = 0
+    while at < rows.len() && rows[at].tick < request.start { at += 1 }
+    q.missing = q.expected - q.lead_in - (rows.len() - at)
+    for tick in request.start.to_u64()..request.end.to_u64() + 1 {
+        if q.missing_rows.len() == std.num.min(q.missing, MAX_LISTED) { break }
+        for p in participants {
+            if at < rows.len() && rows[at].tick.to_u64() == tick && rows[at].slot == p.slot { at += 1 } else if q.missing_rows.len() < MAX_LISTED {
+                q.missing_rows.push((tick.to_u32(), p.slot))
+            }
+        }
+    }
+
+    // A vector counts only when all of it is there.
+    for row in rows {
+        if is_whole(row, row.facing) { q.facing += 1 }
+        if is_whole(row, row.velocity) { q.velocity += 1 }
+    }
+    q
+}
+
+/// count_at returns the number of rows at a tick.
+priv fn count_at(rows: Vec<Row>, tick: u32) -> u64 {
+    let count: u64 = 0
+    for row in rows { if row.tick == tick { count += 1 } }
+    count
+}
+
+/// grade says whether the rows from the start on are complete and fresh.
+priv fn grade(request: Request, status: Match, q: Quality, rows: Vec<Row>) -> (Eligibility, Vec<str>) {
+    // The first problem is the reason.
+    let .Some(max_age) = request.max_age else { return (.NotDeclared, ["freshness requirement not declared"]) }
+    if !(status is .Matched) { return (.Ineligible, ["replay identity correspondence is not matched"]) }
+    if q.ambiguous != 0 || !q.ambiguous_slots.is_empty() { return (.Ineligible, ["ambiguous duplicate source rows"]) }
+    if q.missing != 0 || !q.has_start || !q.has_end { return (.Ineligible, ["requested participant coverage is incomplete"]) }
+
+    // The lead-in may have gaps.
+    for row in rows {
+        if row.tick < request.start { continue }
+        if !is_fresh(row, row.position, max_age) || !is_fresh(row, row.facing, max_age) || !is_fresh(row, row.velocity, max_age) {
+            return (.Ineligible, ["requested row has missing or stale exact fields"])
+        }
+    }
+    (.Eligible, [])
+}

@@ -1,0 +1,291 @@
+namespace s2replay.events
+
+/// ABILITIES_CHANGED is the number of the message AbilitiesChanged.
+priv const ABILITIES_CHANGED: u32 = 309
+
+/// RECENT_DAMAGE_SUMMARY is the number of the message RecentDamageSummary.
+priv const RECENT_DAMAGE_SUMMARY: u32 = 310
+
+/// POST_MATCH_DETAILS is the number of the message PostMatchDetails.
+priv const POST_MATCH_DETAILS: u32 = 316
+
+/// STAMINA_CONSUMED is the number of the message StaminaConsumed.
+priv const STAMINA_CONSUMED: u32 = 337
+
+/// ABILITY_NOTIFY is the number of the message AbilityNotify.
+priv const ABILITY_NOTIFY: u32 = 338
+
+/// BOSS_KILLED is the number of the message BossKilled.
+priv const BOSS_KILLED: u32 = 347
+
+/// BOSS_DAMAGED is the number of the message BossDamaged.
+priv const BOSS_DAMAGED: u32 = 348
+
+/// MID_BOSS_SPAWNED is the number of the message MidBossSpawned.
+priv const MID_BOSS_SPAWNED: u32 = 349
+
+/// REJUV_STATUS is the number of the message RejuvStatus.
+priv const REJUV_STATUS: u32 = 350
+
+/// KILL_STREAK is the number of the message KillStreak.
+priv const KILL_STREAK: u32 = 351
+
+/// ITEM_PURCHASE_NOTIFICATION is the number of the message ItemPurchaseNotification.
+priv const ITEM_PURCHASE_NOTIFICATION: u32 = 360
+
+/// IMPORTANT_ABILITY_USED is the number of the message ImportantAbilityUsed.
+priv const IMPORTANT_ABILITY_USED: u32 = 365
+
+/// DAMAGE is the number of the message Damage.
+priv const DAMAGE: u32 = 300
+
+/// MESSAGE_KINDS holds the messages behind each kind of event. Message 145 is left out on purpose. Its transforms look like
+/// positions of entities, but it is the engine's particle manager, and the number in it counts particles. That number runs far
+/// past the last entity index, and where it meets the index of a hero, the position is that of an effect somewhere else.
+priv const MESSAGE_KINDS: [(Kind, u32); 13] = [
+    (.Purchase, ABILITIES_CHANGED),
+    (.DamageSummary, RECENT_DAMAGE_SUMMARY),
+    (.PostMatch, POST_MATCH_DETAILS),
+    (.StaminaConsumed, STAMINA_CONSUMED),
+    (.AbilityNotify, ABILITY_NOTIFY),
+    (.Objective, BOSS_KILLED),
+    (.Objective, BOSS_DAMAGED),
+    (.Objective, MID_BOSS_SPAWNED),
+    (.Objective, REJUV_STATUS),
+    (.KillStreak, KILL_STREAK),
+    (.Purchase, ITEM_PURCHASE_NOTIFICATION),
+    (.ImportantAbilityUsed, IMPORTANT_ABILITY_USED),
+    (.Damage, DAMAGE),
+]
+
+/// read_message decodes a message into an event. It returns nothing for a message that says nothing.
+priv fn read_message(
+    world: s2replay.demo.World, mut r: Roster, message: s2replay.demo.Message, payload: [u8],
+) -> Option<Event> fails { proto.Error } {
+    // The decoder's default limit is lower than that of a packet.
+    let opts = proto.Options { max_message_bytes: std.num.max(payload.len(), 1) }
+    let (tick, seconds) = (normal_tick(message.tick), world.clock.seconds())
+    match message.kind {
+        DAMAGE => .Some(read_damage(r, tick, seconds, s2replay.pb.citadel.CCitadelUserMessage_Damage.decode(payload, opts)?)),
+        ABILITIES_CHANGED => .Some(read_change(mut r, tick, seconds, s2replay.pb.citadel.CCitadelUserMsg_AbilitiesChanged.decode(payload, opts)?)),
+        ITEM_PURCHASE_NOTIFICATION => .Some(read_notice(mut r, tick, seconds, s2replay.pb.citadel.CCitadelUserMessage_ItemPurchaseNotification.decode(payload, opts)?)),
+        RECENT_DAMAGE_SUMMARY => .Some(read_summary(tick, seconds, s2replay.pb.citadel.CCitadelUserMsg_RecentDamageSummary.decode(payload, opts)?)),
+        POST_MATCH_DETAILS => read_post_match(tick, seconds, s2replay.pb.citadel.CCitadelUserMsg_PostMatchDetails.decode(payload, opts)?)?,
+        KILL_STREAK => .Some(read_streak(r, tick, seconds, s2replay.pb.citadel.CCitadelUserMsg_KillStreak.decode(payload, opts)?)),
+        STAMINA_CONSUMED => .Some(read_stamina(r, tick, seconds, s2replay.pb.citadel.CCitadelUserMsg_StaminaConsumed.decode(payload, opts)?)),
+        ABILITY_NOTIFY => .Some(read_notify(r, tick, seconds, s2replay.pb.citadel.CCitadelUserMessage_AbilityNotify.decode(payload, opts)?)),
+        IMPORTANT_ABILITY_USED => .Some(read_important(world, r, tick, seconds, s2replay.pb.citadel.CCitadelUserMessage_ImportantAbilityUsed.decode(payload, opts)?)),
+        BOSS_KILLED | BOSS_DAMAGED | MID_BOSS_SPAWNED | REJUV_STATUS => .Some(Event { tick, seconds, body: .Objective(read_objective(message.kind, payload, opts)?) }),
+        _ => .None,
+    }
+}
+
+/// read_damage reports one hit. The attacker is the event's entity.
+priv fn read_damage(r: Roster, tick: u32, seconds: f64, m: s2replay.pb.citadel.CCitadelUserMessage_Damage) -> Event {
+    // The items explain the numbers later.
+    let entity = m.entindex_attacker_or_default()
+    let slot = slot_of(r, entity)
+    let origin = vector(m.origin)
+    let direction = vector(m.damage_direction)
+
+    // The server keeps the old whole numbers beside the new fractions.
+    let body = s2replay.pb.event.ReplayDamage {
+        tick, game_time: seconds, damage: m.damage ?? 0, pre_damage: finite(m.pre_damage ?? 0.0), victim_health_new: m.victim_health_new ?? 0,
+        victim_health_max: m.victim_health_max ?? 0, damage_absorbed: finite(m.damage_absorbed ?? 0.0), effectiveness: finite(m.effectiveness ?? 0.0),
+        crit_damage: finite(m.crit_damage ?? 0.0), hits: m.hits ?? 0, attacker: entity, victim: m.entindex_victim_or_default(),
+        inflictor: m.entindex_inflictor_or_default(), ability_entity: m.entindex_ability_or_default(), ability_id: m.ability_id ?? 0,
+        damage_type: m.r#type ?? 0, citadel_damage_type: m.citadel_type ?? 0, attacking_object: m.entindex_attacking_object_or_default(),
+        victim_shield_new: m.victim_shield_new ?? 0, victim_shield_max: m.victim_shield_max ?? 0, health_lost: m.health_lost ?? 0,
+        hitgroup_id: m.hitgroup_id ?? 0, is_secondary_stat: m.is_secondary_stat ?? false, origin_x: origin[0], origin_y: origin[1], origin_z: origin[2],
+        damage_direction_x: direction[0], damage_direction_y: direction[1], damage_direction_z: direction[2], server_tick: m.server_tick ?? 0,
+        flags: m.flags ?? 0, attacker_class: m.attacker_class ?? 0, victim_class: m.victim_class ?? 0,
+        pre_damage_deprecated: m.pre_damage_deprecated ?? 0, damage_absorbed_deprecated: m.damage_absorbed_deprecated ?? 0,
+    }
+    Event { tick, seconds, entity, player_slot: slot, owned_items: if slot == NO_SLOT { [] } else { items_of(r, slot) }, body: .Damage(body) }
+}
+
+/// vector returns the finite parts of a vector.
+priv fn vector(v: Option<s2replay.pb.engine.CMsgVector>) -> [f32; 3] {
+    if v is .Some(at) { [finite(at.x ?? 0.0), finite(at.y ?? 0.0), finite(at.z ?? 0.0)] } else { [0.0; 3] }
+}
+
+/// read_change reports a change of what a player owns, and keeps the items up to date.
+priv fn read_change(mut r: Roster, tick: u32, seconds: f64, m: s2replay.pb.citadel.CCitadelUserMsg_AbilitiesChanged) -> Event {
+    // Only three changes concern the set of items.
+    let slot = m.purchaser_player_slot_or_default()
+    let ability_id = m.ability_id ?? 0
+    let (change, takes, drops) = match m.change_or_default() {
+        .EPurchased => ("EPurchased", true, false),
+        .EInvalid => ("EInvalid", false, false),
+        .EUpgraded => ("EUpgraded", false, false),
+        .ESold => ("ESold", false, true),
+        .ESwappedActivatedAbility => ("ESwappedActivatedAbility", true, false),
+        .EFailure => ("EFailure", false, false),
+        .Unknown(number) => ("$number", false, false),
+    }
+    if slot >= 0 && ability_id != 0 {
+        if takes { take_item(mut r, slot, ability_id) }
+        if drops { drop_item(mut r, slot, ability_id) }
+    }
+
+    // The message names a player without a user.
+    let body = s2replay.pb.event.ReplayPurchase { tick, game_time: seconds, player_slot: slot, user_id: -1, ability_id, change, source: "abilities_changed" }
+    Event { tick, seconds, player_slot: slot, owned_items: items_of(r, slot), body: .Purchase(body) }
+}
+
+/// read_notice reports the game's message to everyone about a trade, and keeps the items up to date.
+priv fn read_notice(mut r: Roster, tick: u32, seconds: f64, m: s2replay.pb.citadel.CCitadelUserMessage_ItemPurchaseNotification) -> Event {
+    // The same trade usually arrives as a change of abilities too.
+    let slot = m.userid_or_default()
+    let ability_id = m.ability_id ?? 0
+    let sell = m.sell ?? false
+    if slot >= 0 && ability_id != 0 {
+        if sell { drop_item(mut r, slot, ability_id) } else { take_item(mut r, slot, ability_id) }
+    }
+
+    // The user is the player.
+    let body = s2replay.pb.event.ReplayPurchase {
+        tick, game_time: seconds, player_slot: slot, user_id: slot, ability_id, change: "notification", sell, quickbuy: m.quickbuy ?? false,
+        source: "item_purchase_notification",
+    }
+    Event { tick, seconds, player_slot: slot, owned_items: items_of(r, slot), body: .Purchase(body) }
+}
+
+/// read_summary reports the game's own summary of recent damage.
+priv fn read_summary(tick: u32, seconds: f64, m: s2replay.pb.citadel.CCitadelUserMsg_RecentDamageSummary) -> Event {
+    // Copy the header.
+    let slot = m.player_slot_or_default()
+    let body = s2replay.pb.event.ReplayDamageSummary {
+        tick, game_time: seconds, player_slot: slot, total_damage: m.total_damage ?? 0, lost_gold: m.lost_gold ?? 0, start_time: m.start_time ?? 0.0,
+        end_time: m.end_time ?? 0.0,
+    }
+
+    // Copy the two lists.
+    for d in m.damage_records {
+        body.damage_records.push(s2replay.pb.event.ReplayDamageSummaryRecord {
+            damage: d.damage ?? 0, hits: d.hits ?? 0, damage_type: d.damage_type ?? 0, hero_id: d.hero_id ?? 0, ability_id: d.ability_id ?? 0,
+            attacker_class: d.attacker_class ?? 0, damage_absorbed: d.damage_absorbed ?? 0.0, is_killing_blow: d.is_killing_blow ?? false,
+            victim_hero_id: d.victim_hero_id ?? 0, pre_damage: d.pre_damage ?? 0.0, crit_damage: d.crit_damage ?? 0.0,
+        })
+    }
+    for d in m.modifier_records {
+        body.modifier_records.push(s2replay.pb.event.ReplayDamageSummaryModifierRecord {
+            ability_id: d.ability_id ?? 0, modifier_type_id: d.modifier_type_id ?? 0, entindex_caster: d.entindex_caster_or_default(),
+            start_time: d.start_time ?? 0.0, end_time: d.end_time ?? 0.0, debuff: d.debuff ?? false,
+        })
+    }
+    Event { tick, seconds, player_slot: slot, body: .DamageSummary(body) }
+}
+
+/// read_streak reports a kill streak.
+priv fn read_streak(r: Roster, tick: u32, seconds: f64, m: s2replay.pb.citadel.CCitadelUserMsg_KillStreak) -> Event {
+    let pawn = m.player_pawn_or_default()
+    let entity = s2replay.demo.entity.handle_index(pawn).to_i32()
+    let body = s2replay.pb.event.ReplayKillStreak {
+        tick, game_time: seconds, player_pawn: pawn, num_kills: m.num_kills ?? 0, is_first_blood: m.is_first_blood ?? false,
+        streak_ended: m.streak_ended ?? false, duration: m.duration_or_default(),
+    }
+    Event { tick, seconds, entity, player_slot: slot_of(r, entity), body: .KillStreak(body) }
+}
+
+/// index_from returns the entity index in a number that can also be a handle, or minus one when it is absent.
+priv fn index_from(number: Option<i32>) -> i32 {
+    let value = number ?? -1
+    if value < 0 { -1 } else { s2replay.demo.entity.handle_index(value.to_u32()).to_i32() }
+}
+
+/// read_stamina reports stamina that a hero spends or loses. A number that is not finite counts as absent.
+priv fn read_stamina(r: Roster, tick: u32, seconds: f64, m: s2replay.pb.citadel.CCitadelUserMsg_StaminaConsumed) -> Event {
+    let entity = index_from(m.entindex_target)
+    let (before, after, most, at) = (measured(m.stamina_before), measured(m.stamina_after), measured(m.stamina_max), measured(m.gametime))
+    let body = s2replay.pb.event.ReplayStaminaConsumed {
+        tick, game_time: seconds, entindex_target: entity, stamina_before: before ?? 0.0, stamina_after: after ?? 0.0, drained: m.drained ?? false,
+        stamina_max: most ?? 0.0, message_game_time: at ?? 0.0, has_entindex_target: m.entindex_target is .Some(_), has_stamina_before: before is .Some(_),
+        has_stamina_after: after is .Some(_), has_drained: m.drained is .Some(_), has_stamina_max: most is .Some(_), has_message_game_time: at is .Some(_),
+    }
+    Event { tick, seconds, entity, player_slot: slot_of(r, entity), body: .StaminaConsumed(body) }
+}
+
+/// measured returns a number that is present and finite.
+priv fn measured(value: Option<f32>) -> Option<f32> {
+    let number = value?
+    if number.is_finite() { .Some(number) } else { .None }
+}
+
+/// read_notify reports an ability that touches a target. The attacker is the event's entity.
+priv fn read_notify(r: Roster, tick: u32, seconds: f64, m: s2replay.pb.citadel.CCitadelUserMessage_AbilityNotify) -> Event {
+    let entity = index_from(m.entindex_attacker)
+    let body = s2replay.pb.event.ReplayAbilityNotify {
+        tick, game_time: seconds, entindex_victim: index_from(m.entindex_victim), entindex_attacker: entity, ability_id: m.ability_id ?? 0,
+        status_impact: m.status_impact ?? 0, has_entindex_victim: m.entindex_victim is .Some(_), has_entindex_attacker: m.entindex_attacker is .Some(_),
+        has_ability_id: m.ability_id is .Some(_), has_status_impact: m.status_impact is .Some(_),
+    }
+    Event { tick, seconds, entity, player_slot: slot_of(r, entity), body: .AbilityNotify(body) }
+}
+
+/// read_important reports an ability use that the game announces. Only the hero that the handle names counts, not a later
+/// entity at its index.
+priv fn read_important(
+    world: s2replay.demo.World, r: Roster, tick: u32, seconds: f64, m: s2replay.pb.citadel.CCitadelUserMessage_ImportantAbilityUsed,
+) -> Event {
+    let player = m.player_or_default()
+    let entity: i32 = if active_index(world, player) is .Some(index) { index.to_i32() } else { -1 }
+    let body = s2replay.pb.event.ReplayImportantAbilityUsed {
+        tick, game_time: seconds, player, caster: m.caster_or_default(), ability_name: (m.ability_name ?? "").clone(), has_player: m.player is .Some(_),
+        has_caster: m.caster is .Some(_), has_ability_name: m.ability_name is .Some(_),
+    }
+    Event { tick, seconds, entity, player_slot: slot_of(r, entity), body: .ImportantAbilityUsed(body) }
+}
+
+/// read_objective reports what happens to a boss or the Rejuvenator. A number that the message lacks is minus one.
+priv fn read_objective(kind: u32, payload: [u8], opts: proto.Options) -> s2replay.pb.event.ReplayObjective fails { proto.Error } {
+    match kind {
+        BOSS_KILLED => {
+            let m = s2replay.pb.citadel.CCitadelUserMsg_BossKilled.decode(payload, opts)?
+            s2replay.pb.event.ReplayObjective {
+                kind: "boss_killed", objective_team: m.objective_team ?? 0, objective_id: m.objective_mask_change ?? 0, entity_type: m.entity_killed_class ?? 0,
+                bosses_remaining: m.bosses_remaining ?? 0, game_time_f: m.gametime ?? 0.0,
+            }
+        },
+        BOSS_DAMAGED => {
+            let m = s2replay.pb.citadel.CCitadelUserMsg_BossDamaged.decode(payload, opts)?
+            s2replay.pb.event.ReplayObjective {
+                kind: "boss_damaged", objective_team: m.objective_team ?? 0, objective_id: m.objective_id ?? 0, entity_type: -1, bosses_remaining: -1,
+            }
+        },
+        REJUV_STATUS => {
+            let m = s2replay.pb.citadel.CCitadelUserMsg_RejuvStatus.decode(payload, opts)?
+            s2replay.pb.event.ReplayObjective {
+                kind: "rejuv_status", objective_team: m.killing_team ?? 0, objective_id: m.event_type ?? 0, entity_type: m.user_team ?? 0, bosses_remaining: -1,
+            }
+        },
+        _ => s2replay.pb.event.ReplayObjective { kind: "mid_boss_spawned", objective_team: -1, objective_id: -1, entity_type: -1, bosses_remaining: -1 },
+    }
+}
+
+/// read_modifier reports a change of the modifier at an index.
+priv fn read_modifier(world: s2replay.demo.World, r: Roster, index: u32, change: s2replay.demo.ModifierChange) -> Option<Event> {
+    // The entity that carries the modifier is the event's entity.
+    let m = world.modifiers.at(index)?
+    let (tick, seconds) = (world.clock.tick, world.clock.seconds())
+    let parent = m.parent_or_default()
+    let entity = s2replay.demo.entity.handle_index(parent).to_i32()
+    let transition = match change {
+        .Added => "add",
+        .Refreshed => "refresh",
+        .Removed => "remove",
+    }
+
+    // The payload keeps the fields that have no name here.
+    let (applied, duration) = (measured(m.last_applied_time), measured(m.duration))
+    let body = s2replay.pb.event.ReplayModifier {
+        tick, game_time: seconds, transition, table_index: index.to_i32(), parent, serial_number: m.serial_number ?? 0,
+        modifier_subclass: m.modifier_subclass ?? 0, stack_count: m.stack_count ?? 0, max_stack_count: m.max_stack_count ?? 0,
+        last_applied_time: applied ?? 0.0, duration: if m.duration is .None { m.duration_or_default() } else { duration ?? 0.0 }, caster: m.caster_or_default(),
+        ability: m.ability_or_default(), aura_provider_serial_number: m.aura_provider_serial_number ?? 0,
+        aura_provider_ehandle: m.aura_provider_ehandle_or_default(), ability_subclass: m.ability_subclass ?? 0, in_aura_range: m.in_aura_range ?? false,
+        matched_prior: !(change is .Added), has_serial_number: m.serial_number is .Some(_), has_last_applied_time: applied is .Some(_),
+        has_duration: duration is .Some(_), payload_proto: s2replay.pb.citadel.CModifierTableEntry.encode(m),
+    }
+    .Some(Event { tick, seconds, entity, player_slot: slot_of(r, entity), body: .Modifier(body) })
+}

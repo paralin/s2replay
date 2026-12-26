@@ -1,0 +1,96 @@
+namespace s2replay.analysis
+
+/// add_purchase starts a new interval when the items of a player differ from before.
+priv fn add_purchase(mut a: Analyzer, event: s2replay.events.Event) {
+    // Nobody owns the items of a message without a player.
+    if event.player_slot < 0 {
+        a.summary.missing_player_slot_events += 1
+        return
+    }
+    let next = s2replay.pb.analysis.AnalysisInventory {
+        player_slot: event.player_slot, start_tick: event.tick, end_tick: event.tick, start_time: event.seconds, end_time: event.seconds,
+        owned_items: event.owned_items.clone(),
+    }
+
+    // The new interval begins where the old one ends.
+    let at: u64 = 0
+    while at < a.inventories.len() && a.inventories[at].player_slot != event.player_slot { at += 1 }
+    if at == a.inventories.len() {
+        a.inventories.push(next)
+    } else {
+        if a.inventories[at].owned_items == event.owned_items { return }
+        let old = std.mem.replace(mut a.inventories[at], next)
+        old.end_tick = event.tick
+        old.end_time = event.seconds
+        a.records.push(record(.Inventory(old)))
+    }
+    a.summary.inventory_transitions += 1
+}
+
+/// add_modifier follows one modifier from its start to its end.
+priv fn add_modifier(mut a: Analyzer, event: s2replay.events.Event, m: s2replay.pb.event.ReplayModifier) {
+    // The table has as many indexes as it ever had modifiers at once.
+    let index = m.table_index.to_u64()
+    a.modifiers.reserve((index + 1).saturating_sub(a.modifiers.len()))
+    while a.modifiers.len() <= index { a.modifiers.push(.None) }
+    let now = interval_of(event, m)
+    let old = std.mem.replace(mut a.modifiers[index], .None)
+    match m.transition {
+        "add" => {
+            // Another modifier took the index of one whose end the demo does not show.
+            a.modifiers[index] = old
+            abandon(mut a, index)
+            a.modifiers[index] = .Some(now)
+            a.summary.modifier_adds += 1
+        },
+        "refresh" => {
+            // The demo can start in the middle of a modifier.
+            a.summary.modifier_refreshes += 1
+            if move old is .Some(before) {
+                now.refreshes = before.refreshes + 1
+                begin_like(mut now, before)
+            } else {
+                a.summary.unmatched_modifier_refreshes += 1
+            }
+            a.modifiers[index] = .Some(now)
+        },
+        _ => {
+            a.summary.modifier_removes += 1
+            if move old is .Some(before) {
+                now.refreshes = before.refreshes
+                begin_like(mut now, before)
+                a.records.push(record(.Modifier(now)))
+            } else {
+                a.summary.unmatched_modifier_removes += 1
+            }
+        },
+    }
+}
+
+/// begin_like gives an interval the start of the one that it continues. A refresh does not move the end.
+priv fn begin_like(mut now: s2replay.pb.analysis.AnalysisModifier, before: s2replay.pb.analysis.AnalysisModifier) {
+    now.start_tick = before.start_tick
+    now.start_time = before.start_time
+}
+
+/// abandon closes the interval at an index without an end, if there is one.
+priv fn abandon(mut a: Analyzer, index: u64) {
+    if move std.mem.replace(mut a.modifiers[index], .None) is .Some(open) {
+        open.end_tick = a.last.tick
+        open.end_time = a.last.seconds
+        open.open = true
+        a.records.push(record(.Modifier(open)))
+        a.summary.open_modifier_intervals += 1
+    }
+}
+
+/// interval_of returns an interval that starts and ends with an event.
+priv fn interval_of(event: s2replay.events.Event, m: s2replay.pb.event.ReplayModifier) -> s2replay.pb.analysis.AnalysisModifier {
+    s2replay.pb.analysis.AnalysisModifier {
+        start_tick: event.tick, end_tick: event.tick, start_time: event.seconds, end_time: event.seconds, last_observed_tick: event.tick,
+        table_index: m.table_index, entity_id: event.entity, player_slot: event.player_slot, parent: m.parent, modifier_subclass: m.modifier_subclass,
+        source_id: m.ability_subclass, ability: m.ability, caster: m.caster, stack_count: m.stack_count,
+        serial_number: if m.has_serial_number { .Some(m.serial_number) } else { .None }, duration: if m.has_duration { .Some(m.duration) } else { .None },
+        last_applied_time: if m.has_last_applied_time { .Some(m.last_applied_time) } else { .None }, payload_proto: m.payload_proto.clone(),
+    }
+}

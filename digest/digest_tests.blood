@@ -1,0 +1,29 @@
+namespace s2replay.digest
+
+/// digest_of returns the digest of a text that comes in pieces of one size.
+priv fn digest_of(text: str, piece: u64) -> str {
+    let bytes = std.bytes.of_str(text)
+    let s = Sha256.new()
+    let at: u64 = 0
+    while at < bytes.len() {
+        let end = std.num.min(at + piece, bytes.len())
+        s.push(bytes[at..end])
+        at = end
+    }
+    s.finish()
+}
+
+test "a digest matches the published examples" {
+    assert digest_of("", 1) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    assert digest_of("abc", 1) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    let two_blocks = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"
+    assert digest_of(two_blocks, 56) == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+}
+
+test "the size of the pieces does not change a digest" {
+    let text = ""
+    for _ in 0..1000 { text.push("a") }
+    let whole = digest_of(text, 1000)
+    assert whole == "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3"
+    for piece in [1u64, 3, 63, 64, 65, 127, 128, 200] { assert digest_of(text, piece) == whole }
+}

@@ -1,0 +1,151 @@
+namespace s2replay.demo.table
+
+/// MAX_ENTRIES is the number of entries that the largest table holds, and the most that one message can change.
+pub const MAX_ENTRIES: u64 = 1u64 << 20
+
+/// MAX_KEY_BYTES is the length of the longest key.
+priv const MAX_KEY_BYTES: u64 = 1024
+
+/// MAX_VALUE_BYTES is the length of the longest value on the wire, which is the largest number of 17 bits.
+priv const MAX_VALUE_BYTES: u64 = (1u64 << 17) - 1
+
+/// MAX_UNPACKED_BYTES is the length of the longest value after decompression.
+priv const MAX_UNPACKED_BYTES: u64 = 1u64 << 20
+
+/// HISTORY is the number of earlier keys that a key can start from.
+priv const HISTORY: u64 = 32
+
+/// Entry is one changed entry. Its key and value are in the Entries that read it, until the next one.
+@derive(Copy, Eq, Show)
+pub struct Entry {
+    /// index is the place of the entry in its table.
+    pub index: u32
+    /// has_key says whether the entry changes its key.
+    pub has_key: bool = false
+    /// has_value says whether the entry changes its value.
+    pub has_value: bool = false
+}
+
+/// Entries reads the changed entries of a message one by one, and reuses its memory for every message.
+pub struct Entries {
+    /// format is the format of the table being read.
+    priv format: Format = Format {}
+    /// r reads the message.
+    priv r: s2replay.wire.Reader
+    /// left is the number of entries to read.
+    priv left: u64 = 0
+    /// next is the index behind the last entry's.
+    priv next: u64 = 0
+    /// keys holds every key of the message, one behind the other, for the keys that start like them.
+    priv keys: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// ends holds the end of each key in keys.
+    priv ends: Vec<u64> = []
+    /// value is the last value.
+    priv value: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// unpacked is the last value when it was compressed.
+    priv unpacked: Vec<u8> = []
+    /// is_unpacked says whether the last value was compressed.
+    priv is_unpacked: bool = false
+}
+
+/// new returns a reader without entries.
+pub fn Entries.new() -> Entries {
+    Entries { r: s2replay.wire.Reader.new([]) }
+}
+
+/// start begins a message with a number of entries.
+pub fn Entries.start(mut e: Entries, format: Format, count: i32, data: [u8]) fails { Error } {
+    // Every entry takes at least three bits.
+    if count < 0 || count.to_u64() > MAX_ENTRIES || count.to_u64() > data.len() * 8 { fail .BadCount }
+    if format.is_fixed && format.size_bits.to_u64() > MAX_VALUE_BYTES * 8 { fail .TooLarge }
+
+    // Keys start only from keys of the same message.
+    e.format = format
+    e.r = s2replay.wire.Reader.new(data)
+    e.left = count.to_u64()
+    e.next = 0
+    e.keys.clear()
+    e.ends.clear()
+}
+
+/// key returns the key of the last entry that had one.
+pub fn Entries.key(e: Entries) -> [u8] {
+    let last = e.ends.len()
+    if last == 0 { return e.keys.view_range(0, 0) }
+    e.keys.view_range(start_of(e, last - 1), e.ends[last - 1])
+}
+
+/// value returns the value of the last entry that had one.
+pub fn Entries.value(e: Entries) -> [u8] {
+    if e.is_unpacked { e.unpacked[0..e.unpacked.len()] } else { e.value.view_of() }
+}
+
+/// next reads the next entry, or nothing at the end. Data is the message that start got.
+pub fn Entries.next(mut e: Entries, data: [u8]) -> Option<Entry> fails { s2replay.wire.Error, Error } {
+    // The message says how many entries it has.
+    if e.left == 0 { return .None }
+    e.left -= 1
+
+    // An entry follows the one before, or leaves a gap of at least one.
+    let index = e.next
+    if !e.r.bool(data)? { index += e.r.uvarint32(data)?.to_u64() + 1 }
+    if index >= MAX_ENTRIES { fail .BadIndex }
+    e.next = index + 1
+
+    // The key and the value can each be left out.
+    let entry = Entry { index: index.to_u32() }
+    if e.r.bool(data)? {
+        read_key(mut e, data)?
+        entry.has_key = true
+    }
+    if e.r.bool(data)? {
+        read_value(mut e, data)?
+        entry.has_value = true
+    }
+    .Some(entry)
+}
+
+/// start_of returns the place of a key in keys.
+priv fn start_of(e: Entries, at: u64) -> u64 {
+    if at == 0 { 0 } else { e.ends[at - 1] }
+}
+
+/// read_key reads a key, which can begin with the first bytes of an earlier one.
+priv fn read_key(mut e: Entries, data: [u8]) fails { s2replay.wire.Error } {
+    // The history holds the last keys, the oldest first.
+    let from = e.keys.len()
+    if e.r.bool(data)? {
+        let place = e.r.bits(data, 5)?.to_u64()
+        let size = e.r.bits(data, 5)?.to_u64()
+        let count = std.num.min(e.ends.len(), HISTORY)
+        if place < count {
+            let at = e.ends.len() - count + place
+            let start = start_of(e, at)
+            let length = std.num.min(size, e.ends[at] - start)
+            for i in start..start + length { e.keys.push_byte(e.keys.byte(i)) }
+        }
+    }
+
+    // The rest of the key follows.
+    e.r.text_into(data, MAX_KEY_BYTES - (e.keys.len() - from), mut e.keys)?
+    e.ends.push(e.keys.len())
+}
+
+/// read_value reads a value and unpacks it.
+priv fn read_value(mut e: Entries, data: [u8]) fails { s2replay.wire.Error, Error } {
+    // A table without a fixed size gives the size of each value.
+    let bits = e.format.size_bits.to_u64()
+    let is_packed = false
+    if !e.format.is_fixed {
+        if e.format.flags & 1 != 0 { is_packed = e.r.bool(data)? }
+        let size = if e.format.is_varint { e.r.ubitvar(data)? } else { e.r.bits(data, 17)? }
+        if size.to_u64() > MAX_VALUE_BYTES { fail .TooLarge }
+        bits = size.to_u64() * 8
+    }
+
+    // Unpack into a second buffer, since the first holds the block.
+    e.value.clear()
+    e.r.copy_into(data, bits, mut e.value)?
+    e.is_unpacked = is_packed
+    if is_packed { s2replay.wire.unpack(e.value.view_of(), MAX_UNPACKED_BYTES, mut e.unpacked)? }
+}

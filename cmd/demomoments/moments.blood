@@ -1,0 +1,223 @@
+namespace demomoments
+
+/// CHAT is the message with a line of chat.
+priv const CHAT: u32 = 314
+
+/// HERO_KILLED is the message about the death of a hero.
+priv const HERO_KILLED: u32 = 319
+
+/// KILL_STREAK is the message about a streak of kills.
+priv const KILL_STREAK: u32 = 351
+
+/// PLAYER_RESPAWNED is the message about the return of a hero.
+priv const PLAYER_RESPAWNED: u32 = 353
+
+/// FIRE_BULLETS is the event of a shot.
+priv const FIRE_BULLETS: u32 = 450
+
+/// PARRY_PART is in the class name of every parry ability.
+priv const PARRY_PART: str = "MeleeParry"
+
+/// PAWN_CLASS starts the class name of every hero that a player controls.
+priv const PAWN_CLASS: str = "CCitadelPlayerPawn"
+
+/// STATE_FIELD is the state of the match in the game rules.
+priv const STATE_FIELD: str = "m_pGameRules.m_eGameState"
+
+/// CAUGHT_FIELD is the server time until which a parry counts as caught. It moves forward with each catch.
+priv const CAUGHT_FIELD: str = "m_flParrySuccessEndTime"
+
+/// Moments is a consumer that writes a line for each moment. Use it with moments_mask.
+priv struct Moments {
+    /// name is the name of the demo.
+    priv name: str
+    /// lines holds the lines of the messages.
+    priv lines: s2replay.json.Writer = s2replay.json.Writer.new(.Html)
+    /// later holds the lines about states and parries, which come behind all the others.
+    priv later: s2replay.json.Writer = s2replay.json.Writer.new(.Html)
+    /// last_tick is the highest tick of a packet.
+    priv last_tick: u32 = 0
+    /// malformed is the number of messages that could not be read.
+    priv malformed: u64 = 0
+    /// fields finds the values of heroes.
+    priv fields: s2replay.events.Fields = s2replay.events.Fields.new()
+    /// rules is the index of the game rules, once they changed in the current command.
+    priv rules: Option<u32> = .None
+    /// state is the last state of the match.
+    priv state: Option<i32> = .None
+    /// caught holds the last end of a catch for each parry ability, by its index.
+    priv caught: Map<u32, f32> = Map.new()
+    /// catches holds the abilities that caught a swing in the current command.
+    priv catches: Vec<u32> = []
+}
+
+/// moments_of returns a consumer for a demo with a name.
+priv fn moments_of(name: str) -> Moments { Moments { name: name.clone() } }
+
+/// moments_mask returns the parts of a demo that moments come from.
+priv fn moments_mask() -> s2replay.demo.ConsumerMask {
+    let mask = s2replay.demo.ConsumerMask { classes: [s2replay.events.RULES_CLASS], class_prefixes: [PAWN_CLASS], class_parts: [PARRY_PART] }
+    for kind in [CHAT, HERO_KILLED, KILL_STREAK, PLAYER_RESPAWNED, FIRE_BULLETS] { mask.messages.add(kind) }
+    mask
+}
+
+/// start begins a line.
+priv fn start(mut w: s2replay.json.Writer, demo: str, tick: u32, kind: str) {
+    w.open()
+    w.text("demo", demo)
+    w.members([("tick", .Unsigned(tick.to_u64()))])
+    w.text("kind", kind)
+}
+
+/// number writes a member unless it is zero.
+priv fn number(mut w: s2replay.json.Writer, name: str, value: i32) {
+    if value == 0 { return }
+    w.key(name)
+    w.i64(value.to_i64())
+}
+
+/// end finishes a line.
+priv fn end(mut w: s2replay.json.Writer) {
+    w.close()
+    w.end_line()
+}
+
+/// write_end writes the line about the end of the demo.
+priv fn write_end(mut m: Moments) {
+    start(mut m.lines, m.name, m.last_tick, "end")
+    end(mut m.lines)
+}
+
+impl s2replay.demo.Consumer for Moments {
+    /// on_message writes the line of a message.
+    fn on_message(mut m: Moments, world: s2replay.demo.World, message: s2replay.demo.Message, payload: [u8]) {
+        // The signon only repeats old messages. A malformed message is no moment, but it counts.
+        if message.tick == s2replay.demo.PRE_GAME_TICK { return }
+        if (try write_message(mut m, message, payload)).is_err() { m.malformed += 1 }
+    }
+
+    /// on_entity notes what the end of the command must look at.
+    fn on_entity(mut m: Moments, world: s2replay.demo.World, index: u32, change: s2replay.demo.entity.Change) {
+        // An index can pass to another entity.
+        if change is .Deleted { let _ = m.caught.remove(index) }
+        if change is .Left | .Deleted { return }
+        let class = world.entities.at(index).class
+        if !world.classes.at(class).is_wanted { return }
+        let name: view str = world.classes.at(class).name
+        if name == s2replay.events.RULES_CLASS { m.rules = .Some(index) }
+        if !name.contains(PARRY_PART) { return }
+
+        // A new ability brings the end of its last catch with it.
+        let .Some(slot) = world.classes.slot(world.schema, class, CAUGHT_FIELD) else { return }
+        let until = world.entities.at(index).f32(slot) ?? 0.0
+        let before = m.caught.lookup(index)
+        if before is .Some(old) && until > old { m.catches.push(index) }
+        m.caught.insert(index, until)
+    }
+
+    /// on_modifier is never called, because the mask asks for no modifiers.
+    fn on_modifier(mut m: Moments, world: s2replay.demo.World, index: u32, change: s2replay.demo.ModifierChange) {}
+
+    /// on_command writes the lines about the state and the parries, now that every entity has the values of the tick.
+    fn on_command(mut m: Moments, world: s2replay.demo.World, command: s2replay.demo.Command, payload: [u8]) -> s2replay.demo.Flow {
+        // The classes can change only before the match.
+        let is_early = command.tick == s2replay.demo.PRE_GAME_TICK
+        if is_early { m.fields.forget() }
+        if !is_early && command.kind == s2replay.demo.DEM_PACKET { m.last_tick = std.num.max(m.last_tick, command.tick) }
+        let tick = if is_early { 0 } else { command.tick }
+        if m.rules is .Some(rules) { write_state(mut m, world, rules, tick) }
+        m.rules = .None
+        for ability in std.mem.replace(mut m.catches, []) { write_parry(mut m, world, ability, tick) }
+        .Continue
+    }
+}
+
+/// write_message writes the line of a message.
+priv fn write_message(mut m: Moments, message: s2replay.demo.Message, payload: [u8]) fails { proto.Error } {
+    // Read the message before the line begins, so that a malformed one leaves none.
+    match message.kind {
+        CHAT => {
+            let chat = s2replay.pb.citadel.CCitadelUserMsg_ChatMsg.decode(payload, proto.Options {})?
+            start(mut m.lines, m.name, message.tick, "chat")
+            number(mut m.lines, "slot", chat.player_slot ?? -1)
+            if chat.text is .Some(text) && text != "" { m.lines.text("text", text) }
+            if chat.all_chat ?? false { m.lines.members([("all_chat", .Flag(true))]) }
+        },
+        HERO_KILLED => {
+            let kill = s2replay.pb.citadel.CCitadelUserMsg_HeroKilled.decode(payload, proto.Options {})?
+            start(mut m.lines, m.name, message.tick, "kill")
+            number(mut m.lines, "victim", kill.entindex_victim ?? -1)
+            number(mut m.lines, "attacker", kill.entindex_attacker ?? -1)
+            number(mut m.lines, "team", kill.victim_team_number ?? 0)
+        },
+        KILL_STREAK => {
+            let streak = s2replay.pb.citadel.CCitadelUserMsg_KillStreak.decode(payload, proto.Options {})?
+            start(mut m.lines, m.name, message.tick, "streak")
+            number(mut m.lines, "kills", streak.num_kills ?? 0)
+            m.lines.members([("shooter", .Unsigned((streak.player_pawn ?? 0xff_ffff).to_u64()))])
+        },
+        FIRE_BULLETS => {
+            let shot = s2replay.pb.citadel.CMsgFireBullets.decode(payload, proto.Options {})?
+            start(mut m.lines, m.name, message.tick, "shot")
+            number(mut m.lines, "shooter", shot.shooter_entity ?? -1)
+        },
+        _ => start(mut m.lines, m.name, message.tick, "respawn"),
+    }
+    end(mut m.lines)
+}
+
+/// write_state writes a line when the state of the match is a new one.
+priv fn write_state(mut m: Moments, world: s2replay.demo.World, rules: u32, tick: u32) {
+    // The rules can be gone, or lack the field.
+    if !world.entities.has(rules) { return }
+    let e: view s2replay.demo.entity.Entity = world.entities.at(rules)
+    let .Some(slot) = world.classes.slot(world.schema, e.class, STATE_FIELD) else { return }
+    let .Some(state) = e.i32(slot) else { return }
+
+    // Only a new state is a moment.
+    if m.state == .Some(state) { return }
+    m.state = .Some(state)
+    start(mut m.later, m.name, tick, "state")
+    number(mut m.later, "state", state)
+    end(mut m.later)
+}
+
+/// write_parry writes the line of a parry that caught a swing. A demo does not say whose swing it was, so the line names the nearest
+/// hero of another team.
+priv fn write_parry(mut m: Moments, world: s2replay.demo.World, ability: u32, tick: u32) {
+    // The ability belongs to the hero that parried.
+    if !world.entities.has(ability) { return }
+    m.fields.learn(world, world.entities.at(ability).class)
+    let parrier = m.fields.owner(world, ability) ?? 0
+    start(mut m.later, m.name, tick, "parry")
+    number(mut m.later, "parrier", parrier.to_i32())
+
+    // A hero without a position is not near anything.
+    let near: Option<(u32, f32)> = .None
+    if place_of(mut m, world, parrier) is .Some((team, from)) {
+        for index in 0..world.entities.len().to_u32() {
+            if index == parrier { continue }
+            let .Some((other, at)) = place_of(mut m, world, index) else { continue }
+            if other == team { continue }
+            let (dx, dy, dz) = (at.x - from.x, at.y - from.y, at.z - from.z)
+            let distance = (dx * dx + dy * dy + dz * dz).sqrt()
+            if near is .Some((_, best)) && best <= distance { continue }
+            near = .Some((index, distance))
+        }
+    }
+    let (index, distance): (i32, f32) = if near is .Some((index, best)) { (index.to_i32(), best) } else { (-1, 0.0) }
+    number(mut m.later, "near", index)
+    if distance != 0.0 { m.later.members([("dist", .Float(distance))]) }
+    end(mut m.later)
+}
+
+/// place_of returns the team and the position of a hero, or nothing for another entity.
+priv fn place_of(mut m: Moments, world: s2replay.demo.World, index: u32) -> Option<(i32, s2replay.wire.Vec3)> {
+    // Only a hero of a player counts.
+    if !world.entities.has(index) { return .None }
+    let class = world.entities.at(index).class
+    if !world.classes.at(class).name.starts_with(PAWN_CLASS) { return .None }
+    m.fields.learn(world, class)
+    let at = m.fields.position(world, index)?
+    .Some((m.fields.team(world, index), at))
+}

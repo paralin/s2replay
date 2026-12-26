@@ -1,0 +1,40 @@
+namespace s2replay.clip
+
+/// Fingerprint identifies the send tables and the classes of a demo. Demos fit together only when both digests are the same.
+///
+/// Push the bytes of the demo from the first on until push says Stop. The commands after the signon do not matter.
+pub struct Fingerprint {
+    /// commands cuts the demo into commands.
+    priv commands: s2replay.demo.Commands = s2replay.demo.Commands.new()
+    /// send_tables is the digest of the send tables, with zeros for a demo without any.
+    pub send_tables: str = NO_DIGEST
+    /// classes is the digest of the list of classes, with zeros for a demo without one.
+    pub classes: str = NO_DIGEST
+}
+
+/// NO_DIGEST stands for a command that is missing.
+priv const NO_DIGEST: str = "0000000000000000000000000000000000000000000000000000000000000000"
+
+/// new returns the fingerprint of a demo that has not begun.
+pub fn Fingerprint.new() -> Fingerprint { Fingerprint {} }
+
+/// push reads the next bytes of the demo, and says whether it needs more.
+pub fn Fingerprint.push(mut f: Fingerprint, bytes: [u8]) -> s2replay.demo.Flow fails { s2replay.demo.Error } {
+    f.commands.push(bytes)
+    while f.commands.next()? is .Some(command) {
+        match command.kind {
+            s2replay.demo.DEM_SEND_TABLES => f.send_tables = digest_of(f.commands.payload(command)?),
+            s2replay.demo.DEM_CLASS_INFO => f.classes = digest_of(f.commands.payload(command)?),
+            s2replay.demo.DEM_SYNC_TICK => return .Stop,
+            _ => {},
+        }
+    }
+    .Continue
+}
+
+/// digest_of returns the digest of some bytes.
+priv fn digest_of(bytes: [u8]) -> str {
+    let digest = s2replay.digest.Sha256.new()
+    digest.push(bytes)
+    (move digest).finish()
+}

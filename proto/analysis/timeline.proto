@@ -1,0 +1,365 @@
+syntax = "proto3";
+package s2replay.pb.analysis;
+
+// MatchTimeline is a whole match reduced for coaching: every hero sampled at a
+// fixed step, hero to hero damage, ability casts, purchases, objective events
+// and the map objects' positions and health. Sample k is at game time
+// k * step_seconds; every player's columns have one entry per sample from the
+// first, so the columns of all players align by index.
+message MatchTimeline {
+  // DurationSeconds is the game time of the last event.
+  double duration_seconds = 1;
+  // StepSeconds is the game time between samples.
+  double step_seconds = 2;
+  // WinningTeam is the winner's team number, numbered as the players' teams
+  // are, or 0 when the replay ends before the post-match details.
+  int32 winning_team = 3;
+  // Players lists the players who controlled a hero, in order of first
+  // appearance. Other records name a player by index in this list.
+  repeated TimelinePlayer players = 4;
+  // Hits lists hero to hero damage between enemies, in time order.
+  repeated TimelineHit hits = 5;
+  // Casts lists the abilities the game announces as important, in time order.
+  repeated TimelineCast casts = 6;
+  // Purchases lists item buys and sells, in time order.
+  repeated TimelinePurchase purchases = 7;
+  // Objectives lists boss kills and Rejuvenator events, in time order.
+  repeated TimelineObjective objectives = 8;
+  // Objects lists the tracked map objects, in order of first sighting.
+  repeated TimelineObject objects = 9;
+  // TickInterval is the replay's seconds per tick: sample k is at demo tick
+  // k * step_seconds / tick_interval.
+  double tick_interval = 10;
+  // Clock maps samples to the match clock, which starts at the match start
+  // and stops while the game is paused. From each entry's sample to the next
+  // entry's, the match clock advances one step per sample from the entry's
+  // match seconds. It is empty when the replay never shows the game rules.
+  repeated TimelineClock clock = 11;
+  // AbilityCasts lists every ability and item use of the heroes, in time
+  // order, except movement and melee. Casts lists only the abilities the game
+  // announces as important.
+  repeated TimelineAbilityCast ability_casts = 12;
+  // Troopers lists samples of the lane troopers' positions, in time order, up
+  // to four a second for each trooper.
+  repeated TimelineTrooper troopers = 13;
+  // TrackStepSeconds is the game time between the samples of the players'
+  // tracks, or 0 when the timeline has none. Track sample k is at game time
+  // k * track_step_seconds.
+  double track_step_seconds = 14;
+  // Melees lists every melee attack the heroes started, in time order. A hit
+  // it landed on an enemy hero is in Hits under the attacker's
+  // melee_ability_id.
+  repeated TimelineMelee melees = 15;
+  // Parries lists every parry the heroes tried, in time order.
+  repeated TimelineParry parries = 16;
+  // Stuns lists every span a hero was stunned, in order of its start. A
+  // stunned hero can neither act nor parry.
+  repeated TimelineStun stuns = 17;
+  // Projectiles lists every thrown or fired ability's projectile a hero
+  // launched, in order of first sight, with its path.
+  repeated TimelineProjectile projectiles = 18;
+}
+
+// TimelineProjectile is one projectile a hero launched, from first sight to
+// last, sampled eight times a second.
+message TimelineProjectile {
+  // Player is the launching player's index.
+  uint32 player = 1;
+  // ClassName is the projectile entity's class, such as CCitadelProjectile or
+  // a hero's CProjectile_ class.
+  string class_name = 2;
+  // Seconds is the game time of each sample, and X, Y and Z the position in
+  // world units at it.
+  repeated double seconds = 3;
+  repeated float x = 4;
+  repeated float y = 5;
+  repeated float z = 6;
+}
+
+// TimelineStun is one span a hero was stunned.
+message TimelineStun {
+  // Player is the stunned player's index.
+  uint32 player = 1;
+  // Seconds and EndSeconds bound the span in game time; EndSeconds is the
+  // replay's end for a stun it outlasts.
+  double seconds = 2;
+  double end_seconds = 3;
+}
+
+// TimelineMeleeKind is the kind of a melee attack, as the game's melee
+// ability names it when the attack starts.
+enum TimelineMeleeKind {
+  TIMELINE_MELEE_KIND_UNKNOWN = 0;
+  TIMELINE_MELEE_KIND_LIGHT = 1;
+  TIMELINE_MELEE_KIND_HEAVY = 2;
+  TIMELINE_MELEE_KIND_HEAVY_AIR = 3;
+}
+
+// TimelineMelee is one melee attack.
+message TimelineMelee {
+  // Seconds is the game time the attack started.
+  double seconds = 1;
+  // Player is the attacker's index.
+  uint32 player = 2;
+  // Kind is the attack's kind.
+  TimelineMeleeKind kind = 3;
+}
+
+// TimelineParry is one parry a hero tried.
+message TimelineParry {
+  // Seconds is the game time of the parry.
+  double seconds = 1;
+  // Player is the parrying player's index.
+  uint32 player = 2;
+  // Parried says it caught a melee attack.
+  bool parried = 3;
+}
+
+// TimelineClock is the match clock at one sample, recorded at the first
+// sample that sees the game rules and at every sample where the clock has not
+// advanced with the samples, so each paused sample has an entry. The last
+// entry at or before a match second places it to within one sample. Samples
+// before the first entry extend it backward.
+message TimelineClock {
+  // Sample is the sample index.
+  uint32 sample = 1;
+  // MatchSeconds is the match clock at the sample.
+  double match_seconds = 2;
+}
+
+// TimelinePlayer is one player and their hero's state at every sample. Before
+// the hero first appears, its columns repeat its first observed state.
+message TimelinePlayer {
+  // Slot is the player's slot, or -1 when the replay never names it.
+  int32 slot = 1;
+  // AccountId is the player's Steam account ID.
+  uint32 account_id = 2;
+  // Name is the player's name in the match.
+  string name = 3;
+  // HeroId is the hero's ID.
+  uint32 hero_id = 4;
+  // Team is the player's entity team number, 2 or 3; the post-match record
+  // and match metadata number the same teams 0 and 1.
+  int32 team = 5;
+  // X is the hero's world X position at each sample.
+  repeated float x = 6;
+  // Y is the hero's world Y position at each sample.
+  repeated float y = 7;
+  // Z is the hero's world Z position at each sample.
+  repeated float z = 8;
+  // Health is the hero's health at each sample.
+  repeated float health = 9;
+  // MaxHealth is the hero's maximum health at each sample, including items.
+  repeated float max_health = 10;
+  // Alive is whether the game's life state shows the hero alive at each
+  // sample. Some deaths the game reverses within about 3 seconds show here
+  // but not in the match's death count.
+  repeated bool alive = 11;
+  // Yaw is the camera's yaw in degrees at each sample.
+  repeated float yaw = 12;
+  // NetWorth is the player's net worth in souls at each sample.
+  repeated int32 net_worth = 13;
+  // Speed is the hero's horizontal speed in units per second at each sample.
+  repeated float speed = 14;
+  // FarmDamage is the damage the hero dealt to troopers and neutral camps
+  // during each sample's step.
+  repeated int32 farm_damage = 15;
+  // ObjectiveDamage is the damage the hero dealt to Guardians, Walkers, Base
+  // Guardians, Shrines and the Patron during each sample's step.
+  repeated int32 objective_damage = 16;
+  // MidBossDamage is the damage the hero dealt to the Mid-Boss during each
+  // sample's step.
+  repeated int32 mid_boss_damage = 17;
+  // The columns below are the controller's live scoreboard at each sample, as
+  // running totals. Souls is the unspent souls held; Level the hero level.
+  repeated int32 souls = 18;
+  repeated int32 level = 19;
+  // LastHits and Denies are the scoreboard's last hits and denies. The game's
+  // last hit count runs above the match record's trooper kills.
+  repeated int32 last_hits = 20;
+  repeated int32 denies = 21;
+  // Kills, Assists and Deaths count hero kills, assists and deaths.
+  repeated int32 kills = 22;
+  repeated int32 assists = 23;
+  repeated int32 deaths = 24;
+  // Track is the hero's movement at the timeline's track step, absent when
+  // the timeline has no tracks. Its columns have one entry per track sample.
+  TimelineTrack track = 25;
+  // TrooperDamageTaken is the health lost plus the damage absorbed from lane
+  // troopers' attacks on the hero during each sample's step.
+  repeated int32 trooper_damage_taken = 26;
+  // MeleeAbilityId is the hero's melee ability, which names the melee hits in
+  // the timeline's Hits, or 0 when the hero never melee attacked.
+  uint32 melee_ability_id = 27;
+  // NeutralDamage is the part of FarmDamage the hero dealt to neutral camps
+  // during each sample's step; the rest went to lane troopers.
+  repeated int32 neutral_damage = 28;
+}
+
+// TimelineTrack is one hero's movement, sampled often enough to redraw it: the
+// hero's last observed state at or before each track sample. Before the hero
+// first appears, the columns repeat its first observed state.
+message TimelineTrack {
+  // X is the hero's world X position at each track sample.
+  repeated float x = 1;
+  // Y is the hero's world Y position at each track sample.
+  repeated float y = 2;
+  // Z is the hero's world Z position at each track sample.
+  repeated float z = 3;
+  // Yaw is the camera's yaw in degrees at each track sample.
+  repeated float yaw = 4;
+  // Pitch is the camera's pitch in degrees at each track sample, positive
+  // looking down.
+  repeated float pitch = 5;
+}
+
+// TimelineHit is one instance of hero to hero damage.
+message TimelineHit {
+  // Seconds is the game time of the hit.
+  double seconds = 1;
+  // Attacker is the attacking player's index.
+  uint32 attacker = 2;
+  // Victim is the damaged player's index.
+  uint32 victim = 3;
+  // Amount is the health lost plus the damage absorbed.
+  int32 amount = 4;
+  // AbilityId is the ability that dealt the damage, or 0 for none.
+  uint32 ability_id = 5;
+}
+
+// TimelineCast is one important ability use.
+message TimelineCast {
+  // Seconds is the game time of the cast.
+  double seconds = 1;
+  // Player is the caster's index.
+  uint32 player = 2;
+  // Ability is the ability's name.
+  string ability = 3;
+}
+
+// TimelineAbilityCast is one use of an ability or item.
+message TimelineAbilityCast {
+  // Seconds is the game time of the use.
+  double seconds = 1;
+  // Player is the user's index.
+  uint32 player = 2;
+  // ClassName is the ability entity's class.
+  string class_name = 3;
+  // AbilityId is the ability's subclass ID, or 0 when the entity has none.
+  uint32 ability_id = 4;
+  // CooldownEnd is the game time the ability is ready again, as the game
+  // computed it with the hero's upgrades and items; 0 when the entity had no
+  // cooldown end.
+  double cooldown_end = 5;
+}
+
+// TimelineTrooper is a lane trooper's position at one time.
+message TimelineTrooper {
+  // Seconds is the game time of the sample.
+  double seconds = 1;
+  // Entity and Serial identify the trooper: an entity index is reused, but
+  // not with the same serial.
+  uint32 entity = 2;
+  int32 serial = 3;
+  // Team is the trooper's team, numbered as the players' teams are.
+  int32 team = 4;
+  // X and Y are the position in world units.
+  float x = 5;
+  float y = 6;
+}
+
+// TimelinePurchase is one item buy or sell.
+message TimelinePurchase {
+  // Seconds is the game time of the purchase.
+  double seconds = 1;
+  // Player is the buyer's index.
+  uint32 player = 2;
+  // ItemId is the item's ability ID.
+  uint32 item_id = 3;
+  // Sell is whether the item was sold.
+  bool sell = 4;
+}
+
+// TimelineObjectiveKind is the kind of an objective event.
+enum TimelineObjectiveKind {
+  // TIMELINE_OBJECTIVE_KIND_UNKNOWN is never written.
+  TIMELINE_OBJECTIVE_KIND_UNKNOWN = 0;
+  // TIMELINE_OBJECTIVE_KIND_BOSS_KILLED is a Guardian, Walker, Base Guardian,
+  // Shrine, Patron or Mid-Boss killed.
+  TIMELINE_OBJECTIVE_KIND_BOSS_KILLED = 1;
+  // TIMELINE_OBJECTIVE_KIND_MID_BOSS_SPAWNED is the Mid-Boss spawning.
+  TIMELINE_OBJECTIVE_KIND_MID_BOSS_SPAWNED = 2;
+  // TIMELINE_OBJECTIVE_KIND_REJUVENATOR is a change to the Rejuvenator.
+  TIMELINE_OBJECTIVE_KIND_REJUVENATOR = 3;
+}
+
+// TimelineObjective is one objective event.
+message TimelineObjective {
+  // Seconds is the game time of the event.
+  double seconds = 1;
+  // Kind is the kind of event.
+  TimelineObjectiveKind kind = 2;
+  // Team is the team the event concerns: the objective's owner for a boss
+  // kill and the team that took it for the Rejuvenator.
+  int32 team = 3;
+  // Detail is the game's own code for the event: the objective mask change
+  // for a boss kill and the event type for the Rejuvenator.
+  int32 detail = 4;
+}
+
+// TimelineObjectKind is the kind of a tracked map object.
+enum TimelineObjectKind {
+  // TIMELINE_OBJECT_KIND_UNKNOWN is never written.
+  TIMELINE_OBJECT_KIND_UNKNOWN = 0;
+  // TIMELINE_OBJECT_KIND_GUARDIAN is a lane's first objective.
+  TIMELINE_OBJECT_KIND_GUARDIAN = 1;
+  // TIMELINE_OBJECT_KIND_WALKER is a lane's second objective.
+  TIMELINE_OBJECT_KIND_WALKER = 2;
+  // TIMELINE_OBJECT_KIND_BASE_GUARDIAN guards a lane's barracks.
+  TIMELINE_OBJECT_KIND_BASE_GUARDIAN = 3;
+  // TIMELINE_OBJECT_KIND_SHRINE shields the Patron.
+  TIMELINE_OBJECT_KIND_SHRINE = 4;
+  // TIMELINE_OBJECT_KIND_PATRON is a team's final objective.
+  TIMELINE_OBJECT_KIND_PATRON = 5;
+  // TIMELINE_OBJECT_KIND_MID_BOSS is the Mid-Boss.
+  TIMELINE_OBJECT_KIND_MID_BOSS = 6;
+  // TIMELINE_OBJECT_KIND_SINNERS_SACRIFICE is a Sinner's Sacrifice camp.
+  TIMELINE_OBJECT_KIND_SINNERS_SACRIFICE = 7;
+  // TIMELINE_OBJECT_KIND_URN is the Soul Urn.
+  TIMELINE_OBJECT_KIND_URN = 8;
+  // TIMELINE_OBJECT_KIND_URN_RETURN is where a team cashes in the Soul Urn.
+  TIMELINE_OBJECT_KIND_URN_RETURN = 9;
+}
+
+// TimelineObject is one map object over its lifetime. Health and path list
+// changes only, each at a sample index.
+message TimelineObject {
+  // Kind is the kind of object.
+  TimelineObjectKind kind = 1;
+  // Team is the object's team number.
+  int32 team = 2;
+  // X is the object's world X position when first seen.
+  float x = 3;
+  // Y is the object's world Y position when first seen.
+  float y = 4;
+  // Z is the object's world Z position when first seen.
+  float z = 5;
+  // MaxHealth is the object's maximum health when first seen.
+  float max_health = 6;
+  // FirstSample is the sample at which the object was first seen. Objects are
+  // looked for every 20 samples.
+  uint32 first_sample = 7;
+  // GoneSample is the sample at which the object was first missing or dead,
+  // or 0 when it lasted to the end.
+  uint32 gone_sample = 8;
+  // HealthSamples is the sample of each health change.
+  repeated uint32 health_samples = 9;
+  // Health is the object's health from each change on.
+  repeated float health = 10;
+  // PathSamples is the sample of each move of more than 100 units.
+  repeated uint32 path_samples = 11;
+  // PathX is the object's world X position from each move on.
+  repeated float path_x = 12;
+  // PathY is the object's world Y position from each move on.
+  repeated float path_y = 13;
+}

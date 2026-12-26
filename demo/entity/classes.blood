@@ -1,0 +1,95 @@
+namespace s2replay.demo.entity
+
+/// MAX_CLASSES bounds the class numbers that a demo can use.
+priv const MAX_CLASSES: u64 = 1u64 << 16
+
+/// Class is one kind of entity.
+pub struct Class {
+    /// name is the engine's name for the class, or empty before the demo names it.
+    pub name: str = ""
+    /// is_wanted says whether the store keeps the values of its entities.
+    pub is_wanted: bool = false
+    /// layout is the number of the class's layout, or nothing while no send table has its name.
+    priv layout: Option<u32> = .None
+    /// baseline is the field data that a new entity starts from.
+    priv baseline: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// template is the baseline's values, once is_decoded is set.
+    priv template: State = State {}
+    /// is_decoded says whether template belongs to the current baseline and layout.
+    priv is_decoded: bool = false
+}
+
+/// Classes holds the classes of a demo by number.
+pub struct Classes {
+    /// items holds the classes, with empty ones for numbers that the demo does not use.
+    priv items: Vec<Class> = []
+    /// bits is the width of a class number in entity data, or zero while the demo has not said.
+    priv bits: u32 = 0
+}
+
+/// new returns no classes.
+pub fn Classes.new() -> Classes {
+    Classes {}
+}
+
+/// len returns the number of class numbers, used or not.
+pub fn Classes.len(c: Classes) -> u64 {
+    c.items.len()
+}
+
+/// at returns the class with a number, which must be below len.
+pub fn Classes.at(c: Classes, id: u32) -> view Class {
+    c.items[id.to_u64()]
+}
+
+/// set_limit derives the width of a class number from the largest one.
+pub fn Classes.set_limit(mut c: Classes, limit: u32) {
+    c.bits = std.num.max(32 - limit.leading_zeros(), 1)
+}
+
+/// has_limit says whether the width of a class number is known.
+pub fn Classes.has_limit(c: Classes) -> bool {
+    c.bits != 0
+}
+
+/// name_class gives a class its name. Is_wanted says whether the store keeps the values of its entities.
+pub fn Classes.name_class(mut c: Classes, id: i32, name: str, is_wanted: bool) fails { Error } {
+    let at = reserve_class(mut c, id)?
+    c.items[at].name = name.clone()
+    c.items[at].is_wanted = is_wanted
+}
+
+/// bind finds the layout of every class. Call it when the classes or the send tables change.
+pub fn Classes.bind(mut c: Classes, schema: Schema) {
+    for i in 0..c.items.len() {
+        let layout = schema.layout_named(c.items[i].name)
+        if layout != c.items[i].layout {
+            c.items[i].layout = layout
+            c.items[i].is_decoded = false
+        }
+    }
+}
+
+/// set_baseline replaces the field data that new entities of a class start from.
+pub fn Classes.set_baseline(mut c: Classes, id: i32, data: [u8]) fails { Error } {
+    // A full packet repeats every baseline, and most stay the same.
+    let at = reserve_class(mut c, id)?
+    if std.slice.eq(c.items[at].baseline.view_of(), data) { return }
+    c.items[at].baseline.clear()
+    c.items[at].baseline.push_bytes(data)
+    c.items[at].is_decoded = false
+}
+
+/// reserve_class makes room for a class number and returns its place.
+priv fn reserve_class(mut c: Classes, id: i32) -> u64 fails { Error } {
+    if id < 0 || id.to_u64() >= MAX_CLASSES { fail .TooLarge }
+    while c.items.len() <= id.to_u64() { c.items.push(Class {}) }
+    id.to_u64()
+}
+
+/// slot returns the place of a field in the entities of a class by its full name, as Schema.slot_named does.
+pub fn Classes.slot(c: Classes, schema: Schema, id: u32, name: str) -> Option<Slot> {
+    if id.to_u64() >= c.items.len() { return .None }
+    let layout = c.items[id.to_u64()].layout?
+    schema.slot_named(layout, name)
+}

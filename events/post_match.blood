@@ -1,0 +1,62 @@
+namespace s2replay.events
+
+/// read_post_match reports the game's record of the finished match, which a message carries in a message of its own. It returns
+/// nothing for a record without a match.
+priv fn read_post_match(tick: u32, seconds: f64, m: s2replay.pb.citadel.CCitadelUserMsg_PostMatchDetails) -> Option<Event> fails { proto.Error } {
+    // The record can be larger than the decoder's default limit.
+    let .Some(details) = m.match_details else { return .None }
+    if details.is_empty() { return .None }
+    let record = s2replay.pb.citadel.CMsgMatchMetaDataContents.decode(details.view_of(), proto.Options { max_message_bytes: details.len() })?
+    let .Some(info) = record.match_info else { return .None }
+
+    // Copy the header and the two lists.
+    let body = s2replay.pb.event.ReplayPostMatch {
+        match_id: info.match_id ?? 0, duration_s: info.duration_s ?? 0, match_outcome: (if info.match_outcome is .Some(v) { v.to_i32() } else { 0 }),
+        winning_team: (if info.winning_team is .Some(v) { v.to_i32() } else { 0 }), game_mode: (if info.game_mode is .Some(v) { v.to_i32() } else { 0 }),
+        match_mode: (if info.match_mode is .Some(v) { v.to_i32() } else { 0 }),
+    }
+    for player in info.players { body.players.push(copy_player(player)) }
+    for objective in info.objectives { body.objectives.push(copy_objective(objective)) }
+    .Some(Event { tick, seconds, body: .PostMatch(body) })
+}
+
+/// copy_player copies the totals, items and scoreboards of one player.
+priv fn copy_player(p: s2replay.pb.citadel.CMsgMatchMetaDataContents_Players) -> s2replay.pb.event.ReplayPostMatchPlayer {
+    // Copy the totals.
+    let out = s2replay.pb.event.ReplayPostMatchPlayer {
+        account_id: p.account_id ?? 0, player_slot: p.player_slot ?? 0, kills: p.kills ?? 0, deaths: p.deaths ?? 0, assists: p.assists ?? 0,
+        net_worth: p.net_worth ?? 0, team: (if p.team is .Some(v) { v.to_i32() } else { 0 }), hero_id: p.hero_id ?? 0, last_hits: p.last_hits ?? 0, denies: p.denies ?? 0,
+        ability_points: p.ability_points ?? 0, level: p.level ?? 0,
+    }
+
+    // Copy the items with the times of their trades.
+    for item in p.items {
+        out.items.push(s2replay.pb.event.ReplayPostMatchItem {
+            item_id: item.item_id ?? 0, game_time_s: item.game_time_s ?? 0, sold_time_s: item.sold_time_s ?? 0, upgrade_id: item.upgrade_id ?? 0,
+            flags: item.flags ?? 0, imbued_ability_id: item.imbued_ability_id ?? 0, upgrade_info: item.upgrade_info ?? 0,
+        })
+    }
+
+    // Copy the scoreboard at each of its times. The wire format has two more fields, which have always been zero.
+    for s in p.stats {
+        out.stats.push(s2replay.pb.event.ReplayPostMatchStat {
+            time_stamp_s: s.time_stamp_s ?? 0, net_worth: s.net_worth ?? 0, kills: s.kills ?? 0, deaths: s.deaths ?? 0, assists: s.assists ?? 0, level: s.level ?? 0,
+            player_damage: s.player_damage ?? 0, player_damage_taken: s.player_damage_taken ?? 0, player_healing: s.player_healing ?? 0,
+            creep_damage: s.creep_damage ?? 0, neutral_damage: s.neutral_damage ?? 0, boss_damage: s.boss_damage ?? 0, damage_absorbed: s.damage_absorbed ?? 0,
+            damage_mitigated: s.damage_mitigated ?? 0, shots_hit: s.shots_hit ?? 0, shots_missed: s.shots_missed ?? 0, weapon_power: s.weapon_power ?? 0,
+            tech_power: s.tech_power ?? 0,
+        })
+    }
+    out
+}
+
+/// copy_objective copies the fate of one objective.
+priv fn copy_objective(o: s2replay.pb.citadel.CMsgMatchMetaDataContents_Objective) -> s2replay.pb.event.ReplayPostMatchObjective {
+    s2replay.pb.event.ReplayPostMatchObjective {
+        legacy_objective_id: (if o.legacy_objective_id is .Some(v) { v.to_i32() } else { 0 }),
+        team_objective_id: (if o.team_objective_id is .Some(v) { v.to_i32() } else { 0 }),
+        team: (if o.team is .Some(v) { v.to_i32() } else { 0 }), destroyed_time_s: o.destroyed_time_s ?? 0, first_damage_time_s: o.first_damage_time_s ?? 0,
+        creep_damage: o.creep_damage ?? 0, creep_damage_mitigated: o.creep_damage_mitigated ?? 0, player_damage: o.player_damage ?? 0,
+        player_damage_mitigated: o.player_damage_mitigated ?? 0, player_spirit_damage: o.player_spirit_damage ?? 0,
+    }
+}

@@ -1,0 +1,164 @@
+namespace demolayout
+
+/// HEADER_BYTES is the length of the header of a demo.
+priv const HEADER_BYTES: u64 = 16
+
+/// MIN_MESSAGE_BITS is the number of bits that a packet must have left to hold another message. Fewer are padding.
+priv const MIN_MESSAGE_BITS: u64 = 9
+
+/// FIRST_PACKETS is the number of packets of each kind to list whatever their tick.
+priv const FIRST_PACKETS: u64 = 3
+
+/// Tally counts messages of one kind.
+@derive(Copy)
+priv struct Tally {
+    /// count is the number of messages.
+    priv count: u64 = 0
+    /// bytes is the sum of their sizes.
+    priv bytes: u64 = 0
+}
+
+/// Layout collects the lines about a demo.
+priv struct Layout {
+    /// text holds the lines that are ready.
+    priv text: str = ""
+    /// range is the range of ticks whose packets to list with their messages.
+    priv range: Option<(u32, u32)>
+    /// commands holds the number of commands of each kind.
+    priv commands: Map<u32, u64> = Map.new()
+    /// messages counts the messages of all packets by kind.
+    priv messages: Map<u32, Tally> = Map.new()
+    /// full_ticks holds the ticks of the full packets.
+    priv full_ticks: Vec<u32> = []
+    /// last_tick is the tick of the last command with one.
+    priv last_tick: u32 = 0
+}
+
+/// tick_text returns a tick, with minus one for a command from before the first tick.
+priv fn tick_text(tick: u32) -> str { if tick == s2replay.demo.PRE_GAME_TICK { "-1" } else { "$tick" } }
+
+/// put_header writes the line about the header of a file with some size.
+priv fn put_header(mut l: Layout, header: [u8], size: u64) {
+    // Two numbers with the lowest byte first follow the magic.
+    let places: [u64; 2] = [0; 2]
+    for i in 0u64..8 { places[i / 4] |= header[8 + i].to_u64() << (8 * (i % 4)).to_u32() }
+    if std.slice.eq(header[0..8], "PBDEMS2\0") {
+        l.text.push("magic=\"PBDEMS2\\x00\" fileinfo_off=${places[0]} spawngroups_off=${places[1]} size=$size\n")
+    }
+}
+
+/// put_command writes the lines about a command.
+priv fn put_command(mut l: Layout, command: s2replay.demo.Command, payload: [u8]) fails { s2replay.wire.Error, proto.Error } {
+    // Count it first.
+    let name = s2replay.demo.names.command_name(command.kind)
+    let seen = (l.commands.lookup(command.kind) ?? 0) + 1
+    l.commands.insert(command.kind, seen)
+    if command.tick != s2replay.demo.PRE_GAME_TICK { l.last_tick = command.tick }
+    let place = "@${command.start} $name tick=${tick_text(command.tick)} size=${command.size()}"
+    let is_in_range = if l.range is .Some((from, to)) { from <= command.tick && command.tick <= to } else { false }
+
+    // Three kinds of commands have parts to show.
+    let options = proto.Options { max_message_bytes: payload.len(), max_unknown_bytes: payload.len() }
+    match command.kind {
+        s2replay.demo.DEM_PACKET | s2replay.demo.DEM_SIGNON_PACKET => {
+            let packet = s2replay.pb.engine.CDemoPacket.decode(payload, options)?
+            let data = packet.data ?? []
+            let found = tally(mut l.text, data[0..data.len()], l.range is .Some(_) && (seen <= FIRST_PACKETS || is_in_range))?
+            if l.range is .Some(_) && (seen <= FIRST_PACKETS || is_in_range) { l.text.push("$place first=${counts_text(found)}\n") }
+            for kind in found.keys() {
+                let (all, more) = (l.messages.lookup(kind) ?? Tally {}, found.lookup(kind) ?? Tally {})
+                l.messages.insert(kind, Tally { count: all.count + more.count, bytes: all.bytes + more.bytes })
+            }
+            if command.kind == s2replay.demo.DEM_SIGNON_PACKET || l.range is .Some(_) { l.text.push("$place\n") }
+        },
+        s2replay.demo.DEM_FULL_PACKET => {
+            let full = s2replay.pb.engine.CDemoFullPacket.decode(payload, options)?
+            l.full_ticks.push(command.tick)
+            let tables: Vec<str> = []
+            if full.string_table is .Some(t) { for table in t.tables { tables.push("${table.table_name ?? ""}:${table.items.len()}") } }
+            let data: Vec<u8> = if full.packet is .Some(packet) { packet.data.clone() ?? [] } else { [] }
+            let found = tally(mut l.text, data[0..data.len()], is_in_range)?
+            l.text.push("$place tables=[${std.text.join(tables, " ")}] packet=${counts_text(found)}\n")
+        },
+        s2replay.demo.DEM_STRING_TABLES => {
+            let tables = s2replay.pb.engine.CDemoStringTables.decode(payload, options)?
+            for table in tables.tables { l.text.push("  signon table ${table.table_name ?? ""}:${table.items.len()}\n") }
+            l.text.push("$place comp=${command.is_packed}\n")
+        },
+        _ => l.text.push("$place comp=${command.is_packed}\n"),
+    }
+}
+
+/// tally counts the messages of a packet by kind. When asked to, it also describes the ticks and the entity messages.
+priv fn tally(mut text: str, data: [u8], is_listed: bool) -> Map<u32, Tally> fails { s2replay.wire.Error, proto.Error } {
+    let out: Map<u32, Tally> = Map.new()
+    let r = s2replay.wire.Reader.new(data)
+    while r.remaining() >= MIN_MESSAGE_BITS {
+        let kind = r.ubitvar(data)?
+        let size = r.uvarint32(data)?.to_u64()
+        if is_listed && (kind == s2replay.demo.NET_TICK || kind == s2replay.demo.SVC_PACKET_ENTITIES) {
+            let body = std.bytes.Bytes.new()
+            r.copy_into(data, size * 8, mut body)?
+            text.push(describe(kind, body.view_of())?)
+        } else {
+            r.skip(size * 8)?
+        }
+        let old = out.lookup(kind) ?? Tally {}
+        out.insert(kind, Tally { count: old.count + 1, bytes: old.bytes + size })
+    }
+    out
+}
+
+/// describe returns the line about a tick or an entity message.
+priv fn describe(kind: u32, body: [u8]) -> str fails { proto.Error } {
+    // A tick has one number.
+    let options = proto.Options { max_message_bytes: body.len(), max_unknown_bytes: body.len() }
+    if kind == s2replay.demo.NET_TICK {
+        let net = s2replay.pb.engine.CNETMsg_Tick.decode(body, options)?
+        return "    net_Tick ${net.tick ?? 0}\n"
+    }
+
+    // An entity message says what it builds on.
+    let m = s2replay.pb.engine.CSVCMsg_PacketEntities.decode(body, options)?
+    let out = "    PE max=${m.max_entries ?? 0} upd=${m.updated_entries ?? 0}"
+    out.push(" delta=${if m.delta_from is .Some(from) { "$from" } else { "none" }} legacy_delta=${m.legacy_is_delta ?? false}")
+    out.push(" baseline=${m.baseline ?? 0} upd_base=${m.update_baseline ?? false} tick=${m.server_tick ?? 0}")
+    out.push(" pending_full=${m.pending_full_frame ?? false} bytes=${if m.entity_data is .Some(data) { data.len() } else { 0 }}\n")
+    out
+}
+
+/// counts_text returns the number of messages of each kind, sorted by name.
+priv fn counts_text(found: Map<u32, Tally>) -> str {
+    let rows: Vec<str> = []
+    for kind in found.keys() { rows.push("${s2replay.demo.names.message_name(kind)}:${(found.lookup(kind) ?? Tally {}).count}") }
+    rows.sort()
+    "map[${std.text.join(rows, " ")}]"
+}
+
+/// put_totals writes the lines behind the last command.
+priv fn put_totals(mut l: Layout) {
+    // The commands stand in the order of their names.
+    let commands: Vec<str> = []
+    for kind in l.commands.keys() { commands.push("${s2replay.demo.names.command_name(kind)}:${l.commands.lookup(kind) ?? 0}") }
+    commands.sort()
+    l.text.push("last tick ${l.last_tick}, commands map[${std.text.join(commands, " ")}]\n")
+    let ticks: Vec<str> = []
+    for tick in l.full_ticks { ticks.push("$tick") }
+    l.text.push("full packets ${ticks.len()} at [${std.text.join(ticks, " ")}]\n")
+
+    // The messages that take the most bytes come first, and equal ones by name.
+    let rows: Vec<(str, Tally)> = []
+    for kind in l.messages.keys() { rows.push((s2replay.demo.names.message_name(kind), l.messages.lookup(kind) ?? Tally {})) }
+    rows.sort_by { a, b => if a.1.bytes != b.1.bytes { b.1.bytes.cmp(a.1.bytes) } else { a.0.cmp(b.0) } }
+    for (name, all) in rows { l.text.push("${padded(all.count, 8)} ${padded(all.bytes, 10)} $name\n") }
+}
+
+/// padded returns a number with spaces in front up to a width.
+priv fn padded(value: u64, width: u64) -> str {
+    // A wider number stays whole.
+    let text = "$value"
+    let out = ""
+    for _ in std.num.min(text.len(), width)..width { out.push(" ") }
+    out.push(text)
+    out
+}

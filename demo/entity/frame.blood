@@ -1,0 +1,81 @@
+namespace s2replay.demo.entity
+
+/// SERIAL_BITS is the width of a new entity's serial number.
+priv const SERIAL_BITS: u32 = 17
+
+/// Span is a run of bytes in a message.
+@derive(Copy, Eq, Show)
+priv struct Span {
+    /// from is the first byte.
+    priv from: u64 = 0
+    /// to is the byte behind the last.
+    priv to: u64 = 0
+}
+
+/// Frame is the place of a reader in one CSVCMsg_PacketEntities. It borrows nothing, so pass the message to each call.
+pub struct Frame {
+    /// data is the span of the entity data in the message.
+    priv data: Span = Span {}
+    /// r reads the entity data.
+    priv r: s2replay.wire.Reader
+    /// table is the span of the field lengths in the message.
+    priv table: Span = Span {}
+    /// lengths reads the bits that the fields of each entry take, or is absent when the message does not say.
+    priv lengths: Option<s2replay.wire.Reader> = .None
+    /// left is the number of entries to read.
+    priv left: u32 = 0
+    /// next is the index behind the last entry's.
+    priv next: u64 = 0
+    /// server_tick is the tick of the server's own clock, when the message has one.
+    pub server_tick: Option<u32> = .None
+}
+
+/// open finds the parts of an encoded CSVCMsg_PacketEntities without copying them.
+pub fn Frame.open(message: [u8]) -> Frame fails { proto.Error } {
+    // Note where the two streams lie. A later occurrence of a field replaces an earlier one.
+    let frame = Frame { r: s2replay.wire.Reader.new(message) }
+    let r = proto.Reader.new(message, proto.Options { max_message_bytes: message.len() })?
+    let data = Span {}
+    let serialized = Span {}
+    while r.next(message)? is .Some(f) {
+        match f.number() {
+            2 => frame.left = std.num.max(r.int32(message, f)?, 0).to_u32(),
+            7 => data = Span { from: f.end() - r.bytes_view(message, f)?.len(), to: f.end() },
+            12 => frame.server_tick = .Some(r.uint32(message, f)?),
+            13 => serialized = Span { from: f.end() - r.bytes_view(message, f)?.len(), to: f.end() },
+            _ => {},
+        }
+    }
+
+    // Without entity_data, serialized_entities holds the entities themselves. With it, it holds their lengths.
+    if data.from == data.to {
+        frame.data = serialized
+    } else {
+        frame.data = data
+        frame.table = serialized
+        if serialized.from < serialized.to { frame.lengths = .Some(s2replay.wire.Reader.new(message[serialized.from..serialized.to])) }
+    }
+    frame.r = s2replay.wire.Reader.new(message[frame.data.from..frame.data.to])
+    frame
+}
+
+/// next_entry reads the index and the flags of the next entry, or nothing at the end.
+priv fn next_entry(mut frame: Frame, data: [u8]) -> Option<(u32, u32)> fails { s2replay.wire.Error, Error } {
+    // An entry counts from the index behind the last one.
+    if frame.left == 0 { return .None }
+    frame.left -= 1
+    let index = frame.next + frame.r.ubitvar(data)?.to_u64()
+    if index >= MAX_ENTITIES { fail .BadIndex }
+    frame.next = index + 1
+    .Some((index.to_u32(), frame.r.bits(data, 2)?))
+}
+
+/// field_bits returns the number of bits that the fields of the current entry take, or nothing when the message does not say.
+priv fn field_bits(mut frame: Frame, message: [u8]) -> Option<u64> {
+    // A table that ends early is of no use for the rest of the message.
+    if frame.lengths is .None { return .None }
+    let lengths = frame.lengths?
+    let bits = (try lengths.uvarint32(message[frame.table.from..frame.table.to])).ok()
+    frame.lengths = if bits.is_some() { .Some(lengths) } else { .None }
+    .Some(bits?.to_u64())
+}

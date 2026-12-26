@@ -1,0 +1,74 @@
+namespace s2replay.analysis.runback
+
+/// REJUV_KIND is the kind of an objective event that reports on the rejuvenator.
+priv const REJUV_KIND: str = "rejuv_status"
+
+/// Rejuv is a report on the rejuvenator, which the demo shows only as messages.
+@derive(Copy, Eq, Show)
+pub struct Rejuv {
+    /// tick is the tick of the message.
+    pub tick: u32
+    /// killing_team is the team that took it.
+    pub killing_team: i32
+    /// event_type says what happened.
+    pub event_type: i32
+    /// user_team is the team of the player that the message names.
+    pub user_team: i32
+}
+
+/// Tracker is a sink that follows what the entities do not show: the modifiers and the rejuvenator.
+pub struct Tracker {
+    /// analyzer turns the changes of modifiers into intervals.
+    priv analyzer: s2replay.analysis.Analyzer = s2replay.analysis.Analyzer.new(.None)
+    /// rejuv is the last report.
+    priv rejuv: Option<Rejuv> = .None
+}
+
+/// new returns a tracker at the start of a demo.
+pub fn Tracker.new() -> Tracker {
+    Tracker {}
+}
+
+/// kinds returns the kinds of events that a tracker reads.
+pub fn Tracker.kinds() -> s2replay.events.Kinds {
+    s2replay.events.Kinds.of([.Modifier, .Objective])
+}
+
+impl s2replay.events.Sink for Tracker {
+    /// on_event follows a modifier, or keeps a report on the rejuvenator.
+    fn on_event(mut t: Tracker, world: s2replay.demo.World, fields: s2replay.events.Fields, move event: s2replay.events.Event) {
+        if event.body is .Objective(m) {
+            if m.kind == REJUV_KIND {
+                t.rejuv = .Some(Rejuv { tick: event.tick, killing_team: m.objective_team, event_type: m.objective_id, user_team: m.entity_type })
+            }
+            return
+        }
+        t.analyzer.on_event(world, fields, move event)
+    }
+
+    /// on_settled drops the modifiers that have ended.
+    fn on_settled(mut t: Tracker, world: s2replay.demo.World, fields: s2replay.events.Fields, command: s2replay.demo.Command) -> s2replay.demo.Flow {
+        t.analyzer.records.retain { r => is_open(r) }
+        .Continue
+    }
+}
+
+/// is_open says whether a record is a modifier whose end the demo does not show.
+priv fn is_open(record: s2replay.pb.analysis.AnalysisRecord) -> bool {
+    if record.record is .Some(.Modifier(m)) { m.open } else { false }
+}
+
+/// open_modifiers returns the modifiers that last beyond the end, by their start and their subclass.
+priv fn open_modifiers(mut t: Tracker) -> Vec<s2replay.pb.analysis.AnalysisModifier> {
+    // The end of the analysis closes them all.
+    t.analyzer.finish()
+    let out: Vec<s2replay.pb.analysis.AnalysisModifier> = []
+    for r in t.analyzer.records { if r.record is .Some(.Modifier(m)) && m.open { out.push(m.clone()) } }
+    out.sort_by { a, b => order_of(a).cmp(order_of(b)) }
+    out
+}
+
+/// order_of returns one number for the start and the subclass of a modifier.
+priv fn order_of(m: s2replay.pb.analysis.AnalysisModifier) -> u64 {
+    m.start_tick.to_u64() << 32 | m.modifier_subclass.to_u64()
+}

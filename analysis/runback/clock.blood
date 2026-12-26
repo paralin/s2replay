@@ -1,0 +1,47 @@
+namespace s2replay.analysis.runback
+
+/// ClockSeeker is a consumer that stops a demo at the first tick whose match clock reaches a time.
+@derive(Copy)
+pub struct ClockSeeker {
+    /// tick is that tick, once the demo has shown it.
+    pub tick: Option<u32> = .None
+    /// seconds is the time to reach.
+    priv seconds: f64
+    /// rules is the index of the entity with the rules of the match.
+    priv rules: Option<u32> = .None
+}
+
+/// new returns a consumer for a time.
+pub fn ClockSeeker.new(seconds: f64) -> ClockSeeker {
+    ClockSeeker { seconds }
+}
+
+/// mask returns the one class that the match clock comes from.
+pub fn ClockSeeker.mask() -> s2replay.demo.ConsumerMask {
+    s2replay.demo.ConsumerMask { classes: [s2replay.events.RULES_CLASS] }
+}
+
+impl s2replay.demo.Consumer for ClockSeeker {
+    /// on_message is never called, because the mask asks for no message.
+    fn on_message(mut c: ClockSeeker, world: s2replay.demo.World, message: s2replay.demo.Message, payload: [u8]) {}
+
+    /// on_entity follows the rules.
+    fn on_entity(mut c: ClockSeeker, world: s2replay.demo.World, index: u32, change: s2replay.demo.entity.Change) {
+        if !(change is .Created | .Updated) || c.rules is .Some(_) && !(change is .Created) { return }
+        if world.classes.at(world.entities.at(index).class).name == s2replay.events.RULES_CLASS { c.rules = .Some(index) }
+    }
+
+    /// on_modifier is never called, because the mask asks for no modifiers.
+    fn on_modifier(mut c: ClockSeeker, world: s2replay.demo.World, index: u32, change: s2replay.demo.ModifierChange) {}
+
+    /// on_command compares the clocks.
+    fn on_command(mut c: ClockSeeker, world: s2replay.demo.World, command: s2replay.demo.Command, payload: [u8]) -> s2replay.demo.Flow {
+        // The time before the first tick has no clock.
+        if command.tick == s2replay.demo.PRE_GAME_TICK { return .Continue }
+        let .Some(rules) = c.rules else { return .Continue }
+        let .Some(now) = s2replay.events.match_seconds(world, rules) else { return .Continue }
+        if now < c.seconds { return .Continue }
+        c.tick = .Some(command.tick)
+        .Stop
+    }
+}

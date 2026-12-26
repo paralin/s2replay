@@ -1,0 +1,99 @@
+namespace s2replay.demo
+
+/// NET_TICK is the message with the server's tick.
+pub const NET_TICK: u32 = 4
+
+/// NET_SPAWN_GROUP_LOAD is the message that loads a part of the map.
+pub const NET_SPAWN_GROUP_LOAD: u32 = 8
+
+/// NET_SPAWN_GROUP_UNLOAD is the message that unloads a part of the map.
+pub const NET_SPAWN_GROUP_UNLOAD: u32 = 12
+
+/// SVC_SERVER_INFO is the message with the map, the tick interval and the number of classes.
+pub const SVC_SERVER_INFO: u32 = 40
+
+/// SVC_CLASS_INFO is the message with the classes of the entities.
+pub const SVC_CLASS_INFO: u32 = 42
+
+/// SVC_CREATE_STRING_TABLE is the message that creates a string table.
+pub const SVC_CREATE_STRING_TABLE: u32 = 44
+
+/// SVC_UPDATE_STRING_TABLE is the message that changes a string table.
+pub const SVC_UPDATE_STRING_TABLE: u32 = 45
+
+/// SVC_PACKET_ENTITIES is the message that changes the entities.
+pub const SVC_PACKET_ENTITIES: u32 = 55
+
+/// SVC_USER_MESSAGE is the message that wraps a user message.
+pub const SVC_USER_MESSAGE: u32 = 72
+
+/// Family is a group of messages with one owner.
+@derive(Copy, Eq, Show)
+pub enum Family {
+    /// Net is the connection's own messages.
+    Net,
+    /// Service is the messages from the server to the engine.
+    Service,
+    /// User is the messages that every Source 2 game shares.
+    User,
+    /// GameEvent is the events of the engine and of Deadlock, such as sounds and bullets.
+    GameEvent,
+    /// Citadel is Deadlock's own user messages.
+    Citadel,
+}
+
+/// MAX_KINDS is the number of message numbers that a set can hold.
+priv const MAX_KINDS: u32 = 1024
+
+/// KindSet is a set of message or command numbers.
+@derive(Eq, Show)
+pub struct KindSet {
+    /// words holds one bit for each number.
+    priv words: [u64; 16] = [0; 16]
+}
+
+/// none returns the empty set.
+pub fn KindSet.none() -> KindSet {
+    KindSet {}
+}
+
+/// all returns the set of every number.
+pub fn KindSet.all() -> KindSet {
+    KindSet { words: [std.u64.MAX; 16] }
+}
+
+/// has says whether a number is in the set.
+@inline
+pub fn KindSet.has(s: KindSet, kind: u32) -> bool {
+    kind < MAX_KINDS && (s.words[(kind >> 6).to_u64()] >> (kind & 63).to_u64()) & 1 == 1
+}
+
+/// add puts a number into the set. Numbers from 1024 on do not occur in a demo and are left out.
+pub fn KindSet.add(mut s: KindSet, kind: u32) {
+    if kind < MAX_KINDS { s.words[(kind >> 6).to_u64()] |= 1u64 << (kind & 63).to_u64() }
+}
+
+/// add_family puts the numbers of a family into the set.
+pub fn KindSet.add_family(mut s: KindSet, family: Family) {
+    match family {
+        .Net => add_range(mut s, 0, 39),
+        .Service => {
+            add_range(mut s, 40, 99)
+            add_range(mut s, 600, 799)
+        },
+        .User => add_range(mut s, 100, 199),
+        .GameEvent => {
+            add_range(mut s, 200, 299)
+            add_range(mut s, 450, 499)
+        },
+        .Citadel => {
+            add_range(mut s, 300, 449)
+            add_range(mut s, 500, 599)
+        },
+    }
+}
+
+/// add_range puts the numbers from first to last into the set.
+priv fn add_range(mut s: KindSet, first: u32, last: u32) {
+    for kind in first..=last { s.add(kind) }
+}

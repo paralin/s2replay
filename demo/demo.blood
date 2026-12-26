@@ -1,0 +1,91 @@
+namespace s2replay.demo
+
+/// Demo plays a demo for a consumer. It reads one command at a time, so its memory does not grow with the length of the demo.
+/// Push the bytes of the stream in pieces, then call finish.
+pub struct Demo {
+    /// world is the state behind the last command.
+    pub world: World
+    /// mask says what the consumer reads.
+    priv mask: ConsumerMask
+    /// commands cuts the stream into commands.
+    priv commands: Commands = Commands.new()
+    /// strings holds the memory for string tables.
+    priv strings: Strings
+    /// buffer holds one message.
+    priv buffer: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// is_stopped says whether the consumer ended the demo.
+    priv is_stopped: bool = false
+}
+
+/// new returns a demo at its start.
+pub fn Demo.new(move mask: ConsumerMask) -> Demo {
+    Demo { world: World.new(), mask, strings: Strings { entries: s2replay.demo.table.Entries.new() } }
+}
+
+/// push plays every command that the bytes complete, and says whether the consumer wants more.
+pub fn Demo.push<C: Consumer>(mut d: Demo, bytes: [u8], mut c: C) -> Flow fails { Error } {
+    // Bytes behind the stop are of no use.
+    if d.is_stopped { return .Stop }
+    d.commands.push(bytes)
+    while d.commands.next()? is .Some(command) {
+        d.world.clock.command = command.tick
+        if command.tick != PRE_GAME_TICK { d.world.clock.tick = command.tick }
+
+        // Unpacking is most of the work for a command that nobody reads.
+        let is_requested = d.mask.commands.has(command.kind)
+        let payload = if is_requested || is_played(command.kind) { d.commands.payload(command)? } else { [] }
+        attempt(mut d.world, mut d.strings, mut d.buffer, d.mask, .Command(command.kind), payload, command.tick, mut c)
+        let shown = if is_requested { payload } else { payload[0..0] }
+        if c.on_command(d.world, command, shown) is .Stop {
+            d.is_stopped = true
+            return .Stop
+        }
+    }
+    .Continue
+}
+
+/// into_world ends the demo and returns its state.
+pub fn Demo.into_world(move d: Demo) -> World {
+    let Demo { world, .. } = move d
+    world
+}
+
+/// finish says whether the stream ended behind a command. A demo that the consumer stopped is complete.
+pub fn Demo.finish(d: Demo) fails { Error } {
+    if !d.is_stopped { d.commands.finish()? }
+}
+
+/// is_played says whether a command changes the state.
+priv fn is_played(kind: u32) -> bool {
+    match kind {
+        DEM_SEND_TABLES | DEM_CLASS_INFO | DEM_STRING_TABLES | DEM_PACKET | DEM_SIGNON_PACKET | DEM_FULL_PACKET => true,
+        DEM_SPAWN_GROUPS | DEM_RECOVERY => true,
+        _ => false,
+    }
+}
+
+/// play_command applies a command to the state.
+priv fn play_command<C: Consumer>(
+    mut w: World, mut s: Strings, mut buffer: std.bytes.Bytes, mask: ConsumerMask, kind: u32, payload: [u8], tick: u32, mut c: C,
+) fails { s2replay.wire.Error, proto.Error, s2replay.demo.entity.Error, s2replay.demo.table.Error } {
+    // Three commands hold a message of their own.
+    match kind {
+        DEM_SEND_TABLES => return put_send_tables(mut w, payload)?,
+        DEM_CLASS_INFO => return put_demo_classes(mut w, mask, payload)?,
+        DEM_STRING_TABLES => return put_tables(mut w, mut s, mask, payload, mut c)?,
+        _ => {},
+    }
+
+    // The others wrap packets. A bad part of a full packet does not stop the other part.
+    let r = proto.Reader.new(payload, wide(payload))?
+    while r.next(payload)? is .Some(f) {
+        match (kind, f.number()) {
+            (DEM_PACKET, 3) | (DEM_SIGNON_PACKET, 3) | (DEM_SPAWN_GROUPS, 3) | (DEM_RECOVERY, 2) => {
+                read_packet(mut w, mut s, mut buffer, mask, r.bytes_view(payload, f)?, tick, mut c)?
+            },
+            (DEM_FULL_PACKET, 1) => attempt(mut w, mut s, mut buffer, mask, .Command(DEM_STRING_TABLES), r.bytes_view(payload, f)?, tick, mut c),
+            (DEM_FULL_PACKET, 2) => attempt(mut w, mut s, mut buffer, mask, .Command(DEM_PACKET), r.bytes_view(payload, f)?, tick, mut c),
+            _ => {},
+        }
+    }
+}

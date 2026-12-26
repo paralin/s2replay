@@ -1,0 +1,90 @@
+namespace s2replay.demo
+
+/// ModifierChange says what a table entry did to a modifier.
+@derive(Copy, Eq, Show)
+pub enum ModifierChange {
+    /// Added means that the modifier is new.
+    Added,
+    /// Refreshed means that some of its fields may have changed.
+    Refreshed,
+    /// Removed means that it ended, or that another modifier takes its index.
+    Removed,
+}
+
+/// Modifiers holds the modifiers on entities by their index in the ActiveModifiers table.
+pub struct Modifiers {
+    /// places maps an index to its item, counted from one, or to zero.
+    priv places: Vec<u32> = []
+    /// items holds the modifiers and the free items between them.
+    priv items: Vec<s2replay.pb.citadel.CModifierTableEntry> = []
+    /// free holds the numbers of the free items.
+    priv free: Vec<u32> = []
+}
+
+/// new returns no modifiers.
+pub fn Modifiers.new() -> Modifiers {
+    Modifiers {}
+}
+
+/// at returns the modifier at an index, or nothing. Every update since it was added is merged into it.
+pub fn Modifiers.at(m: Modifiers, index: u32) -> Option<view s2replay.pb.citadel.CModifierTableEntry> {
+    if index.to_u64() >= m.places.len() || m.places[index.to_u64()] == 0 { return .None }
+    .Some(m.items[m.places[index.to_u64()].to_u64() - 1])
+}
+
+/// len returns the number of modifiers.
+pub fn Modifiers.len(m: Modifiers) -> u64 {
+    m.items.len() - m.free.len()
+}
+
+/// Outline is the part of a table entry that decides what it does.
+@derive(Copy, Eq, Show)
+priv struct Outline {
+    /// is_removal says whether the entry ends the modifier.
+    priv is_removal: bool = false
+    /// serial is the number that tells the modifier from others at its index, when the entry has it.
+    priv serial: Option<u32> = .None
+}
+
+/// outline_of reads the outline of an encoded entry.
+priv fn outline_of(data: [u8]) -> Outline fails { proto.Error } {
+    let out = Outline {}
+    let r = proto.Reader.new(data, proto.Options {})?
+    while r.next(data)? is .Some(f) {
+        match f.number() {
+            1 => out.is_removal = r.enum_i32(data, f)? == 2,
+            3 => out.serial = .Some(r.uint32(data, f)?),
+            _ => {},
+        }
+    }
+    out
+}
+
+/// merge decodes an entry on top of the modifier at an index, which it adds when there is none.
+priv fn merge(mut m: Modifiers, index: u32, data: [u8]) fails { proto.Error } {
+    // Reuse a free item before adding one.
+    let at = index.to_u64()
+    if at >= m.places.len() { m.places.append_copy(Vec.filled(at + 1 - m.places.len(), 0)) }
+    if m.places[at] == 0 {
+        if m.free.try_pop() is .Some(item) {
+            m.places[at] = item + 1
+        } else {
+            m.items.push(s2replay.pb.citadel.CModifierTableEntry {})
+            m.places[at] = m.items.len().to_u32()
+        }
+    }
+
+    // A failure leaves an empty modifier, since the decoder consumes the old one.
+    let item = m.places[at].to_u64() - 1
+    let r = proto.Reader.new(data, proto.Options {})?
+    let old = std.mem.replace(mut m.items[item], s2replay.pb.citadel.CModifierTableEntry {})
+    m.items[item] = s2replay.pb.citadel.CModifierTableEntry.merge_reader(move old, mut r, data)?
+}
+
+/// remove frees the item of the modifier at an index.
+priv fn remove(mut m: Modifiers, index: u32) {
+    let item = m.places[index.to_u64()] - 1
+    m.items[item.to_u64()] = s2replay.pb.citadel.CModifierTableEntry {}
+    m.places[index.to_u64()] = 0
+    m.free.push(item)
+}

@@ -1,0 +1,5 @@
+/// s2replay.json writes JSON Lines with the number and text formats that tools downstream already read.
+Package {
+    name: "s2replay.json"
+    caps: []
+}

@@ -1,0 +1,57 @@
+namespace s2replay.demo
+
+/// ConsumerMask says which parts of a demo a consumer reads. The demo skips the rest without decoding it.
+pub struct ConsumerMask {
+    /// messages holds the numbers of the messages that Consumer.on_message gets.
+    pub messages: KindSet = KindSet.none()
+    /// commands holds the numbers of the commands whose payload Consumer.on_command gets.
+    pub commands: KindSet = KindSet.none()
+    /// classes holds the names of the entity classes whose values the demo keeps.
+    pub classes: Vec<str> = []
+    /// class_prefixes holds the starts of further class names, such as CCitadel_Ability.
+    pub class_prefixes: Vec<str> = []
+    /// class_parts holds texts that occur anywhere in further class names, such as Ability.
+    pub class_parts: Vec<str> = []
+    /// is_every_class asks for the values of all classes.
+    pub is_every_class: bool = false
+    /// is_modifiers asks for the modifiers on entities.
+    pub is_modifiers: bool = false
+    /// tables holds the names of the string tables whose contents the demo keeps.
+    pub tables: Vec<str> = []
+    /// is_every_table asks for the contents of all string tables.
+    pub is_every_table: bool = false
+}
+
+/// none returns a mask that asks for nothing.
+pub fn ConsumerMask.none() -> ConsumerMask {
+    ConsumerMask {}
+}
+
+/// all returns a mask that asks for everything.
+pub fn ConsumerMask.all() -> ConsumerMask {
+    ConsumerMask {
+        messages: KindSet.all(), commands: KindSet.all(), is_every_class: true, is_modifiers: true, is_every_table: true,
+    }
+}
+
+/// wants_entities says whether the mask asks for any class. Without one the demo does not follow entities at all.
+pub fn ConsumerMask.wants_entities(m: ConsumerMask) -> bool {
+    m.is_every_class || !m.classes.is_empty() || !m.class_prefixes.is_empty() || !m.class_parts.is_empty()
+}
+
+/// wants_class says whether the mask asks for a class.
+pub fn ConsumerMask.wants_class(m: ConsumerMask, name: str) -> bool {
+    // Any one of the lists is enough.
+    if m.is_every_class { return true }
+    for wanted in m.classes { if wanted == name { return true } }
+    for prefix in m.class_prefixes { if name.starts_with(prefix) { return true } }
+    for part in m.class_parts { if name.contains(part) { return true } }
+    false
+}
+
+/// wants_table says whether the mask asks for the contents of a string table.
+pub fn ConsumerMask.wants_table(m: ConsumerMask, name: str) -> bool {
+    if m.is_every_table { return true }
+    for wanted in m.tables { if wanted == name { return true } }
+    false
+}

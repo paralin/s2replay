@@ -1,0 +1,14 @@
+/// s2replay.clip cuts ranges of ticks out of demos and joins them into one demo that the game plays from its first tick.
+Package {
+    name: "s2replay.clip"
+    deps: [
+        Dep { name: "proto", source: .Blood, caps: [] }
+        Dep { name: "s2replay.demo", caps: [] }
+        Dep { name: "s2replay.demo.entity", caps: [] }
+        Dep { name: "s2replay.demo.table", caps: [] }
+        Dep { name: "s2replay.digest", caps: [] }
+        Dep { name: "s2replay.pb.engine", caps: [] }
+        Dep { name: "s2replay.wire", caps: [] }
+    ]
+    caps: []
+}

@@ -1,0 +1,270 @@
+namespace s2replay.demo
+
+/// Tape is a consumer that writes down what it gets.
+priv struct Tape {
+    /// text holds one word for each call.
+    priv text: str = ""
+    /// stop_at is the tick behind which it ends the demo.
+    priv stop_at: Option<u32> = .None
+}
+
+impl Consumer for Tape {
+    /// on_message notes the number of the message and the length of its payload.
+    fn on_message(mut c: Tape, world: World, message: Message, payload: [u8]) { c.text.push("m${message.kind}:${payload.len()} ") }
+
+    /// on_entity notes the index and the change.
+    fn on_entity(mut c: Tape, world: World, index: u32, change: s2replay.demo.entity.Change) { c.text.push("e$index:$change ") }
+
+    /// on_modifier notes the index, the change, and the serial number and stacks that the modifier has.
+    fn on_modifier(mut c: Tape, world: World, index: u32, change: ModifierChange) {
+        if world.modifiers.at(index) is .Some(entry) { c.text.push("$change:$index:${entry.serial_number ?? 0}:${entry.stack_count ?? 0} ") }
+    }
+
+    /// on_command notes the command and the length of its payload.
+    fn on_command(mut c: Tape, world: World, command: Command, payload: [u8]) -> Flow {
+        c.text.push("c${command.kind}@${world.clock.tick}:${payload.len()} ")
+        if c.stop_at == .Some(command.tick) { .Stop } else { .Continue }
+    }
+}
+
+/// push_varint appends an unsigned varint.
+priv fn push_varint(mut out: Vec<u8>, value: u64) {
+    let left = value
+    while left >= 0x80 {
+        out.push((left & 0x7f).to_u8() | 0x80)
+        left >>= 7
+    }
+    out.push(left.to_u8())
+}
+
+/// new_file returns the header of a demo.
+priv fn new_file() -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_bytes(MAGIC)
+    for _ in 0..8 { out.push(0) }
+    out
+}
+
+/// add_command appends a command.
+priv fn add_command(mut out: Vec<u8>, kind: u64, tick: u32, payload: Vec<u8>) {
+    push_varint(mut out, kind)
+    push_varint(mut out, tick.to_u64())
+    push_varint(mut out, payload.len())
+    out.push_bytes(payload[0..payload.len()])
+}
+
+/// add_message appends a message to the bits of a packet.
+priv fn add_message(mut w: s2replay.wire.Writer, kind: u32, payload: Vec<u8>) {
+    w.ubitvar(kind)
+    w.uvarint32(payload.len().to_u32())
+    for byte in payload { w.bits(byte.to_u32(), 8) }
+}
+
+/// packet_of returns the payload of a packet command.
+priv fn packet_of(move w: s2replay.wire.Writer) -> Vec<u8> {
+    let packet = s2replay.pb.engine.CDemoPacket {}
+    packet.data = .Some(w.finish())
+    s2replay.pb.engine.CDemoPacket.encode(packet)
+}
+
+/// play_file plays a file in pieces of a size and returns what the consumer got.
+priv fn play_file(mut demo: Demo, file: Vec<u8>, piece: u64) -> str fails { Error } {
+    let tape = Tape {}
+    let at: u64 = 0
+    while at < file.len() {
+        let end = std.num.min(at + piece, file.len())
+        let _ = demo.push(file[at..end], mut tape)?
+        at = end
+    }
+    demo.finish()?
+    tape.text
+}
+
+/// server_info returns a server info message.
+priv fn server_info() -> Vec<u8> {
+    let info = s2replay.pb.engine.CSVCMsg_ServerInfo {}
+    info.tick_interval = .Some(0.03125)
+    info.map_name = .Some("start")
+    info.max_classes = .Some(900)
+    s2replay.pb.engine.CSVCMsg_ServerInfo.encode(info)
+}
+
+test "the pieces of a stream do not matter" {
+    let file = new_file()
+    let w = s2replay.wire.Writer.new()
+    add_message(mut w, SVC_SERVER_INFO, server_info())
+    add_message(mut w, 300, [1, 2, 3])
+    add_command(mut file, 8, PRE_GAME_TICK, packet_of(w))
+    add_command(mut file, 3, 64, [])
+    for piece in [1u64, 7, 4096] {
+        let demo = Demo.new(ConsumerMask.all())
+        assert play_file(mut demo, file, piece)? == "m40:15 m300:3 c8@0:25 c3@64:0 "
+        assert demo.world.clock.interval == 0.03125
+        assert demo.world.clock.seconds() == 2.0
+        assert demo.world.map_name() == "start"
+    }
+}
+
+test "a mask leaves out what nobody asked for" {
+    let file = new_file()
+    let w = s2replay.wire.Writer.new()
+    add_message(mut w, 145, [1])
+    add_message(mut w, 300, [1, 2])
+    add_message(mut w, 208, [1, 2, 3])
+    add_command(mut file, 7, 5, packet_of(w))
+    add_command(mut file, 2, 6, [9, 9])
+    let none = Demo.new(ConsumerMask.none())
+    assert play_file(mut none, file, 4096)? == "c7@5:0 c2@6:0 "
+    let mask = ConsumerMask.none()
+    mask.messages.add_family(.Citadel)
+    mask.commands.add(2)
+    let some = Demo.new(mask)
+    assert play_file(mut some, file, 4096)? == "m300:2 c7@5:0 c2@6:2 "
+}
+
+test "a wrapped user message counts as itself" {
+    let user = s2replay.pb.engine.CSVCMsg_UserMessage {}
+    user.msg_type = .Some(300)
+    user.msg_data = .Some([1, 2, 3, 4])
+    let w = s2replay.wire.Writer.new()
+    add_message(mut w, SVC_USER_MESSAGE, s2replay.pb.engine.CSVCMsg_UserMessage.encode(user))
+    let file = new_file()
+    add_command(mut file, 7, 1, packet_of(w))
+    let mask = ConsumerMask.none()
+    mask.messages.add(300)
+    let demo = Demo.new(mask)
+    assert play_file(mut demo, file, 4096)? == "m300:4 c7@1:0 "
+}
+
+test "a bad message does not stop the packet" {
+    let w = s2replay.wire.Writer.new()
+    add_message(mut w, SVC_SERVER_INFO, [0xff, 0xff])
+    add_message(mut w, SVC_UPDATE_STRING_TABLE, [8, 7])
+    add_message(mut w, 300, [1])
+    let file = new_file()
+    add_command(mut file, 7, 1, packet_of(w))
+    add_command(mut file, 7, 2, packet_of(s2replay.wire.Writer.new()))
+    let mask = ConsumerMask.none()
+    mask.messages.add(300)
+    let demo = Demo.new(mask)
+    assert play_file(mut demo, file, 4096)? == "m300:1 c7@1:0 c7@2:0 "
+    assert demo.world.failures == 2
+    let .Some(failure) = demo.world.first_failure else { fail Error.BadMagic }
+    assert failure.kind == 40
+    assert failure.tick == 1
+}
+
+test "a consumer can stop the demo" {
+    let file = new_file()
+    for tick in 1u32..5 { add_command(mut file, 3, tick, []) }
+    let demo = Demo.new(ConsumerMask.none())
+    let tape = Tape { stop_at: .Some(2) }
+    assert demo.push(file[0..file.len()], mut tape)? == .Stop
+    assert demo.push(file[0..file.len()], mut tape)? == .Stop
+    assert tape.text == "c3@1:0 c3@2:0 "
+    demo.finish()?
+}
+
+test "a compressed command is unpacked" {
+    // The block is the length four and a literal of four bytes.
+    let file = new_file()
+    add_command(mut file, 2 | 64, 1, [4, 12, 1, 2, 3, 4])
+    let commands = Commands.new()
+    commands.push(file[0..file.len()])
+    let .Some(command) = commands.next()? else { fail Error.Truncated }
+    assert command.kind == 2
+    assert command.is_packed
+    assert std.slice.eq(commands.payload(command)?, [1u8, 2, 3, 4])
+    assert commands.next()?.is_none()
+    commands.finish()?
+}
+
+test "a malformed stream is refused" {
+    let magic = Commands.new()
+    magic.push("not a demo at all")
+    assert (try magic.next()).err() == .Some(.BadMagic)
+
+    let large = new_file()
+    for number in [7u64, 1, MAX_COMMAND_BYTES + 1] { push_varint(mut large, number) }
+    let commands = Commands.new()
+    commands.push(large[0..large.len()])
+    assert (try commands.next()).err() == .Some(.TooLarge)
+
+    let endless = new_file()
+    for _ in 0..11 { endless.push(0xff) }
+    let varint = Commands.new()
+    varint.push(endless[0..endless.len()])
+    assert (try varint.next()).err() == .Some(.BadVarint)
+
+    let short = new_file()
+    add_command(mut short, 7, 1, [1, 2, 3])
+    let cut = Commands.new()
+    cut.push(short[0..short.len() - 1])
+    assert cut.next()?.is_none()
+    assert (try cut.finish()).err() == .Some(.Truncated)
+
+    let bad = new_file()
+    add_command(mut bad, 7 | 64, 1, [0xff, 0xff, 0xff])
+    let block = Commands.new()
+    block.push(bad[0..bad.len()])
+    let .Some(command) = block.next()? else { fail Error.Truncated }
+    assert (try block.payload(command)).err() == .Some(.BadBlock)
+}
+
+/// modifier returns an encoded modifier. A serial number of zero is left out.
+priv fn modifier(serial: u32, stacks: i32, is_removal: bool) -> Vec<u8> {
+    let entry = s2replay.pb.citadel.CModifierTableEntry {}
+    entry.entry_type = .Some(if is_removal { .Removed } else { .Active })
+    if serial > 0 { entry.serial_number = .Some(serial) }
+    if stacks > 0 { entry.stack_count = .Some(stacks) }
+    s2replay.pb.citadel.CModifierTableEntry.encode(entry)
+}
+
+test "modifiers merge, change places and end" {
+    let world = World.new()
+    let tape = Tape {}
+    for entry in [
+        modifier(0, 0, true), modifier(7, 1, false), modifier(0, 3, false), modifier(8, 0, false), modifier(8, 0, true), modifier(9, 2, false),
+    ] {
+        change_modifier(mut world, 4, entry[0..entry.len()], mut tape)?
+    }
+    assert tape.text.replace("ModifierChange.", "") == "Added:4:7:1 Refreshed:4:7:3 Removed:4:7:3 Added:4:8:0 Removed:4:8:0 Added:4:9:2 "
+    assert world.modifiers.len() == 1
+}
+
+test "a map that loads later replaces the first one" {
+    let world = World.new()
+    world.boot_map = "start"
+    load_root(mut world, 1, "start")
+    load_root(mut world, 2, "dl_midtown")
+    assert world.map_name() == "dl_midtown"
+    load_root(mut world, 3, "other")
+    assert world.map_name() == ""
+    unload_root(mut world, 3)
+    assert world.map_name() == "dl_midtown"
+}
+
+test "a full packet applies its tables and its packet" {
+    let table = s2replay.pb.engine.CDemoStringTables_table_t {}
+    table.table_name = .Some("ActiveModifiers")
+    let item = s2replay.pb.engine.CDemoStringTables_items_t {}
+    item.str = .Some("0")
+    item.data = .Some(modifier(5, 1, false))
+    table.items.push(item)
+    let tables = s2replay.pb.engine.CDemoStringTables {}
+    tables.tables.push(table)
+    let w = s2replay.wire.Writer.new()
+    add_message(mut w, 300, [1])
+    let packet = s2replay.pb.engine.CDemoPacket {}
+    packet.data = .Some(w.finish())
+    let full = s2replay.pb.engine.CDemoFullPacket {}
+    full.string_table = .Some(tables)
+    full.packet = .Some(packet)
+    let file = new_file()
+    add_command(mut file, 13, 9, s2replay.pb.engine.CDemoFullPacket.encode(full))
+    let mask = ConsumerMask.none()
+    mask.is_modifiers = true
+    mask.messages.add(300)
+    let demo = Demo.new(mask)
+    assert play_file(mut demo, file, 4096)? == "ModifierChange.Added:0:5:1 m300:1 c13@9:0 "
+}

@@ -1,0 +1,118 @@
+namespace s2replay.demo.entity
+
+/// FROM is the handle of entity 5 in the second recording.
+priv const FROM: u32 = 5 | (574 << 14)
+
+/// TO is the handle of entity 5 in the first recording, whose varint is a byte shorter.
+priv const TO: u32 = 5 | (20 << 14)
+
+/// Swap is an edit that gives entity 5 the serial number of the first recording.
+priv struct Swap {
+    /// deleted holds the entities that the stream deleted.
+    priv deleted: Vec<u32> = []
+}
+
+impl EntityEdit for Swap {
+    /// on_create replaces the serial number of entity 5.
+    fn on_create(mut e: Swap, index: u32, class: str, serial: u32) -> u32 {
+        if index == 5 && class == "CTarget" && serial == 574 { 20 } else { serial }
+    }
+
+    /// on_delete notes the entity.
+    fn on_delete(mut e: Swap, index: u32) { e.deleted.push(index) }
+
+    /// on_handle replaces the handle of entity 5.
+    fn on_handle(mut e: Swap, handle: u32) -> u32 { if handle == FROM { TO } else { handle } }
+}
+
+/// add_owner_and_count writes the fields that the rewriter must tell apart.
+priv fn add_owner_and_count(mut e: EntityWriter, owner: u32, count: u32) {
+    add_paths(mut e.data, [OWNER, COUNT])
+    e.data.uvarint32(owner)
+    e.data.uvarint32(count)
+    end_fields(mut e)
+}
+
+test "a rewrite changes serial numbers and handles and nothing else" {
+    let f = new_fixture()?
+    let e = EntityWriter {}
+    add_create(mut e, 5, 1, 574)
+    add_owner_and_count(mut e, 7 | (900 << 14), FROM)
+    add_create(mut e, 7, 1, 900)
+    add_owner_and_count(mut e, FROM, 1)
+    add_entry(mut e, 8, 3)
+    let message = message_of(e, true)
+    let old_lengths = message.serialized_entities.clone() ?? []
+
+    let (rewriter, swap) = (Rewriter.new(), Swap {})
+    rewriter.rewrite(f.schema, f.classes, mut message, mut swap)?
+    assert swap.deleted == [8u32]
+    let lengths = message.serialized_entities.clone() ?? []
+    assert lengths[0] == old_lengths[0]
+    assert lengths[1] == old_lengths[1] - 8
+
+    // The store reads the result, with the count that only looks like a handle unchanged.
+    let _ = apply(mut f, message, 1)?
+    assert f.entities.at(5).serial == 20
+    assert f.entities.at(7).serial == 900
+    assert f.entities.at(5).u32(slot_of(f, "m_hOwner")) == .Some(7 | (900 << 14))
+    assert f.entities.at(5).u32(slot_of(f, "m_nCount")) == .Some(FROM)
+    assert f.entities.at(7).u32(slot_of(f, "m_hOwner")) == .Some(TO)
+
+    // A later message can update an entity that the rewriter has seen.
+    let update = EntityWriter {}
+    add_entry(mut update, 7, 0)
+    add_owner_and_count(mut update, FROM, 2)
+    let next = message_of(update, true)
+    rewriter.rewrite(f.schema, f.classes, mut next, mut swap)?
+    let _ = apply(mut f, next, 2)?
+    assert f.entities.at(7).u32(slot_of(f, "m_hOwner")) == .Some(TO)
+    assert f.entities.at(7).u32(slot_of(f, "m_nCount")) == .Some(2)
+}
+
+test "a message with nothing to change keeps its bytes" {
+    let f = new_fixture()?
+    let e = EntityWriter {}
+    add_create(mut e, 1, 1, 1)
+    add_owner_and_count(mut e, 9, 9)
+    let message = message_of(e, true)
+    let before = s2replay.pb.engine.CSVCMsg_PacketEntities.encode(message)
+    let (rewriter, swap) = (Rewriter.new(), Swap {})
+    rewriter.rewrite(f.schema, f.classes, mut message, mut swap)?
+    assert s2replay.pb.engine.CSVCMsg_PacketEntities.encode(message) == before
+}
+
+test "a list of lengths that does not fit stops a change" {
+    let f = new_fixture()?
+    let e = EntityWriter {}
+    add_create(mut e, 1, 1, 1)
+    add_owner_and_count(mut e, FROM, 9)
+    let message = message_of(e, true)
+    message.serialized_entities = .Some([1])
+    let before = s2replay.pb.engine.CSVCMsg_PacketEntities.encode(message)
+    let (rewriter, swap) = (Rewriter.new(), Swap {})
+    let result: Option<()> = try rewriter.rewrite(f.schema, f.classes, mut message, mut swap)
+    assert result.is_none()
+    assert s2replay.pb.engine.CSVCMsg_PacketEntities.encode(message) == before
+}
+
+test "a baseline has its handles changed" {
+    let f = new_fixture()?
+    let w = s2replay.wire.Writer.new()
+    add_paths(mut w, [OWNER, COUNT])
+    w.uvarint32(FROM)
+    w.uvarint32(FROM)
+    let bytes = w.finish()
+    let (rewriter, swap) = (Rewriter.new(), Swap {})
+    let baseline = rewriter.rewrite_baseline(f.schema, f.classes, 1, bytes[0..bytes.len()], mut swap)? ?? []
+    f.classes.set_baseline(1, baseline[0..baseline.len()])?
+    let e = EntityWriter {}
+    add_create(mut e, 1, 1, 1)
+    add_paths(mut e.data, [])
+    let _ = apply(mut f, message_of(e, false), 1)?
+    assert f.entities.at(1).u32(slot_of(f, "m_hOwner")) == .Some(TO)
+    assert f.entities.at(1).u32(slot_of(f, "m_nCount")) == .Some(FROM)
+    assert rewriter.rewrite_baseline(f.schema, f.classes, 1, baseline[0..baseline.len()], mut swap)?.is_none()
+    let unknown: Option<Option<Vec<u8>>> = try rewriter.rewrite_baseline(f.schema, f.classes, 9, baseline[0..baseline.len()], mut swap)
+    assert unknown.is_none()
+}

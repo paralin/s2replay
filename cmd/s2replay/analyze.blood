@@ -1,0 +1,35 @@
+namespace s2replay
+
+/// analyze writes the analysis of a file to standard output, each record as soon as it is complete.
+priv fn analyze(
+    path: str, is_binary: bool, windows: Option<s2replay.analysis.WindowOptions>,
+) needs { std.sys.Fs, std.sys.Stdio } fails { s2replay.demo.file.Trouble } {
+    // The summary counts every event.
+    let kinds = s2replay.events.Kinds.all()
+    let demo = s2replay.demo.Demo.new(s2replay.events.mask_for(kinds))
+    let extractor = s2replay.events.Extractor.new(kinds, s2replay.analysis.Analyzer.new(windows))
+    s2replay.demo.file.play(path, mut demo, mut extractor) { mut x => try print_records(mut x.sink, is_binary) }?
+
+    // The end of the demo closes the rest.
+    extractor.sink.finish()
+    print_records(mut extractor.sink, is_binary)?
+}
+
+/// print_records writes the records that are ready and drops them.
+priv fn print_records(mut a: s2replay.analysis.Analyzer, is_binary: bool) needs { std.sys.Stdio } fails { s2replay.demo.file.Trouble } {
+    // Most pieces of a file close a few modifiers.
+    if a.records.is_empty() { return }
+    if is_binary {
+        let frames = proto.Writer.new()
+        for record in a.records {
+            frames.raw_varint(s2replay.pb.analysis.AnalysisRecord.encoded_len(record))
+            s2replay.pb.analysis.AnalysisRecord.write(record, mut frames)
+        }
+        print(frames.view_of())?
+    } else {
+        let lines = s2replay.json.Writer.new(.Plain)
+        for record in a.records { s2replay.analysis.jsonl.write_record(record, mut lines) }
+        print(lines.view_of())?
+    }
+    a.records.clear()
+}

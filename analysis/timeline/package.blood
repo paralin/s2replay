@@ -1,0 +1,13 @@
+/// s2replay.analysis.timeline reduces a demo to columns with a fixed step, which a viewer can draw without playing the demo.
+Package {
+    name: "s2replay.analysis.timeline"
+    deps: [
+        Dep { name: "s2replay.demo", caps: [] }
+        Dep { name: "s2replay.demo.entity", caps: [] }
+        Dep { name: "s2replay.events", caps: [] }
+        Dep { name: "s2replay.pb.analysis", caps: [] }
+        Dep { name: "s2replay.pb.event", caps: [] }
+        Dep { name: "s2replay.wire", caps: [] }
+    ]
+    caps: []
+}

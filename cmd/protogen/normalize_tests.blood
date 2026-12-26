@@ -1,0 +1,40 @@
+namespace protogen
+
+test "a proto2 schema loses its defaults, extension ranges and required labels" {
+    let source = "syntax = \"proto2\";\n  extensions 100 to 201;\n  optional int32 slot = 1 [default = -1];\n  required string stamp = 2;\n"
+    assert normalize_source(source) == "syntax = \"proto3\";\n\n  optional int32 slot = 1;\n  optional string stamp = 2;\n"
+}
+
+test "an enum without a zero value gains one" {
+    let source = "syntax = \"proto2\";\nenum Kind {\n  // A = 0;\n  KIND_A = 2;\n}\n"
+    assert normalize_source(source) == "syntax = \"proto3\";\nenum Kind { UNSPECIFIED = 0;\n  // A = 0;\n  KIND_A = 2;\n}\n"
+}
+
+test "an enum's zero value moves in front" {
+    let source = "syntax = \"proto2\";\nenum Kind {\n  ERROR = -1;\n  STOP = 0;\n}\n"
+    assert normalize_source(source) == "syntax = \"proto3\";\nenum Kind { STOP = 0;\n  ERROR = -1;\n\n}\n"
+}
+
+test "a zero value named unknown is renamed outside comments" {
+    let source = "syntax = \"proto3\";\nenum Kind {\n  // KIND_UNKNOWN = 0;\n  KIND_UNKNOWN = 0;\n}\n"
+    assert normalize_source(source) == "syntax = \"proto3\";\nenum Kind {\n  // KIND_UNKNOWN = 0;\n  KIND_UNSPECIFIED = 0;\n}\n"
+}
+
+test "a proto3 schema stays as it is" {
+    let source = "syntax = \"proto3\";\nenum Kind {\n  KIND_A = 0;\n}\n"
+    assert normalize_source(source) == source
+}
+
+test "a proto2 repeated number is unpacked unless it says otherwise" {
+    // Resolve the same fields under both rules.
+    let source = "syntax = \"proto3\";\nmessage M {\n  repeated uint32 b = 2;\n  repeated uint32 a = 1 [packed = true];\n}\n"
+    let .Some(schema) = proto.gen.build_one("m.proto", source).schema else { assert false; return }
+    let proto2: Set<str> = Set.new()
+    proto2.insert("m.proto")
+    match_proto2(mut schema, proto2)
+
+    // The fields are in the order of their numbers.
+    let codec = proto.gen.generate_all(schema)[0].content.clone()
+    assert codec.contains("w.packed_uint32(1, ")
+    assert !codec.contains("w.packed_uint32(2, ")
+}

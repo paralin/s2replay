@@ -1,0 +1,126 @@
+namespace s2replay.analysis.timeline
+
+/// SCAN_SAMPLES is the number of samples between two searches for new objects.
+priv const SCAN_SAMPLES: u32 = 20
+
+/// CLOCK_DRIFT_SECONDS is how far the clock of the match may be from the samples before the timeline says so.
+priv const CLOCK_DRIFT_SECONDS: f64 = 0.25
+
+/// PATH_UNITS is how far an object moves before its path has a new point.
+priv const PATH_UNITS: f32 = 100.0
+
+/// OBJECT_CLASSES holds the classes of the objects on the map.
+priv const OBJECT_CLASSES: [(str, s2replay.pb.analysis.TimelineObjectKind); 9] = [
+    ("CNPC_TrooperBoss", .Guardian),
+    ("CNPC_Boss_Tier2", .Walker),
+    ("CNPC_BarrackBoss", .BaseGuardian),
+    ("CCitadel_Destroyable_Building", .Shrine),
+    ("CNPC_Boss_Tier3", .Patron),
+    ("CNPC_MidBoss", .MidBoss),
+    ("CNPC_Neutral_SinnersSacrifice", .SinnersSacrifice),
+    ("CCitadelItemPickupIdol", .Urn),
+    ("CCitadelIdolReturnTrigger", .UrnReturn),
+]
+
+/// Tracked is an object that exists.
+@derive(Copy, Eq, Show)
+priv struct Tracked {
+    /// entity is the index of the object.
+    priv entity: u32
+    /// serial tells it from others that had its index before.
+    priv serial: u32
+    /// place is the place of its message.
+    priv place: u64
+}
+
+/// kind_of returns the kind of an object by its class.
+priv fn kind_of(name: str) -> Option<s2replay.pb.analysis.TimelineObjectKind> {
+    for (class, kind) in OBJECT_CLASSES { if class == name { return .Some(kind) } }
+    .None
+}
+
+/// sample_objects takes one sample of the objects and of the clock.
+priv fn sample_objects(mut t: Timeline, world: s2replay.demo.World, fields: s2replay.events.Fields, sample: u32) {
+    // New objects are rare.
+    if sample % SCAN_SAMPLES == 0 { find_objects(mut t, world, fields, sample) }
+    sample_clock(mut t, world, sample)
+
+    // Keep the objects that still exist.
+    let kept: Vec<Tracked> = []
+    let tracked = std.mem.replace(mut t.objects, [])
+    for object in tracked {
+        if sample_object(mut t.out.objects[object.place], world, fields, object, sample) {
+            kept.push(object)
+        } else {
+            t.out.objects[object.place].gone_sample = sample
+        }
+    }
+    t.objects = kept
+}
+
+/// find_objects starts to follow objects that appeared since the last search, and finds the game rules.
+priv fn find_objects(mut t: Timeline, world: s2replay.demo.World, fields: s2replay.events.Fields, sample: u32) {
+    for index in 0..world.entities.len().to_u32() {
+        // Most entities are something else.
+        let e: view s2replay.demo.entity.Entity = world.entities.at(index)
+        if !(e.phase is .Active) || !world.classes.at(e.class).is_wanted { continue }
+        let name: view str = world.classes.at(e.class).name
+        if t.rules is .None && name == s2replay.events.RULES_CLASS { t.rules = .Some(index) }
+        let .Some(kind) = kind_of(name) else { continue }
+        let is_known = false
+        for object in t.objects { if object.entity == index { is_known = true } }
+        if is_known { continue }
+
+        // A dead object can stay in the world.
+        let s = fields.sample(world, index)
+        if s.life_state.value != 0 { continue }
+        t.objects.push(Tracked { entity: index, serial: e.serial, place: t.out.objects.len() })
+        t.out.objects.push(s2replay.pb.analysis.TimelineObject {
+            kind, team: s.team.value, x: s.position.values[0], y: s.position.values[1], z: s.position.values[2], max_health: s.max_health.value,
+            first_sample: sample,
+        })
+    }
+}
+
+/// sample_object adds what changed about an object, and says whether it still exists.
+priv fn sample_object(
+    mut row: s2replay.pb.analysis.TimelineObject, world: s2replay.demo.World, fields: s2replay.events.Fields, object: Tracked, sample: u32,
+) -> bool {
+    // Another entity can have taken its index.
+    if !world.entities.has(object.entity) { return false }
+    let e: view s2replay.demo.entity.Entity = world.entities.at(object.entity)
+    if !(e.phase is .Active) || e.serial != object.serial || kind_of(world.classes.at(e.class).name) != .Some(row.kind) { return false }
+    let s = fields.sample(world, object.entity)
+    if s.life_state.value != 0 { return false }
+
+    // Note only a change of the health.
+    let last = row.health.len()
+    if s.health.is_set && (last == 0 || row.health[last - 1] != s.health.value) {
+        row.health_samples.push(sample)
+        row.health.push(s.health.value)
+    }
+    if !s.position.is_whole() { return true }
+
+    // Note only a real move.
+    let (x, y) = if row.path_x.is_empty() { (row.x, row.y) } else { (row.path_x[row.path_x.len() - 1], row.path_y[row.path_y.len() - 1]) }
+    let (dx, dy) = (s.position.values[0] - x, s.position.values[1] - y)
+    if dx * dx + dy * dy > PATH_UNITS * PATH_UNITS {
+        row.path_samples.push(sample)
+        row.path_x.push(s.position.values[0])
+        row.path_y.push(s.position.values[1])
+    }
+    true
+}
+
+/// sample_clock notes the clock of the match when it left the last note, as it does at the start and in a pause.
+priv fn sample_clock(mut t: Timeline, world: s2replay.demo.World, sample: u32) {
+    // The clock needs the game rules.
+    let .Some(rules) = t.rules else { return }
+    let .Some(now) = s2replay.events.match_seconds(world, rules) else { return }
+    if t.out.clock.len() > 0 {
+        let last: view s2replay.pb.analysis.TimelineClock = t.out.clock[t.out.clock.len() - 1]
+        let expected = last.match_seconds + (sample - last.sample).to_f64() * STEP_SECONDS
+        if (expected - now).abs() <= CLOCK_DRIFT_SECONDS { return }
+    }
+    t.out.clock.push(s2replay.pb.analysis.TimelineClock { sample, match_seconds: now })
+}

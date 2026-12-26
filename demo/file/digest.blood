@@ -1,0 +1,22 @@
+namespace s2replay.demo.file
+
+/// sha256_of returns the SHA-256 digest of a file in lowercase hexadecimal digits.
+pub fn sha256_of(path: str) -> str needs { std.sys.Fs } fails { Trouble } {
+    try { digest_pieces(path)? } catch {
+        std.sys.IoError { kind, path: at } => fail Trouble { message: "${if at.is_empty() { path } else { at }}: ${kind}" },
+    }
+}
+
+/// digest_pieces reads a file in pieces.
+priv fn digest_pieces(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    // The memory for the piece serves the whole file.
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let piece = std.bytes.Bytes.with_capacity(PIECE_BYTES)
+    let digest = s2replay.digest.Sha256.new()
+    while std.sys.Fs.read_some(fd, mut piece)? > 0 {
+        digest.push(piece.view_of())
+        piece.clear()
+    }
+    digest.finish()
+}

@@ -1,0 +1,34 @@
+namespace s2replay.demo
+
+/// Flow says whether the demo goes on.
+@derive(Copy, Eq, Show)
+pub enum Flow {
+    /// Continue asks for the next command.
+    Continue,
+    /// Stop ends the demo behind the current command.
+    Stop,
+}
+
+/// Message names a message of a packet.
+@derive(Copy, Eq, Show)
+pub struct Message {
+    /// kind is the message's number.
+    pub kind: u32
+    /// tick is the tick of the command that holds it, or PRE_GAME_TICK.
+    pub tick: u32
+}
+
+/// Consumer reads a demo while it plays. Each call sees the state right behind the change that it reports, and gets the calls
+/// in the order of the stream. A payload is valid only during the call.
+pub trait Consumer {
+    /// on_message gets a message that the mask asks for. Decode the payload with the message's codec.
+    fn on_message(mut c: Self, world: World, message: Message, payload: [u8])
+    /// on_entity gets a change of any entity while the mask asks for a class. Only the entities of such classes have values. A
+    /// deleted entity still has its values during the call.
+    fn on_entity(mut c: Self, world: World, index: u32, change: s2replay.demo.entity.Change)
+    /// on_modifier gets a change of the modifier at an index of World.modifiers. A removed modifier is still there during the
+    /// call.
+    fn on_modifier(mut c: Self, world: World, index: u32, change: ModifierChange)
+    /// on_command gets each command behind its messages. The payload is empty unless the mask asks for it.
+    fn on_command(mut c: Self, world: World, command: Command, payload: [u8]) -> Flow
+}

@@ -1,0 +1,117 @@
+namespace protogen
+
+/// PROTO2_SYNTAX is the line that marks a proto2 schema.
+priv const PROTO2_SYNTAX: str = "syntax = \"proto2\";"
+
+/// UNKNOWN_ZERO ends a zero value whose variant would collide with the generated Unknown(i32).
+priv const UNKNOWN_ZERO: str = "_UNKNOWN = 0;"
+
+/// UNSPECIFIED_ZERO replaces UNKNOWN_ZERO. The names of enum values never reach the wire.
+priv const UNSPECIFIED_ZERO: str = "_UNSPECIFIED = 0;"
+
+/// is_proto2 reports whether the schema text is proto2.
+pub fn is_proto2(source: str) -> bool { source.contains(PROTO2_SYNTAX) }
+
+/// normalize_source returns a schema in the subset of proto3 that proto.gen accepts, with the same wire format.
+/// It expects one declaration on each line, as every schema here is written, and it keeps each line's number.
+pub fn normalize_source(source: str) -> str {
+    // A proto2 schema needs more than the renamed zero values.
+    let lines = source.lines()
+    let proto2 = is_proto2(source)
+
+    // Rewrite each declaration in place, so that diagnostics name the line of the source.
+    let out: str = ""
+    for i in 0..lines.len() {
+        let line = if proto2 && !is_comment(lines[i]) { proto3_line(lines, i) } else { lines[i].clone() }
+        out.push(if is_comment(line) { line } else { line.replace(UNKNOWN_ZERO, UNSPECIFIED_ZERO) })
+        out.push("\n")
+    }
+    out
+}
+
+/// is_comment reports whether the line holds only a comment.
+priv fn is_comment(line: str) -> bool { line.trim().starts_with("//") }
+
+/// proto3_line returns the proto3 form of the proto2 declaration at an index.
+priv fn proto3_line(lines: Vec<str>, at: u64) -> str {
+    // Proto3 has no extension ranges. Their fields arrive as unknown fields.
+    let line = lines[at].clone()
+    let text = line.trim()
+    if text == PROTO2_SYNTAX { return "syntax = \"proto3\";" }
+    if text.starts_with("extensions ") { return "" }
+
+    // The first value of a proto3 enum is zero, which a proto2 enum can hold later or lack.
+    if text.starts_with("enum ") { return "$line ${zero_value(lines, at)}" }
+    if is_moved_zero(lines, at) { return "" }
+
+    // An optional field keeps its presence. Readers of a field supply its declared default.
+    let start = line.find(" [default = ") ?? line.len()
+    let kept = if start < line.len() { "${line[0..start]};" } else { line }
+    if text.starts_with("required ") { kept.replace("required ", "optional ") } else { kept }
+}
+
+/// zero_value returns the declaration to put first in the enum that opens at an index, or no text when zero is already first.
+priv fn zero_value(lines: Vec<str>, open: u64) -> str {
+    for i in open + 1..lines.len() {
+        let text = lines[i].trim()
+        if text == "}" { break }
+        if is_zero(text) { return if is_moved_zero(lines, i) { text } else { "" } }
+    }
+    "UNSPECIFIED = 0;"
+}
+
+/// is_moved_zero reports whether the line is an enum's zero value behind another value.
+priv fn is_moved_zero(lines: Vec<str>, at: u64) -> bool {
+    if !is_zero(lines[at].trim()) { return false }
+    let i = at
+    while i > 0 {
+        i -= 1
+        let text = lines[i].trim()
+        if text.starts_with("enum ") { return false }
+        if !text.is_empty() && !text.starts_with("//") { return true }
+    }
+    false
+}
+
+/// is_zero reports whether the declaration is an enum value of zero.
+priv fn is_zero(text: str) -> bool { text.ends_with(" = 0;") && !text.starts_with("//") }
+
+/// match_proto2 gives a resolved schema the wire rules that proto2 sources rely on, and the field order that the other codecs write.
+/// The set names the paths of the proto2 sources.
+pub fn match_proto2(mut schema: proto.gen.Schema, proto2: Set<str>) {
+    for f in 0..schema.files.len() {
+        let unpacked = proto2.contains(schema.files[f].path)
+        for m in 0..schema.files[f].messages.len() {
+            // Repeated numbers are unpacked in proto2 unless the field says otherwise.
+            if unpacked {
+                for k in 0..schema.files[f].messages[m].members.len() { unpack(mut schema.files[f].messages[m].members[k]) }
+            }
+
+            // Every other codec writes fields in the order of their numbers.
+            schema.files[f].messages[m].members.sort_by({ (a: proto.gen.Member, b: proto.gen.Member) -> std.Ordering =>
+                member_number(a).cmp(member_number(b))
+            })
+        }
+    }
+}
+
+/// unpack marks a repeated field as unpacked when it does not say how it is stored.
+priv fn unpack(mut member: proto.gen.Member) {
+    if member is .Field(field) && field.label is .Repeated && field.packed is .None {
+        let changed = field.clone()
+        changed.packed = .Some(false)
+        member = .Field(changed)
+    }
+}
+
+/// member_number returns the lowest field number of the member.
+priv fn member_number(member: proto.gen.Member) -> u32 {
+    match member {
+        .Field { field } => field.number,
+        .Oneof { oneof } => {
+            let lowest = std.u32.MAX
+            for field in oneof.fields { lowest = std.num.min(lowest, field.number) }
+            lowest
+        },
+    }
+}

@@ -1,0 +1,129 @@
+namespace s2replay.demo.entity
+
+/// HANDLE_INDEX_BITS is the width of the entity index in a handle. The serial number follows above it.
+priv const HANDLE_INDEX_BITS: u32 = 14
+
+/// NO_HANDLE is the handle that names no entity. A handle with every bit set names none either.
+pub const NO_HANDLE: u32 = 0xff_ffff
+
+/// Phase says whether an index has an entity.
+@derive(Copy, Eq, Show)
+pub enum Phase {
+    /// Absent means that the index is free.
+    Absent,
+    /// Active means that the entity is in the current snapshot.
+    Active,
+    /// Left means that the entity still exists but its updates have stopped.
+    Left,
+}
+
+/// Entity is one networked entity, or a free index.
+pub struct Entity {
+    /// class is the number of the entity's class.
+    pub class: u32 = 0
+    /// serial tells the entity from others that had its index before.
+    pub serial: u32 = 0
+    /// phase says whether the entity exists.
+    pub phase: Phase = .Absent
+    /// state is the entity's values. A free index keeps the memory for its next entity.
+    priv state: State = State {}
+}
+
+/// Number is a value with the kind that the stream gave it.
+@derive(Copy, Eq, Show)
+priv enum Number {
+    /// Unsigned is a number of at least zero.
+    Unsigned(u64),
+    /// Signed is a number that can be negative.
+    Signed(i64),
+    /// Float is a float.
+    Float(f32),
+}
+
+/// handle_index returns the entity index in a handle.
+pub fn handle_index(handle: u32) -> u32 {
+    handle & ((1u32 << HANDLE_INDEX_BITS) - 1)
+}
+
+/// handle_serial returns the serial number in a handle.
+pub fn handle_serial(handle: u32) -> u32 {
+    handle >> HANDLE_INDEX_BITS
+}
+
+/// number returns one part of a value, or nothing when the entity does not have it.
+priv fn number(e: Entity, slot: Slot, lane: u64) -> Option<Number> {
+    let at = find_cell(e.state, slot)?
+    let bits = e.state.cells[at + lane].bits
+    match slot.codec {
+        .Signed | .SignedByte => .Some(.Signed(bits.to_i64())),
+        .Float(_) | .Vector { .. } | .Normal | .PitchYaw(_) | .Angles(_) | .PreciseAngles | .CoordAngles => .Some(.Float(std.f32.from_bits(bits.to_u32()))),
+        .Text | .Block => .None,
+        _ => .Some(.Unsigned(bits)),
+    }
+}
+
+/// tick returns the tick of the last write of a value. A value from the class baseline has tick zero, and
+/// one from a command before the first tick has every bit set.
+pub fn Entity.tick(e: Entity, slot: Slot) -> Option<u32> {
+    .Some(e.state.cells[find_cell(e.state, slot)?].tick)
+}
+
+/// u64 returns a whole number of at least zero.
+pub fn Entity.u64(e: Entity, slot: Slot) -> Option<u64> {
+    match number(e, slot, 0)? {
+        .Unsigned(value) => .Some(value),
+        .Signed(value) => if value < 0 { .None } else { .Some(value.to_u64()) },
+        .Float(_) => .None,
+    }
+}
+
+/// u32 returns a whole number that fits 32 bits.
+pub fn Entity.u32(e: Entity, slot: Slot) -> Option<u32> {
+    let value = e.u64(slot)?
+    if value > 0xffff_ffff { .None } else { .Some(value.to_u32()) }
+}
+
+/// i32 returns a whole number that fits 32 bits with a sign.
+pub fn Entity.i32(e: Entity, slot: Slot) -> Option<i32> {
+    match number(e, slot, 0)? {
+        .Unsigned(value) => if value > 0x7fff_ffff { .None } else { .Some(value.to_i32()) },
+        .Signed(value) => .Some(value.to_i32()),
+        .Float(_) => .None,
+    }
+}
+
+/// f32 returns any number as a float.
+pub fn Entity.f32(e: Entity, slot: Slot) -> Option<f32> {
+    match number(e, slot, 0)? {
+        .Unsigned(value) => .Some(value.to_f32()),
+        .Signed(value) => .Some(value.to_f32()),
+        .Float(value) => .Some(value),
+    }
+}
+
+/// bool returns a flag.
+pub fn Entity.bool(e: Entity, slot: Slot) -> Option<bool> {
+    if slot.codec is .Bool { .Some(e.u64(slot)? != 0) } else { .None }
+}
+
+/// vec3 returns a value of at least three floats.
+pub fn Entity.vec3(e: Entity, slot: Slot) -> Option<s2replay.wire.Vec3> {
+    // Every value with three parts holds floats.
+    if lanes(slot.codec) < 3 { return .None }
+    let at = find_cell(e.state, slot)?
+    let cells: view Vec<Cell> = e.state.cells
+    let (x, y, z) = (cells[at].bits.to_u32(), cells[at + 1].bits.to_u32(), cells[at + 2].bits.to_u32())
+    .Some(s2replay.wire.Vec3 { x: std.f32.from_bits(x), y: std.f32.from_bits(y), z: std.f32.from_bits(z) })
+}
+
+/// bytes returns a text or a block. The stream does not promise UTF-8.
+pub fn Entity.bytes(e: Entity, slot: Slot) -> Option<[u8]> {
+    // Only these two codecs keep bytes.
+    if !(slot.codec is .Text | .Block) { return .None }
+    let at = find_cell(e.state, slot)?
+
+    // A slot of another class can lead to a number.
+    let text = e.state.cells[at].bits
+    if text == 0 || text > e.state.text_count { return .None }
+    .Some(e.state.texts[text - 1].view_of())
+}

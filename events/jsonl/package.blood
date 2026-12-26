@@ -1,0 +1,12 @@
+/// s2replay.events.jsonl writes events as JSON Lines.
+Package {
+    name: "s2replay.events.jsonl"
+    deps: [
+        Dep { name: "s2replay.demo", caps: [] }
+        Dep { name: "s2replay.demo.entity", caps: [] }
+        Dep { name: "s2replay.events", caps: [] }
+        Dep { name: "s2replay.json", caps: [] }
+        Dep { name: "s2replay.pb.event", caps: [] }
+    ]
+    caps: []
+}

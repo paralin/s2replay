@@ -1,0 +1,6 @@
+/// s2replay.demo.file plays demos from files. It is the one part of the library that needs the filesystem.
+Package {
+    name: "s2replay.demo.file"
+    deps: [Dep { name: "s2replay.demo", caps: [] }, Dep { name: "s2replay.digest", caps: [] }]
+    caps: [.Fs]
+}

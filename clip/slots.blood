@@ -1,0 +1,227 @@
+namespace s2replay.clip
+
+/// BASELINE_TABLE is the string table with the values that the entities of each class start from. Its keys are class numbers.
+priv const BASELINE_TABLE: str = "instancebaseline"
+
+/// Change is a new key or value for an entry of a string table.
+priv struct Change {
+    /// index is the place of the entry.
+    priv index: u32
+    /// key is the key, or empty to keep the one that the game has.
+    priv key: str
+    /// value is the value, or nothing to keep the one that the game has.
+    priv value: Option<Vec<u8>>
+}
+
+/// TableFormat is the number of a string table and the form of its messages.
+@derive(Copy, Eq, Show)
+priv struct TableFormat {
+    /// id is the number.
+    priv id: u32
+    /// format is the form.
+    priv format: s2replay.demo.table.Format
+}
+
+/// table_format finds a string table that the signon of a demo creates.
+priv fn table_format(world: s2replay.demo.World, name: str) -> Option<TableFormat> {
+    // The number of a table is its place.
+    let id = world.tables.find(name)?
+    let table = (try world.tables.at(id.to_i32())).ok()?
+    .Some(TableFormat { id: id.to_u32(), format: table.format })
+}
+
+/// update_of returns an encoded CSVCMsg_UpdateStringTable with some changes, which must be in the order of their indexes. It writes every
+/// key whole and every value without compression.
+priv fn update_of(t: TableFormat, changes: Vec<Change>) -> Vec<u8> fails { s2replay.wire.Error } {
+    // The entries form one stream of bits.
+    let w = s2replay.wire.Writer.new()
+    let next: u32 = 0
+    for c in changes {
+        // An entry follows the one before, or leaves a gap of at least one.
+        w.bits(if c.index == next { 1 } else { 0 }, 1)
+        if c.index != next { w.uvarint32(c.index - next - 1) }
+        next = c.index + 1
+
+        // A key ends with a zero, and begins with no part of an earlier one.
+        w.bits(if c.key == "" { 0 } else { 1 }, 1)
+        if c.key != "" {
+            w.bits(0, 1)
+            w.append(std.bytes.of_str(c.key), 0, c.key.len() * 8)?
+            w.bits(0, 8)
+        }
+        w.bits(if c.value is .Some(_) { 1 } else { 0 }, 1)
+        if c.value is .Some(value) { put_value(mut w, t.format, value[0..value.len()])? }
+    }
+    let count = changes.len().to_i32()
+    s2replay.pb.engine.CSVCMsg_UpdateStringTable.encode(s2replay.pb.engine.CSVCMsg_UpdateStringTable {
+        table_id: .Some(t.id.to_i32()), num_changed_entries: .Some(count), string_data: .Some(w.finish()),
+    })
+}
+
+/// put_value writes a value in the form of its table.
+priv fn put_value(mut w: s2replay.wire.Writer, format: s2replay.demo.table.Format, value: [u8]) fails { s2replay.wire.Error } {
+    // A table without a fixed size gives the size of each value.
+    if !format.is_fixed {
+        if format.flags & 1 != 0 { w.bits(0, 1) }
+        if format.is_varint { w.ubitvar(value.len().to_u32()) } else { w.bits(value.len().to_u32(), 17) }
+        w.append(value, 0, value.len() * 8)?
+        return
+    }
+
+    // Zeros fill a value that is shorter than the size.
+    let bits = format.size_bits.to_u64()
+    let known = std.num.min(bits, value.len() * 8)
+    w.append(value, 0, known)?
+    while known < bits {
+        w.bits(0, 1)
+        known += 1
+    }
+}
+
+/// tables_update returns a stream of messages that set every entry of some string tables, and its length in bits. A demo can create a
+/// table only once, so a clip brings the tables of the game to the state of a segment by updates. They cannot remove an entry.
+priv fn tables_update(snapshot: s2replay.pb.engine.CDemoStringTables, base: s2replay.demo.World) -> (Vec<u8>, u64) fails { s2replay.wire.Error } {
+    let w = s2replay.wire.Writer.new()
+    for table in snapshot.tables {
+        // The game numbers the tables as the first demo creates them.
+        let .Some(format) = table_format(base, table.table_name ?? "") else { continue }
+        if table.items.is_empty() { continue }
+        let changes: Vec<Change> = []
+        for i in 0..table.items.len() {
+            let item: view s2replay.pb.engine.CDemoStringTables_items_t = table.items[i]
+            let has_value = if item.data is .Some(data) { data.len() > 0 } else { false }
+            changes.push(Change { index: i.to_u32(), key: item.str.clone() ?? "", value: if has_value { item.data.clone() } else { .None } })
+        }
+        let body = update_of(format, changes)?
+        put_message(mut w, s2replay.demo.SVC_UPDATE_STRING_TABLE, body[0..body.len()])?
+    }
+    let bits = w.position()
+    (w.finish(), bits)
+}
+
+/// Slots gives each class baseline one place in the string table of the clip.
+///
+/// A demo numbers the entries in the order in which its classes first appear, so two demos disagree. The game cannot remove a key, so
+/// the order of the clip only grows: a key keeps the place that it first took, and a new one takes the next free place.
+priv struct Slots {
+    /// keys holds the key at each place in the clip.
+    priv keys: Vec<str> = []
+    /// source holds the key at each place in the demo of the current segment.
+    priv source: Vec<str> = []
+}
+
+/// place_of returns the place of a key in the clip, and adds a key that is new.
+priv fn place_of(mut s: Slots, key: str) -> u32 {
+    for i in 0..s.keys.len() { if s.keys[i] == key { return i.to_u32() } }
+    s.keys.push(key.clone())
+    s.keys.len().to_u32() - 1
+}
+
+/// align puts the class baselines of a snapshot in the order of the clip, and takes the order of the snapshot as that of the source. A key
+/// that the snapshot lacks gets no value, which leaves the one that the game has.
+priv fn align(mut s: Slots, mut snapshot: s2replay.pb.engine.CDemoStringTables) {
+    for t in 0..snapshot.tables.len() {
+        if (snapshot.tables[t].table_name.clone() ?? "") != BASELINE_TABLE { continue }
+
+        // Every key gets a place before any item moves.
+        let items = std.mem.replace(mut snapshot.tables[t].items, [])
+        let places: Vec<u32> = []
+        s.source.clear()
+        for item in items {
+            let key = item.str.clone() ?? ""
+            places.push(place_of(mut s, key))
+            s.source.push(key)
+        }
+        for key in s.keys { snapshot.tables[t].items.push(s2replay.pb.engine.CDemoStringTables_items_t { str: .Some(key.clone()) }) }
+        let at: u64 = 0
+        for item in move items {
+            snapshot.tables[t].items[places[at].to_u64()] = item
+            at += 1
+        }
+        return
+    }
+}
+
+/// carry_snapshot gives the class baselines of a snapshot the serial numbers of the clip.
+priv fn carry_snapshot(mut snapshot: s2replay.pb.engine.CDemoStringTables, mut carry: Carry, base: s2replay.demo.World) {
+    for t in 0..snapshot.tables.len() {
+        if (snapshot.tables[t].table_name.clone() ?? "") != BASELINE_TABLE { continue }
+        for i in 0..snapshot.tables[t].items.len() {
+            let key = snapshot.tables[t].items[i].str.clone() ?? ""
+            let data = snapshot.tables[t].items[i].data.clone() ?? []
+            if carry_baseline(mut carry, base, key, data[0..data.len()]) is .Some(value) { snapshot.tables[t].items[i].data = .Some(value) }
+        }
+    }
+}
+
+/// remap returns a stream whose updates of the class baselines name the places of the clip, or nothing when it has none.
+priv fn remap(
+    mut s: Slots, data: [u8], from: TableFormat, to: TableFormat, mut carry: Carry, base: s2replay.demo.World,
+) -> Option<Vec<u8>> fails { s2replay.wire.Error, proto.Error, s2replay.demo.table.Error, Error } {
+    // Few packets have such an update, so begin a copy only at the first one.
+    let w: Option<s2replay.wire.Writer> = .None
+    let r = s2replay.wire.Reader.new(data)
+    let body = std.bytes.Bytes.new()
+    let copied: u64 = 0
+    while r.remaining() >= MIN_MESSAGE_BITS {
+        let at = r.position()
+        let kind = r.ubitvar(data)?
+        let bits = r.uvarint32(data)?.to_u64() * 8
+        if kind != s2replay.demo.SVC_UPDATE_STRING_TABLE {
+            r.skip(bits)?
+            continue
+        }
+        body.clear()
+        r.copy_into(data, bits, mut body)?
+        let update = s2replay.pb.engine.CSVCMsg_UpdateStringTable.decode(body.view_of(), proto.Options { max_message_bytes: body.len() })?
+        if (update.table_id ?? 0) != from.id.to_i32() { continue }
+
+        // Copy the messages before it, and write it again.
+        let out = std.mem.replace(mut w, .None) ?? s2replay.wire.Writer.new()
+        out.append(data, copied, at)?
+        let changed = remap_update(mut s, update, from.format, to, mut carry, base)?
+        put_message(mut out, kind, changed[0..changed.len()])?
+        copied = r.position()
+        w = .Some(out)
+    }
+    if move w is .Some(out) {
+        out.append(data, copied, r.position())?
+        return .Some(out.finish())
+    }
+    .None
+}
+
+/// remap_update returns an update of the class baselines for the clip. Every entry has its whole key, so an entry that takes a new place
+/// creates the key there.
+priv fn remap_update(
+    mut s: Slots, update: s2replay.pb.engine.CSVCMsg_UpdateStringTable, format: s2replay.demo.table.Format, to: TableFormat, mut carry: Carry,
+    base: s2replay.demo.World,
+) -> Vec<u8> fails { s2replay.wire.Error, s2replay.demo.table.Error, Error } {
+    // An update leaves out a key that the demo already gave.
+    let bytes = update.string_data.clone() ?? []
+    let data = bytes[0..bytes.len()]
+    let entries = s2replay.demo.table.Entries.new()
+    let changes: Vec<Change> = []
+    entries.start(format, update.num_changed_entries ?? 0, data)?
+    while entries.next(data)? is .Some(entry) {
+        let at = entry.index.to_u64()
+        s.source.reserve((at + 1).saturating_sub(s.source.len()))
+        while s.source.len() <= at { s.source.push("") }
+        if entry.has_key && entries.key().len() > 0 { s.source[at] = std.text.from_utf8_lossy(entries.key()) }
+        let key = s.source[at].clone()
+        if key == "" { fail .NoKey }
+        let value: Option<Vec<u8>> = .None
+        if entry.has_value {
+            let carried = carry_baseline(mut carry, base, key, entries.value())
+            value = .Some(carried ?? copy_of(entries.value()))
+        }
+
+        // The last value for a place stays, as it would in the game.
+        let index = place_of(mut s, key)
+        let known: u64 = 0
+        while known < changes.len() && changes[known].index != index { known += 1 }
+        if known == changes.len() { changes.push(Change { index, key, value }) } else if value is .Some(_) { changes[known].value = value }
+    }
+    changes.sort_by { a, b => a.index.cmp(b.index) }
+    update_of(to, changes)?
+}

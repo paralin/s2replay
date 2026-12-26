@@ -1,0 +1,49 @@
+Lock {
+  deps: [
+    LockedDep {
+      name: "blood_cli"
+      url: "https://github.com/aperturerobotics/blood-cli.git"
+      version: "0.1.0"
+      commit: "195a945201279273b8f2ed961a597d071dcd790c"
+      hash: "blake3:cb134841d68b2e9d4ecffd41147d8192e5237bbb4703e9397b441eb4f75fff50"
+    }
+    LockedDep {
+      name: "log"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.19"
+      commit: "2d107f137191b2c89b36998034017627a48fbf34"
+      hash: "blake3:ae4966673e095a6a1a984bfd7f333b4f28af74d4183cd44a39752b6ab182e9d8"
+      path: "pkg/log"
+      caps: [.Clock, .Env, .Fs, .Stdio]
+    }
+    LockedDep {
+      name: "proto"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.19"
+      commit: "2d107f137191b2c89b36998034017627a48fbf34"
+      hash: "blake3:dfb959e8c8c49993b2bed696ea277723ee2680dcf99e37c8852206644191d219"
+      path: "pkg/proto"
+    }
+    LockedDep {
+      name: "proto.gen"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.19"
+      commit: "2d107f137191b2c89b36998034017627a48fbf34"
+      hash: "blake3:a0acf82ca4d99e97c0a2755c498961c86d47914c6c2be0be3b1547b8b8554e6a"
+      path: "pkg/proto/gen"
+      deps: ["proto"]
+    }
+    LockedDep {
+      name: "snappy"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.19"
+      commit: "2d107f137191b2c89b36998034017627a48fbf34"
+      hash: "blake3:726ef39ca49826c5cf5141a1085680fe9bc2918663dd71badff34fa722d85f98"
+      path: "pkg/snappy"
+    }
+  ]
+}

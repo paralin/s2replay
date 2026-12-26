@@ -1,0 +1,167 @@
+namespace s2replay.analysis.evidence
+
+/// HASH is the digest of the demo that the tests pretend to read.
+priv const HASH: str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+
+/// a_source returns the identity of that demo.
+priv fn a_source() -> Source {
+    Source { file: FileIdentity { sha256: HASH }, match_id: 7, game: "citadel", map: "start", build: 10 }
+}
+
+/// an_expectation returns an expectation that the demo meets.
+priv fn an_expectation() -> Expectation { Expectation { sha256: HASH, map: "start", build: 10 } }
+
+/// verdict returns the status and the reason of a comparison.
+priv fn verdict(move e: Expectation) -> (Match, str) {
+    let c = a_source().compare(.Some(e))
+    (c.status, c.reason)
+}
+
+test "only a whole and equal identity matches" {
+    // Without the three parts there is no verdict.
+    assert a_source().compare(.None).status == .Pending
+    assert verdict(Expectation { sha256: HASH, map: "start" }).0 == .Pending
+    assert verdict(an_expectation()) == (.Matched, "")
+
+    // The first part that differs is the reason.
+    let parts = [
+        (Expectation { sha256: "BA78", map: "start", build: 10 }, "expected SHA256 must be 64 lowercase hexadecimal characters"),
+        (Expectation { sha256: HASH.replace("b", "c"), map: "start", build: 10 }, "replay hash mismatch"),
+        (Expectation { sha256: HASH, match_id: .Some(8), map: "start", build: 10 }, "match id mismatch"),
+        (Expectation { sha256: HASH, game: "other", map: "start", build: 10 }, "game mismatch"),
+        (Expectation { sha256: HASH, map: "end", build: 10 }, "map mismatch"), (Expectation { sha256: HASH, map: "start", build: 11 }, "game build mismatch"),
+    ]
+    for (expected, reason) in parts { assert verdict(expected.clone()) == (.Mismatched, reason.clone()) }
+}
+
+/// refusal returns the reason that a request is refused.
+priv fn refusal(r: Request) -> Option<Error> { (try r.check()).err() }
+
+test "a request without an answer is refused" {
+    // A range includes both ends.
+    assert refusal(Request { start: 5, end: 5 }) is .None
+    assert refusal(Request { start: 5, end: 4 }) == .Some(.BadRange)
+    assert refusal(Request { start: 0, end: std.u32.MAX }) == .Some(.BadRange)
+
+    // Fewer players leave room for more ticks.
+    assert refusal(Request { start: 1, end: 20_000 }) == .Some(.TooManyRows)
+    assert refusal(Request { start: 1, end: 20_000, slots: [1, 2] }) is .None
+    for (a, b) in [(1i32, 1i32), (-1, 1), (1, 64)] { assert refusal(Request { start: 1, end: 2, slots: [a, b] }) == .Some(.BadSlots) }
+
+    // A lead-in stops at the first tick.
+    assert Request { start: 5, end: 6, lead_in: 2 }.first() == 3
+    assert Request { start: 5, end: 6, lead_in: 9 }.first() == 0
+}
+
+/// whole returns three numbers that were written at a tick.
+priv fn whole(tick: u32) -> s2replay.events.Triple {
+    let t = s2replay.events.Triple.none()
+    t.ticks = [tick; 3]
+    t.has = [true; 3]
+    t
+}
+
+/// row_at returns a row whose numbers all come from its tick.
+priv fn row_at(tick: u32, slot: i32) -> Row {
+    Row { tick, seconds: 0.0, slot, entity: slot + 50, serial: 1, position: whole(tick), facing: whole(tick), velocity: whole(tick) }
+}
+
+/// player returns a participant with a hero and a team.
+priv fn player(slot: i32) -> Participant {
+    let p = Participant { slot }
+    see(mut p, 5, 1, 2)
+    p
+}
+
+/// see adds a sample at a tick with a hero and a team.
+priv fn see(mut p: Participant, tick: u32, hero: u32, team: i32) {
+    let entity = p.slot + 50
+    observe(mut p, entity, tick, 1, s2replay.events.Reading { value: hero, tick, is_set: true }, s2replay.events.Reading { value: team, tick, is_set: true })
+}
+
+test "a quality names the rows that are missing" {
+    // The second player lacks the tick in the middle.
+    let request = Request { start: 5, end: 7, lead_in: 1 }
+    let rows: Vec<Row> = [row_at(4, 1), row_at(5, 1), row_at(5, 2), row_at(6, 1), row_at(7, 1), row_at(7, 2)]
+    let q = measure(request, [player(1), player(2)], rows, [])
+    assert (q.expected, q.observed, q.lead_in, q.missing) == (8, 6, 2, 1)
+    assert q.missing_rows == [(6u32, 2i32)]
+    assert q.has_start && q.has_end
+    assert (q.facing, q.velocity) == (6, 6)
+}
+
+test "only whole and fresh rows are eligible" {
+    // Without a limit there is no verdict.
+    let request = Request { start: 5, end: 6, max_age: .Some(0) }
+    let (players, rows): (Vec<Participant>, Vec<Row>) = ([player(1)], [row_at(5, 1), row_at(6, 1)])
+    let q = measure(request, players, rows, [])
+    assert grade(Request { start: 5, end: 6 }, .Matched, q, rows).0 == .NotDeclared
+    assert grade(request, .Matched, q, rows).0 == .Eligible
+    assert grade(request, .Pending, q, rows).0 == .Ineligible
+
+    // A value may be as old as the limit says.
+    let stale: Vec<Row> = [row_at(5, 1), Row { velocity: whole(5), ..row_at(6, 1) }]
+    assert grade(request, .Matched, q, stale).0 == .Ineligible
+    assert grade(Request { start: 5, end: 6, max_age: .Some(1) }, .Matched, q, stale).0 == .Eligible
+    let short = measure(request, players, [row_at(5, 1)], [])
+    assert grade(request, .Matched, short, [row_at(5, 1)]).0 == .Ineligible
+}
+
+test "a value from behind its row is no evidence" {
+    let row = Row { position: whole(7), ..row_at(6, 1) }
+    assert !row.is_exact(row.position, 0)
+    assert row.is_exact(row.facing, 0)
+}
+
+test "a pick is no conflict" {
+    // The hero is zero until the player picks one.
+    let p = Participant { slot: 3 }
+    see(mut p, 1, 0, 2)
+    see(mut p, 2, 9, 2)
+    assert p.is_picked() && p.is_ambiguous
+    see(mut p, 3, 8, 2)
+    assert !p.is_picked()
+
+    // Another serial at the same index is another hero.
+    observe(mut p, 53, 4, 2, s2replay.events.Reading { value: 0, tick: 0, is_set: false }, s2replay.events.Reading { value: 0, tick: 0, is_set: false })
+    assert p.epochs.len() == 2 && p.entities() == [53i32]
+}
+
+/// fight returns the evidence of a range for twelve players, of whom each has the rows of some ticks.
+priv fn fight(ticks: [u32]) -> SegmentEvidence {
+    let request = Request { start: 5, end: 6 }
+    let (players, rows): (Vec<Participant>, Vec<Row>) = ([], [])
+    for slot in 1i32..13 { players.push(player(slot)) }
+    for i in 0..ticks.len() { for slot in 1i32..13 { rows.push(row_at(ticks[i], slot)) } }
+    let quality = measure(request, players, rows, [])
+    let source = a_source()
+    let correspondence = source.compare(.None)
+    SegmentEvidence { source, correspondence, request, participants: players, rows, quality, eligibility: .NotDeclared, reasons: [] }
+}
+
+test "a teamfight judges its players and its ends" {
+    // Every player has a row at both ends.
+    let whole_fight = Teamfight.new(fight([5, 6]))?
+    assert whole_fight.identity() == ("resolved", "")
+    assert whole_fight.boundary() == ("valid", "")
+    let no_end = Teamfight.new(fight([5]))?
+    assert no_end.boundary() == ("invalid_timestamp", "end tick has no recorded rows")
+
+    // One missing player makes an end incomplete.
+    let gap = fight([5, 6])
+    let _ = gap.rows.remove(0)?
+    let t = Teamfight.new(gap)?
+    assert t.boundary() == ("incomplete", "start tick does not cover every census participant")
+    assert t.missing_start == [1i32] && t.absent.is_empty()
+
+    // A demo with fewer players is no teamfight.
+    let few = fight([5, 6])
+    let _ = few.participants.pop()?
+    assert (try Teamfight.new(few)).err() == .Some(.PlayerCount(11))
+    assert (try check_teamfight(Request { start: 1, end: 2, slots: [1] })).err() == .Some(.AllPlayersOnly)
+}
+
+test "a census refuses a tick that the demo lacks" {
+    assert (try census(.None, 5)).err() == .Some(.TickNotObserved(5))
+    assert (try census(.None, s2replay.demo.PRE_GAME_TICK)).err() == .Some(.NoTick)
+}

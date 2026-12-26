@@ -1,0 +1,322 @@
+namespace s2replay.demo.entity
+
+test "a type is taken apart" {
+    assert parse_type("CUtlVector< CHandle< CBaseEntity > >") == FieldType { base: "CUtlVector", element: "CHandle< CBaseEntity >", is_pointer: false, is_array: false }
+    assert parse_type("CEntityIdentity*").is_pointer
+    assert !parse_type("CUtlVector< CEntityIdentity* >").is_pointer
+    assert parse_type("CBodyComponent").is_pointer
+    assert parse_type("uint32[MAX_ITEM_STOCKS]").is_array
+    assert parse_type("char").base == "uint8"
+    assert parse_type("char[129]") == FieldType { base: "char", element: "", is_pointer: false, is_array: true }
+}
+
+test "a name and a path lead to the same slot" {
+    let f = new_fixture()?
+    let w = s2replay.wire.Writer.new()
+    let names = [
+        "m_hOwner", "CBodyComponent.m_cellX", "CBodyComponent.m_vecOrigin", "CBodyComponent.m_vecTags.0001", "m_vecList", "m_vecParts", "",
+        "m_vecParts.0001.m_nValue",
+    ]
+    add_paths(mut w, ["0", "3/0", "3/1", "3/2/1", "4", "5", "5/1", "5/1/0"])
+    let bytes = w.finish()
+    let r = s2replay.wire.Reader.new(bytes[0..bytes.len()])
+    let paths: Vec<s2replay.wire.FieldPath> = []
+    s2replay.wire.PathDecoder.new().read(mut r, bytes[0..bytes.len()], mut paths)?
+    let layout = f.schema.layout_named("CTarget") ?? 0
+    for i in 0..names.len() { if !names[i].is_empty() { assert f.classes.slot(f.schema, 1, names[i]) == .Some(f.schema.slot_at(layout, paths[i])?) } }
+}
+
+test "a name that leads nowhere has no slot" {
+    let f = new_fixture()?
+    for name in ["m_hOwne", "m_hOwner.0001", "m_vecList.x", "m_vecParts.0001", "CBodyComponent.m_cellY", "m_vecList.70000", ""] {
+        assert f.classes.slot(f.schema, 1, name).is_none()
+    }
+    assert f.classes.slot(f.schema, 9, "m_hOwner").is_none()
+}
+
+test "a field finds its serializer by version" {
+    let b = TableBuilder {}
+    add_field(mut b, "uint32", "m_nOld", "", "")
+    add_serializer(mut b, "CBody", 0)
+    add_field(mut b, "uint32", "m_nNew", "", "")
+    add_serializer(mut b, "CBody", 1)
+    add_field(mut b, "CBodyComponent", "CBodyComponent", "", "CBody")
+    add_serializer(mut b, "CTarget", 0)
+    let schema = Schema.new()
+    schema.add(b.tables)?
+    let layout = schema.layout_named("CTarget") ?? 0
+    assert schema.slot_named(layout, "CBodyComponent.m_nOld").is_some()
+    assert schema.slot_named(layout, "CBodyComponent.m_nNew").is_none()
+}
+
+test "a send table with a bad number is refused" {
+    let tables = fixture_tables()
+    tables.serializers[0].fields_index.push(9999)
+    let schema = Schema.new()
+    assert (try schema.add(tables)).err() == .Some(.BadSymbol)
+}
+
+test "a new entity has its values and their ticks" {
+    let f = new_fixture()?
+    let e = EntityWriter {}
+    add_create(mut e, 5, 1, 574)
+    add_paths(mut e.data, [OWNER, COUNT, NAME, BODY, "3/1", "7", "8", "9"])
+    e.data.uvarint32(7 | (900 << 14))
+    e.data.uvarint32(300)
+    add_text(mut e.data, "Haze")
+    e.data.bits(1, 1)
+    for part in [1.5f32, -2.0, 0.25] { e.data.bits(part.to_bits(), 32) }
+    e.data.uvarint32(1)
+    e.data.bits(200, 8)
+    e.data.bits(0xff, 8)
+    end_fields(mut e)
+    assert apply(mut f, message_of(e, true), 40)? == "5 Change.Created;"
+
+    let entity: view Entity = f.entities.at(5)
+    assert entity.serial == 574
+    assert entity.u32(slot_of(f, "m_hOwner")) == .Some(7 | (900 << 14))
+    assert entity.tick(slot_of(f, "m_nCount")) == .Some(40)
+    assert entity.f32(slot_of(f, "m_nCount")) == .Some(300.0)
+    assert std.slice.eq(entity.bytes(slot_of(f, "m_iszName")) ?? [], "Haze")
+    assert entity.bool(slot_of(f, "CBodyComponent")) == .Some(true)
+    assert entity.vec3(slot_of(f, "CBodyComponent.m_vecOrigin")) == .Some(s2replay.wire.Vec3 { x: 1.5, y: -2.0, z: 0.25 })
+    assert entity.u32(slot_of(f, "CBodyComponent.m_cellX")).is_none()
+    assert entity.u32(slot_of(f, "m_eSlot")) == .Some(0xffff)
+    assert entity.u32(slot_of(f, "m_nSmall")) == .Some(200)
+    assert entity.i32(slot_of(f, "m_nSigned")) == .Some(-1)
+}
+
+test "a shorter list drops its rows and keeps the others" {
+    let f = new_fixture()?
+    let e = EntityWriter {}
+    add_create(mut e, 0, 1, 1)
+    add_paths(mut e.data, [LIST, "4/0", "4/1", "4/2"])
+    for value in [3u32, 10, 11, 12] { e.data.uvarint32(value) }
+    let _ = apply(mut f, message_of(e, false), 1)?
+    assert f.entities.at(0).u32(slot_of(f, "m_vecList.0002")) == .Some(12)
+
+    let shorter = EntityWriter {}
+    add_entry(mut shorter, 0, 0)
+    add_paths(mut shorter.data, [LIST])
+    shorter.data.uvarint32(1)
+    let _ = apply(mut f, message_of(shorter, false), 2)?
+    assert f.entities.at(0).u32(slot_of(f, "m_vecList.0000")) == .Some(10)
+    assert f.entities.at(0).u32(slot_of(f, "m_vecList.0001")).is_none()
+
+    let longer = EntityWriter {}
+    add_entry(mut longer, 0, 0)
+    add_paths(mut longer.data, [LIST])
+    longer.data.uvarint32(3)
+    let _ = apply(mut f, message_of(longer, false), 3)?
+    assert f.entities.at(0).u32(slot_of(f, "m_vecList")) == .Some(3)
+    assert f.entities.at(0).u32(slot_of(f, "m_vecList.0002")).is_none()
+}
+
+test "an absent member drops its fields and lists" {
+    let f = new_fixture()?
+    let e = EntityWriter {}
+    add_create(mut e, 0, 1, 1)
+    add_paths(mut e.data, [BODY, "3/0", "3/2/0"])
+    e.data.bits(1, 1)
+    e.data.uvarint32(33)
+    e.data.uvarint32(44)
+    let _ = apply(mut f, message_of(e, false), 1)?
+    assert f.entities.at(0).u32(slot_of(f, "CBodyComponent.m_cellX")) == .Some(33)
+    assert f.entities.at(0).u32(slot_of(f, "CBodyComponent.m_vecTags.0000")) == .Some(44)
+
+    let absent = EntityWriter {}
+    add_entry(mut absent, 0, 0)
+    add_paths(mut absent.data, [BODY])
+    absent.data.bits(0, 1)
+    let _ = apply(mut f, message_of(absent, false), 2)?
+    assert f.entities.at(0).bool(slot_of(f, "CBodyComponent")) == .Some(false)
+    assert f.entities.at(0).u32(slot_of(f, "CBodyComponent.m_cellX")).is_none()
+    assert f.entities.at(0).u32(slot_of(f, "CBodyComponent.m_vecTags.0000")).is_none()
+}
+
+test "a list of parts keeps its values while it grows" {
+    let f = new_fixture()?
+    for row in 0u32..6 {
+        let e = EntityWriter {}
+        if row == 0 { add_create(mut e, 0, 1, 1) } else { add_entry(mut e, 0, 0) }
+        let paths: Vec<str> = ["5", "5/0"]
+        if row > 0 { paths.push("5/$row") }
+        paths.push("5/$row/0")
+        paths.push("5/$row/1")
+        add_paths(mut e.data, paths[0..paths.len()])
+
+        // The length comes first. A row itself has no value, but the stream can hold one.
+        e.data.uvarint32(row + 1)
+        for _ in 0..std.num.min(row, 1) + 1 { e.data.uvarint32(0) }
+        e.data.uvarint32(row * 2)
+        add_text(mut e.data, "part $row")
+        let _ = apply(mut f, message_of(e, false), row)?
+    }
+    for row in 0u32..6 {
+        assert f.entities.at(0).i32(slot_of(f, "m_vecParts.000$row.m_nValue")) == .Some(row.to_i32())
+        assert std.slice.eq(f.entities.at(0).bytes(slot_of(f, "m_vecParts.000$row.m_szLabel")) ?? [], "part $row")
+    }
+}
+
+test "a new entity starts from the baseline of its class" {
+    let f = new_fixture()?
+    let baseline = s2replay.wire.Writer.new()
+    add_paths(mut baseline, [COUNT, NAME, "4/0"])
+    baseline.uvarint32(77)
+    add_text(mut baseline, "base")
+    baseline.uvarint32(5)
+    let bytes = baseline.finish()
+    f.classes.set_baseline(1, bytes[0..bytes.len()])?
+
+    // The second entity copies what the first one decoded.
+    let e = EntityWriter {}
+    for index in [1u32, 2] {
+        add_create(mut e, index, 1, index)
+        add_paths(mut e.data, [NAME])
+        add_text(mut e.data, "own $index")
+        end_fields(mut e)
+    }
+    let _ = apply(mut f, message_of(e, true), 9)?
+    for index in [1u32, 2] {
+        let entity: view Entity = f.entities.at(index)
+        assert entity.u32(slot_of(f, "m_nCount")) == .Some(77)
+        assert entity.tick(slot_of(f, "m_nCount")) == .Some(0)
+        assert entity.tick(slot_of(f, "m_iszName")) == .Some(9)
+        assert std.slice.eq(entity.bytes(slot_of(f, "m_iszName")) ?? [], "own $index")
+        assert entity.u32(slot_of(f, "m_vecList.0000")) == .Some(5)
+    }
+}
+
+test "an index can be used again by another entity" {
+    let f = new_fixture()?
+    let e = EntityWriter {}
+    add_create(mut e, 3, 1, 20)
+    add_paths(mut e.data, [COUNT])
+    e.data.uvarint32(1)
+    let _ = apply(mut f, message_of(e, false), 1)?
+    assert f.entities.index_of(3 | (20 << 14)) == .Some(3)
+
+    let left = EntityWriter {}
+    add_entry(mut left, 3, 1)
+    assert apply(mut f, message_of(left, false), 2)? == "3 Change.Left;"
+    assert f.entities.at(3).phase == .Left
+    assert f.entities.at(3).u32(slot_of(f, "m_nCount")) == .Some(1)
+
+    let deleted = EntityWriter {}
+    add_entry(mut deleted, 3, 3)
+    assert apply(mut f, message_of(deleted, false), 3)? == "3 Change.Deleted;"
+    assert !f.entities.has(3)
+    assert f.entities.index_of(3 | (20 << 14)).is_none()
+
+    let again = EntityWriter {}
+    add_create(mut again, 3, 1, 21)
+    add_paths(mut again.data, [NAME])
+    add_text(mut again.data, "new")
+    let _ = apply(mut f, message_of(again, false), 4)?
+    assert f.entities.index_of(3 | (20 << 14)).is_none()
+    assert f.entities.index_of(3 | (21 << 14)) == .Some(3)
+    assert f.entities.at(3).u32(slot_of(f, "m_nCount")).is_none()
+}
+
+test "an index that goes to an unwanted class loses its values" {
+    let f = new_fixture()?
+    let e = EntityWriter {}
+    add_create(mut e, 0, 1, 1)
+    add_paths(mut e.data, [COUNT, NAME])
+    e.data.uvarint32(5)
+    add_text(mut e.data, "old")
+    let _ = apply(mut f, message_of(e, false), 1)?
+    let other = EntityWriter {}
+    add_create(mut other, 0, 2, 2)
+    add_paths(mut other.data, ["0"])
+    other.data.uvarint32(6)
+    let _ = apply(mut f, message_of(other, false), 2)?
+    assert f.entities.at(0).u32(slot_of(f, "m_nCount")).is_none()
+    assert f.entities.at(0).bytes(slot_of(f, "m_iszName")).is_none()
+}
+
+test "a slot of another class reads nothing outside the entity" {
+    let f = new_fixture()?
+    f.classes.name_class(2, "COther", true)?
+    let e = EntityWriter {}
+    add_create(mut e, 0, 2, 1)
+    add_paths(mut e.data, ["0"])
+    e.data.uvarint32(6)
+    let _ = apply(mut f, message_of(e, false), 1)?
+    for name in ["m_nSigned", "m_vecParts.0001.m_nValue", "CBodyComponent.m_vecOrigin"] { assert f.entities.at(0).f32(slot_of(f, name)).is_none() }
+}
+
+test "the handles that name nothing have no entity" {
+    let f = new_fixture()?
+    assert f.entities.index_of(NO_HANDLE).is_none()
+    assert f.entities.index_of(0xffff_ffff).is_none()
+}
+
+test "an unwanted class is passed over with lengths and without" {
+    for has_lengths in [true, false] {
+        let f = new_fixture()?
+        let e = EntityWriter {}
+        add_create(mut e, 1, 2, 8)
+        add_paths(mut e.data, ["0"])
+        e.data.uvarint32(99)
+        end_fields(mut e)
+        add_create(mut e, 2, 1, 9)
+        add_paths(mut e.data, [COUNT])
+        e.data.uvarint32(100)
+        end_fields(mut e)
+        assert apply(mut f, message_of(e, has_lengths), 1)? == "1 Change.Created;2 Change.Created;"
+        assert f.entities.at(1).serial == 8
+        assert f.entities.at(1).state.cells.is_empty()
+        assert f.entities.at(2).u32(slot_of(f, "m_nCount")) == .Some(100)
+    }
+}
+
+/// is_refused says whether a message fails to play.
+priv fn is_refused(mut f: Fixture, message: s2replay.pb.engine.CSVCMsg_PacketEntities) -> bool {
+    let changes: Option<str> = try apply(mut f, message, 1)
+    changes.is_none()
+}
+
+test "bad entity data is refused" {
+    let f = new_fixture()?
+    let unknown = EntityWriter {}
+    add_entry(mut unknown, 4, 0)
+    assert is_refused(mut f, message_of(unknown, false))
+    let class = EntityWriter {}
+    add_create(mut class, 4, 9, 1)
+    assert is_refused(mut f, message_of(class, false))
+    let far = EntityWriter {}
+    add_entry(mut far, 16384, 3)
+    assert is_refused(mut f, message_of(far, false))
+    let outside = EntityWriter {}
+    add_create(mut outside, 4, 2, 1)
+    add_paths(mut outside.data, ["1"])
+    assert is_refused(mut f, message_of(outside, false))
+}
+
+/// apply_warm plays an encoded message to its end. The budget stops the test at the first allocation.
+@budget(max_heap_allocs: 0)
+priv fn apply_warm(mut f: Fixture, bytes: [u8], tick: u32) fails { s2replay.wire.Error, proto.Error, Error } {
+    let frame = Frame.open(bytes)?
+    while f.entities.next(mut f.classes, f.schema, mut frame, bytes, tick)?.is_some() {}
+}
+
+test "an update allocates nothing once its lists have their size" {
+    let f = new_fixture()?
+    let e = EntityWriter {}
+    add_create(mut e, 0, 1, 1)
+    add_paths(mut e.data, [COUNT, NAME, LIST, "4/0", "4/1"])
+    e.data.uvarint32(5)
+    add_text(mut e.data, "a name that does not fit inline text")
+    for value in [2u32, 1, 2] { e.data.uvarint32(value) }
+    let bytes = s2replay.pb.engine.CSVCMsg_PacketEntities.encode(message_of(e, false))
+    apply_warm_up(mut f, bytes[0..bytes.len()])?
+    apply_warm(mut f, bytes[0..bytes.len()], 2)?
+    assert f.entities.at(0).tick(slot_of(f, "m_vecList.0001")) == .Some(2)
+}
+
+/// apply_warm_up plays an encoded message to its end, and lets the store grow.
+priv fn apply_warm_up(mut f: Fixture, bytes: [u8]) fails { s2replay.wire.Error, proto.Error, Error } {
+    let frame = Frame.open(bytes)?
+    while f.entities.next(mut f.classes, f.schema, mut frame, bytes, 1)?.is_some() {}
+}

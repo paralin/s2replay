@@ -1,0 +1,21 @@
+namespace s2replay.demo
+
+/// Command is one record of a demo. Commands.payload gives its bytes until the next push.
+@derive(Copy, Eq, Show)
+pub struct Command {
+    /// kind is the number of the command, without the flag of compression.
+    pub kind: u32
+    /// tick is the tick that the command belongs to, or PRE_GAME_TICK.
+    pub tick: u32
+    /// is_packed says whether the stream holds the payload compressed.
+    pub is_packed: bool
+    /// start is the place of the command in the demo, in bytes from the first one.
+    pub start: u64
+    /// from is the first byte of the payload in the buffer.
+    priv from: u64
+    /// to is the byte behind the payload.
+    priv to: u64
+}
+
+/// size returns the number of bytes of the payload in the stream.
+pub fn Command.size(c: Command) -> u64 { c.to - c.from }

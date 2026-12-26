@@ -1,0 +1,119 @@
+namespace s2replay.events
+
+/// Extractor finds the events in a demo and hands them to a sink. Use it as the consumer of a Demo whose mask is mask_for the
+/// same kinds, with whatever else the sink reads added to it.
+pub struct Extractor<S> {
+    /// sink receives the events.
+    pub sink: S
+    /// fields finds the values of entities.
+    pub fields: Fields = Fields.new()
+    /// undecoded is the number of messages that are not valid Protobuf. They cause no events.
+    pub undecoded: u64 = 0
+    /// kinds says which events to find.
+    priv kinds: Kinds
+    /// roster knows the players.
+    priv roster: Roster = Roster {}
+    /// marks remembers what samples and abilities reported last.
+    priv marks: Marks = Marks {}
+}
+
+/// new returns an extractor of some kinds of events.
+pub fn Extractor.new<S: Sink>(kinds: Kinds, move sink: S) -> Extractor<S> {
+    Extractor { sink, kinds }
+}
+
+/// into_sink ends the extractor and returns its sink.
+pub fn Extractor.into_sink<S: Sink>(move c: Extractor<S>) -> S {
+    let Extractor { sink, .. } = move c
+    sink
+}
+
+/// player_slot returns the slot of the player behind an entity, or minus one.
+pub fn Extractor.player_slot<S: Sink>(c: Extractor<S>, entity: u32) -> i32 {
+    slot_of(c.roster, entity.to_i32())
+}
+
+/// mask_for returns the parts of a demo that some kinds of events come from. Without modifier events the demo never decodes a
+/// modifier. Entities always include the controllers, which tell the players apart.
+pub fn mask_for(kinds: Kinds) -> s2replay.demo.ConsumerMask {
+    // Most messages have a kind of their own.
+    let mask = s2replay.demo.ConsumerMask { is_modifiers: kinds.has(.Modifier), class_parts: ["CitadelPlayerController", "CitadelPlayerPawn"] }
+    for (kind, message) in MESSAGE_KINDS { if kinds.has(kind) { mask.messages.add(message) } }
+
+    // The rest comes from entities.
+    if kinds.has(.EntitySample) { mask.class_parts.push("Hero") }
+    if kinds.has(.AbilityCast) || kinds.has(.AbilityCharges) {
+        mask.class_prefixes.push("CItem")
+        for part in ["Ability", "Item", "Upgrade"] { mask.class_parts.push(part.clone()) }
+    }
+    if kinds.has(.JumpState) { mask.classes.push("CCitadel_Ability_Jump") }
+    if kinds.has(.TrooperSample) { mask.classes.push("CNPC_Trooper") }
+    if kinds.has(.ProjectileSample) {
+        for name in ["CCitadelProjectile", "CCitadelTrackedProjectile"] { mask.classes.push(name.clone()) }
+        mask.class_prefixes.push("CProjectile_")
+    }
+    mask
+}
+
+impl<S: Sink> s2replay.demo.Consumer for Extractor<S> {
+    /// on_message turns a message into its event.
+    fn on_message(mut c: Extractor<S>, world: s2replay.demo.World, message: s2replay.demo.Message, payload: [u8]) {
+        let read: Result<Option<Event>, proto.Error> = try read_message(world, mut c.roster, message, payload)
+        match read {
+            .Ok(found) => if found is .Some(_) { deliver(mut c, world, move found) },
+            .Err(_) => c.undecoded += 1,
+        }
+    }
+
+    /// on_entity follows the players, and turns an update into samples and changes of abilities.
+    fn on_entity(mut c: Extractor<S>, world: s2replay.demo.World, index: u32, change: s2replay.demo.entity.Change) {
+        // An index loses its player with its entity.
+        if change is .Created | .Deleted { release(mut c.roster, index) }
+        if change is .Left | .Deleted { return }
+        let class = world.entities.at(index).class
+        if !world.classes.at(class).is_wanted { return }
+        c.fields.learn(world, class)
+        let .Some(known) = c.fields.classes[class.to_u64()] else { return }
+        follow(mut c.roster, world, known, index)
+
+        // The class says what an update can mean.
+        match known.role {
+            .Controller => if c.kinds.has(.ControllerSample) { deliver(mut c, world, sample_controller(world, mut c.marks, known, index)) },
+            .Jump | .Ability => {
+                if known.role is .Jump && c.kinds.has(.JumpState) { deliver(mut c, world, watch_jump(world, c.roster, mut c.marks, known, index)) }
+                if c.kinds.has(.AbilityCharges) { deliver(mut c, world, watch_charges(world, c.roster, mut c.marks, known, index)) }
+                if c.kinds.has(.AbilityCast) { deliver(mut c, world, watch_cast(world, c.roster, mut c.marks, known, index)) }
+            },
+            .Trooper => if c.kinds.has(.TrooperSample) { deliver(mut c, world, sample_mover(world, mut c.marks, known, index, TROOPER_TICKS, .TrooperSample)) },
+            .Projectile => {
+                if c.kinds.has(.ProjectileSample) { deliver(mut c, world, sample_mover(world, mut c.marks, known, index, PROJECTILE_TICKS, .ProjectileSample)) }
+            },
+            .Hero => if c.kinds.has(.EntitySample) { deliver(mut c, world, sample_hero(world, c.roster, known, index)) },
+            .Other => {},
+        }
+    }
+
+    /// on_modifier turns a change of a modifier into its event.
+    fn on_modifier(mut c: Extractor<S>, world: s2replay.demo.World, index: u32, change: s2replay.demo.ModifierChange) {
+        deliver(mut c, world, read_modifier(world, c.roster, index, change))
+    }
+
+    /// on_command tells the sink that the world has settled.
+    fn on_command(mut c: Extractor<S>, world: s2replay.demo.World, command: s2replay.demo.Command, payload: [u8]) -> s2replay.demo.Flow {
+        match command.kind {
+            s2replay.demo.DEM_SEND_TABLES | s2replay.demo.DEM_CLASS_INFO | s2replay.demo.DEM_SIGNON_PACKET => c.fields.forget(),
+            _ => {},
+        }
+        S.on_settled(mut c.sink, world, c.fields, command)
+    }
+}
+
+/// deliver hands an event to the sink, if there is one.
+priv fn deliver<S: Sink>(mut c: Extractor<S>, world: s2replay.demo.World, move found: Option<Event>) {
+    if found is .Some(event) { S.on_event(mut c.sink, world, c.fields, move event) }
+}
+
+/// normal_tick returns the tick of an event that is not a sample.
+priv fn normal_tick(tick: u32) -> u32 {
+    if tick == s2replay.demo.PRE_GAME_TICK { 0 } else { tick }
+}

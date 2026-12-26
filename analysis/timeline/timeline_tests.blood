@@ -1,0 +1,120 @@
+namespace s2replay.analysis.timeline
+
+/// with_players returns a timeline with a hero for each team, at the entities 10, 11 and so on. The controllers are the entities from 1.
+priv fn with_players(teams: [i32]) -> Timeline {
+    let t = Timeline.new(0.0)
+    for i in 0..teams.len() {
+        let number = player_at(mut t, i.to_u32() + 1)
+        store(mut t.pawns, i.to_u32() + 10, number)
+        t.players[i].row.team = teams[i]
+        t.players[i].row.hero_id = i.to_u32() + 50
+        t.players[i].is_seen = true
+    }
+    t
+}
+
+/// send gives an event to a timeline whose world is empty.
+priv fn send(mut t: Timeline, seconds: f64, move body: s2replay.events.Body) {
+    let (world, fields) = (s2replay.demo.World.new(), s2replay.events.Fields.new())
+    let event = s2replay.events.Event { tick: (seconds * 64.0).to_u32(), seconds, body }
+    s2replay.events.Sink.on_event(mut t, world, fields, move event)
+}
+
+/// hit returns damage from one entity to another.
+priv fn hit(attacker: i32, victim: i32, victim_class: u32, amount: i32) -> s2replay.events.Body {
+    .Damage(s2replay.pb.event.ReplayDamage { attacker, victim, victim_class, damage: amount, health_lost: amount, damage_absorbed: 2.5 })
+}
+
+test "a sample is due every half second" {
+    let t = with_players([2, 3])
+    send(mut t, 0.0, .Objective(s2replay.pb.event.ReplayObjective {}))
+    assert t.samples == 1
+    send(mut t, 1.2, .Objective(s2replay.pb.event.ReplayObjective {}))
+    let out = t.finish()
+    assert out.duration_seconds == 1.2
+    assert out.players.len() == 2
+    assert out.players[0].x.len() == 3
+    assert out.players[0].farm_damage == [0, 0, 0]
+}
+
+test "damage goes to the column of its target" {
+    let t = with_players([2, 3])
+    send(mut t, 0.1, hit(10, 99, 6, 7))
+    send(mut t, 0.6, hit(10, 99, 4, 5))
+    send(mut t, 0.7, hit(10, 99, 29, 3))
+    send(mut t, 0.8, hit(10, 99, 25, 1))
+    let out = t.finish()
+    assert out.players[0].farm_damage == [7, 5]
+    assert out.players[0].neutral_damage == [7, 0]
+    assert out.players[0].objective_damage == [0, 3]
+    assert out.hits.is_empty()
+}
+
+test "neutral damage is the part of farm damage that camps take" {
+    // Two heroes share a camp, one of them also hits a trooper, and then nobody farms for a step.
+    let t = with_players([2, 3])
+    let hits: Vec<(f64, i32, u32, i32)> = [
+        (0.1, 10, 6, 7), (0.2, 10, 6, 4), (0.3, 10, 4, 5), (0.4, 11, 6, 9), (1.1, 11, 4, 8), (1.2, 10, 6, 3), (1.6, 10, 8, 2),
+    ]
+    for (seconds, attacker, victim_class, amount) in hits { send(mut t, seconds, hit(attacker, 99, victim_class, amount)) }
+
+    // Damage by the camp, or by nobody known, is not the hero's.
+    send(mut t, 1.7, hit(99, 10, 1, 50))
+    send(mut t, 1.8, hit(-1, 99, 6, 50))
+    let shown = t.snapshot()
+    let out = t.finish()
+    assert out == shown
+    assert out.players[0].farm_damage == [16, 0, 3, 0]
+    assert out.players[0].neutral_damage == [11, 0, 3, 0]
+    assert out.players[1].farm_damage == [9, 0, 8, 0]
+    assert out.players[1].neutral_damage == [9, 0, 0, 0]
+}
+
+test "a hit counts between enemies only" {
+    let t = with_players([2, 3, 2])
+    send(mut t, 0.1, hit(10, 11, 1, 40))
+    send(mut t, 0.2, hit(10, 12, 1, 40))
+    let out = t.finish()
+    assert out.hits.len() == 1
+    assert out.hits[0].amount == 42
+    assert out.hits[0].victim == 1
+}
+
+test "a player without a hero is left out and the others move up" {
+    let t = with_players([2, 3, 2])
+    t.players[0].row.hero_id = 0
+    send(mut t, 0.1, hit(10, 11, 1, 40))
+    send(mut t, 0.2, hit(11, 12, 1, 40))
+    let shown = t.snapshot()
+    assert shown.players.len() == 2
+    assert shown.hits.len() == 1
+    assert (shown.hits[0].attacker, shown.hits[0].victim) == (0, 1)
+    assert t.finish() == shown
+}
+
+test "a trade counts once and names the player by the engine's slot" {
+    let t = with_players([2, 3])
+    let trade = s2replay.pb.event.ReplayPurchase { player_slot: 1, ability_id: 9, change: "ESold", source: "abilities_changed" }
+    let notice = s2replay.pb.event.ReplayPurchase { player_slot: 1, ability_id: 9, change: "notification", source: "item_purchase_notification" }
+    let upgrade = s2replay.pb.event.ReplayPurchase { player_slot: 1, ability_id: 9, change: "EUpgraded", source: "abilities_changed" }
+    for body in [trade, notice, upgrade] { send(mut t, 0.1, .Purchase(body.clone())) }
+    let out = t.finish()
+    assert out.purchases.len() == 1
+    assert out.purchases[0].player == 1
+    assert out.purchases[0].sell
+}
+
+test "a hero that appears late fills the time before" {
+    let p = Player { row: s2replay.pb.analysis.TimelinePlayer {} }
+    p.frame.health = 5.0
+    fill(mut p, 3)
+    p.frame.health = 6.0
+    fill(mut p, 4)
+    assert p.row.health == [5.0, 5.0, 5.0, 6.0]
+}
+
+test "the winner has the number of the entities' team" {
+    let t = with_players([2])
+    send(mut t, 0.1, .PostMatch(s2replay.pb.event.ReplayPostMatch { winning_team: 1 }))
+    assert t.finish().winning_team == 3
+}

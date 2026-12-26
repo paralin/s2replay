@@ -1,0 +1,22 @@
+namespace s2replay.demo.entity
+
+/// Error is the reason that entity data does not fit the send tables or the entities before it.
+@derive(Copy, Eq, Show)
+pub enum Error {
+    /// BadSymbol means that a send table names a symbol or field that it does not hold.
+    BadSymbol,
+    /// UnknownField means that a field path leads out of its send table.
+    UnknownField,
+    /// UnknownClass means that an entity has a class without a send table.
+    UnknownClass,
+    /// UnknownEntity means that an update names an entity that does not exist.
+    UnknownEntity,
+    /// BadIndex means that an entity index does not fit a handle.
+    BadIndex,
+    /// BadValue means that a field holds a value outside its type.
+    BadValue,
+    /// TooLarge means that an entity or a send table exceeds the limits of the store.
+    TooLarge,
+    /// BadLengths means that serialized_entities does not list the field lengths of the entity data beside it.
+    BadLengths,
+}

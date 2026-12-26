@@ -1,0 +1,99 @@
+namespace demolayout
+
+/// VERSION is the version of the command.
+priv const VERSION: str = "0.1.0"
+
+/// PIECE_BYTES is the number of bytes to read from the file at a time.
+priv const PIECE_BYTES: u64 = 1u64 << 18
+
+/// LAST_FIRST_TICK is the last tick that the flag for the first packets lists.
+priv const LAST_FIRST_TICK: u32 = 2
+
+/// Action names the one operation of the command.
+@derive(Copy)
+priv enum Action {
+    /// List prints the layout.
+    List,
+}
+
+/// build describes the command line.
+priv fn build() -> blood_cli.App<Action> {
+    let app: blood_cli.App<Action> = blood_cli.App.new(blood_cli.Command {
+        name: "demolayout", usage: "print the commands of a demo and a histogram of its messages", args_usage: "DEMO [FROM-TO]", action: .Some(.List),
+        description: "FROM-TO also lists the packets of a range of ticks with their messages.",
+        flags: [blood_cli.Flag { name: "first", aliases: ["v"], value: .Bool(false), usage: "list the first packets with their messages" }],
+    })
+    app.version = VERSION
+    app
+}
+
+/// list prints the layout of the file.
+priv fn list(context: blood_cli.Context) needs { std.sys.Fs, std.sys.Stdio } fails { blood_cli.ExitError } {
+    // A second argument names a range.
+    let args = context.args()
+    if args.is_empty() || args.len() > 2 { fail blood_cli.ExitError { code: 2, message: "usage: demolayout [-v] DEMO [FROM-TO]" } }
+    let path = args.first() ?? ""
+    let range: Option<(u32, u32)> = if context.bool("first") { .Some((0, LAST_FIRST_TICK)) } else { .None }
+    if args.get_view(1) is .Some(text) {
+        range = parse_range(text)
+        if range is .None { fail blood_cli.ExitError { code: 2, message: "the second argument is not a FROM-TO range of ticks" } }
+    }
+
+    // Name the file in the message.
+    try { list_file(path, range)? } catch {
+        std.sys.IoError { kind, .. } => fail blood_cli.ExitError { message: "$path: ${kind}" },
+        s2replay.demo.Error.BadMagic => fail blood_cli.ExitError { message: "$path: the file is not a demo" },
+        s2replay.demo.Error.Truncated => fail blood_cli.ExitError { message: "$path: the file ends inside a command" },
+        s2replay.demo.Error.TooLarge | s2replay.demo.Error.BadVarint | s2replay.demo.Error.BadBlock => {
+            fail blood_cli.ExitError { message: "$path: a command is malformed" }
+        },
+        _ => fail blood_cli.ExitError { message: "$path: a message is malformed" },
+    }
+}
+
+/// parse_range reads two ticks with a dash between them.
+priv fn parse_range(text: str) -> Option<(u32, u32)> {
+    // The highest number stands for no tick.
+    let split = try text.split_once("-")
+    let .Ok(parts) = move split else { return .None }
+    let from: Option<u64> = try std.num.parse_u64(parts.before)
+    let to: Option<u64> = try std.num.parse_u64(parts.after)
+    if from is .Some(a) && to is .Some(b) && a <= b && b < 0xffff_ffff { .Some((a.to_u32(), b.to_u32())) } else { .None }
+}
+
+/// list_file reads the file in pieces, and prints the lines of each piece.
+priv fn list_file(
+    path: str, range: Option<(u32, u32)>,
+) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, s2replay.demo.Error, s2replay.wire.Error, proto.Error } {
+    // The header has the places of two commands at the end.
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let layout = Layout { range }
+    let piece = std.bytes.Bytes.with_capacity(PIECE_BYTES)
+    let _ = std.sys.Fs.read_at(fd, 0, HEADER_BYTES, mut piece)?
+    if piece.len() == HEADER_BYTES { put_header(mut layout, piece.view_of(), std.sys.Fs.size(fd)?) }
+
+    // The lines of a piece leave before the next one.
+    let commands = s2replay.demo.Commands.new()
+    piece.clear()
+    while std.sys.Fs.read_some(fd, mut piece)? > 0 {
+        commands.push(piece.view_of())
+        while commands.next()? is .Some(command) { put_command(mut layout, command, commands.payload(command)?)? }
+        std.sys.Stdio.write_out(std.bytes.of_str(layout.text))?
+        layout.text = ""
+        piece.clear()
+    }
+    commands.finish()?
+    put_totals(mut layout)
+    std.sys.Stdio.write_out(std.bytes.of_str(layout.text))?
+}
+
+/// main runs the command with the arguments of the process and returns the exit status.
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let report = blood_cli.run(build(), std.os.args(), std.sys.Env.vars()) { _, context => try list(context) }
+        if !report.stderr.is_empty() { std.sys.Stdio.eprintln(report.stderr.trim_end()) }
+        let is_written = (try std.sys.Stdio.write_out(report.stdout)).is_ok()
+        if is_written { report.code } else { 1 }
+    }
+}

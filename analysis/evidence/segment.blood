@@ -1,0 +1,147 @@
+namespace s2replay.analysis.evidence
+
+/// Rows is a sink that collects the rows of a range and the players of the demo.
+priv struct Rows {
+    /// request is the range.
+    priv request: Request
+    /// rows holds the rows in the order of the demo.
+    priv rows: Vec<Row> = []
+    /// places finds a row by its tick and slot.
+    priv places: Map<u64, u64> = Map.new()
+    /// participants holds the players.
+    priv participants: Vec<Participant> = []
+    /// coalesced is the number of rows that replaced one.
+    priv coalesced: u64 = 0
+    /// ambiguous is the number of rows that differed from the one that they replaced.
+    priv ambiguous: u64 = 0
+    /// match_id is the number of the match, or zero.
+    priv match_id: u64 = 0
+    /// is_full says whether a row did not fit.
+    priv is_full: bool = false
+}
+
+impl s2replay.events.Sink for Rows {
+    /// on_event adds the sample of a hero. The number of the match comes at the end of a demo.
+    fn on_event(mut s: Rows, world: s2replay.demo.World, fields: s2replay.events.Fields, move event: s2replay.events.Event) {
+        // Only the samples of the requested players make rows.
+        if event.body is .PostMatch(m) && m.match_id != 0 { s.match_id = m.match_id }
+        if !(event.body is .EntitySample) || event.player_slot < 0 || event.tick > s.request.end { return }
+        if !s.request.slots.is_empty() && !s.request.slots.contains(event.player_slot) { return }
+
+        // The history of a player starts with the demo.
+        let sample = fields.sample(world, event.entity.to_u32())
+        let at: u64 = 0
+        while at < s.participants.len() && s.participants[at].slot != event.player_slot { at += 1 }
+        if at == s.participants.len() { s.participants.push(Participant { slot: event.player_slot }) }
+        observe(mut s.participants[at], event.entity, event.tick, sample.serial, sample.hero_id, sample.team)
+        if event.tick >= s.request.first() {
+            let (position, facing, velocity) = (sample.position, sample.facing, sample.velocity)
+            add_row(mut s, Row {
+                tick: event.tick, seconds: event.seconds, slot: event.player_slot, entity: event.entity, serial: sample.serial, position, facing, velocity,
+            })
+        }
+    }
+
+    /// on_settled goes on.
+    fn on_settled(mut s: Rows, world: s2replay.demo.World, fields: s2replay.events.Fields, command: s2replay.demo.Command) -> s2replay.demo.Flow {
+        .Continue
+    }
+}
+
+/// add_row adds a row, or replaces the one that the player already has at its tick.
+priv fn add_row(mut s: Rows, move row: Row) {
+    let key = key_of(row.tick, row.slot)
+    if s.places.lookup(key) is .Some(at) {
+        if s.rows[at] != row { s.ambiguous += 1 }
+        s.rows[at] = row
+        s.coalesced += 1
+    } else if s.rows.len() < MAX_ROWS {
+        s.places.insert(key, s.rows.len())
+        s.rows.push(row)
+    } else {
+        s.is_full = true
+    }
+}
+
+/// key_of returns one number for a tick and a slot. Its order is that of the rows.
+priv fn key_of(tick: u32, slot: i32) -> u64 {
+    tick.to_u64() << 32 | slot.to_u64()
+}
+
+/// Segment is a consumer that collects the evidence of a range. Play the whole demo with Segment.mask, and then call finish.
+pub struct Segment {
+    /// extractor finds the samples.
+    priv extractor: s2replay.events.Extractor<Rows>
+    /// header is the file header.
+    priv header: Option<s2replay.pb.engine.CDemoFileHeader> = .None
+}
+
+/// new returns a consumer for a request.
+pub fn Segment.new(request: Request) -> Segment fails { Error } {
+    request.check()?
+    Segment { extractor: s2replay.events.Extractor.new(segment_kinds(), Rows { request: request.clone() }) }
+}
+
+/// segment_kinds returns the kinds of events that a segment reads.
+priv fn segment_kinds() -> s2replay.events.Kinds {
+    s2replay.events.Kinds.of([.EntitySample, .PostMatch])
+}
+
+/// mask returns the parts of a demo that a segment reads.
+pub fn Segment.mask() -> s2replay.demo.ConsumerMask {
+    let mask = s2replay.events.mask_for(segment_kinds())
+    mask.commands.add(s2replay.demo.DEM_FILE_HEADER)
+    mask
+}
+
+impl s2replay.demo.Consumer for Segment {
+    /// on_message passes a message on.
+    fn on_message(mut s: Segment, world: s2replay.demo.World, message: s2replay.demo.Message, payload: [u8]) {
+        s.extractor.on_message(world, message, payload)
+    }
+
+    /// on_entity passes a change of an entity on.
+    fn on_entity(mut s: Segment, world: s2replay.demo.World, index: u32, change: s2replay.demo.entity.Change) {
+        s.extractor.on_entity(world, index, change)
+    }
+
+    /// on_modifier is never called, because the mask asks for no modifiers.
+    fn on_modifier(mut s: Segment, world: s2replay.demo.World, index: u32, change: s2replay.demo.ModifierChange) {}
+
+    /// on_command takes the header and passes the command on.
+    fn on_command(mut s: Segment, world: s2replay.demo.World, command: s2replay.demo.Command, payload: [u8]) -> s2replay.demo.Flow {
+        read_header(mut s.header, command, payload)
+        s.extractor.on_command(world, command, payload)
+    }
+}
+
+/// finish returns the evidence.
+pub fn Segment.finish(move s: Segment, move file: FileIdentity) -> SegmentEvidence fails { Error } {
+    // The header names the game and its build.
+    let Segment { extractor, header } = move s
+    let Rows { request, rows, places: _, participants, coalesced, ambiguous, match_id, is_full } = extractor.into_sink()
+    let .Some(h) = header else { fail .NoHeader }
+    if is_full { fail .TooManyRows }
+    let source = Source {
+        file, match_id, game: h.game ?? "", map: h.map_name ?? "", build: h.build_num ?? 0,
+        match_id_reason: if match_id == 0 { "post-match match ID absent or zero" } else { "" },
+    }
+
+    // A requested player that the demo lacks still has a row at each tick.
+    let missing: Vec<i32> = []
+    for slot in request.slots { if !participants.any({ p => p.slot == slot }) { missing.push(slot) } }
+    for slot in missing { participants.push(Participant { slot }) }
+    participants.sort_by { a, b => a.slot.cmp(b.slot) }
+    missing.sort()
+    let count = (request.end.to_u64() - request.first().to_u64() + 1) * participants.len()
+    if count > MAX_ROWS { fail .TooManyRows }
+
+    // The rows go by tick and slot. The rest follows from them.
+    rows.sort_by { a, b => key_of(a.tick, a.slot).cmp(key_of(b.tick, b.slot)) }
+    let quality = measure(request, participants, rows, missing)
+    quality.coalesced = coalesced
+    quality.ambiguous = ambiguous
+    let correspondence = source.compare(request.expected.clone())
+    let (eligibility, reasons) = grade(request, correspondence.status, quality, rows)
+    SegmentEvidence { source, correspondence, request, participants, rows, quality, eligibility, reasons }
+}

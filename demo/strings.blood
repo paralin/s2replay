@@ -1,0 +1,200 @@
+namespace s2replay.demo
+
+/// Use says what the entries of a string table are for.
+@derive(Copy, Eq, Show)
+priv enum Use {
+    /// Nothing means that nobody reads the table.
+    Nothing,
+    /// Contents means that the mask asks for the entries.
+    Contents,
+    /// Baselines means that the entries hold the values that new entities start from.
+    Baselines,
+    /// Modifiers means that the entries hold the modifiers on entities.
+    Modifiers,
+}
+
+/// Strings holds the memory for reading string tables.
+priv struct Strings {
+    /// entries reads the entries of a message.
+    priv entries: s2replay.demo.table.Entries
+    /// unpacked holds the entries of a compressed message.
+    priv unpacked: Vec<u8> = []
+    /// uses holds the use of each table by its number.
+    priv uses: Vec<Use> = []
+}
+
+/// open_table returns the number of the table with a name, and creates the table when there is none.
+priv fn open_table(mut w: World, mut s: Strings, mask: ConsumerMask, name: str) -> u64 fails { s2replay.demo.table.Error } {
+    let table = w.tables.open(name)?
+    if table == s.uses.len() {
+        s.uses.push(match name {
+            "instancebaseline" => if mask.wants_entities() { .Baselines } else { .Nothing },
+            "ActiveModifiers" => if mask.is_modifiers { .Modifiers } else { .Nothing },
+            _ => .Nothing,
+        })
+        if s.uses[table] is .Nothing && mask.wants_table(name) { s.uses[table] = .Contents }
+    }
+    table
+}
+
+/// create_table applies an encoded CSVCMsg_CreateStringTable.
+priv fn create_table<C: Consumer>(
+    mut w: World, mut s: Strings, mask: ConsumerMask, message: [u8], tick: u32, mut c: C,
+) fails { s2replay.wire.Error, proto.Error, s2replay.demo.table.Error } {
+    // Read the settings and find the entries.
+    let format = s2replay.demo.table.Format {}
+    let (name, count, is_packed) = ("", 0i32, false)
+    let (from, to) = (0u64, 0u64)
+    let r = proto.Reader.new(message, proto.Options { max_message_bytes: message.len() })?
+    while r.next(message)? is .Some(f) {
+        match f.number() {
+            1 => name = r.string(message, f)?,
+            2 => count = r.int32(message, f)?,
+            3 => format.is_fixed = r.bool(message, f)?,
+            5 => format.size_bits = std.num.max(r.int32(message, f)?, 0).to_u32(),
+            6 => format.flags = r.int32(message, f)?,
+            7 => {
+                from = f.end() - r.bytes_view(message, f)?.len()
+                to = f.end()
+            },
+            9 => is_packed = r.bool(message, f)?,
+            10 => format.is_varint = r.bool(message, f)?,
+            _ => {},
+        }
+    }
+
+    // Updates name the table by its number, so it needs one even when nobody reads it.
+    let table = open_table(mut w, mut s, mask, name)?
+    w.tables.set_format(table, format)
+    if s.uses[table] is .Nothing { return }
+    let data = message[from..to]
+    if !is_packed { return read_entries(mut w, mut s.entries, s.uses[table], table, count, data, tick, mut c)? }
+    s2replay.wire.unpack(data, s2replay.demo.table.MAX_TABLE_BYTES, mut s.unpacked)?
+    read_entries(mut w, mut s.entries, s.uses[table], table, count, s.unpacked[0..s.unpacked.len()], tick, mut c)?
+}
+
+/// update_table applies an encoded CSVCMsg_UpdateStringTable.
+priv fn update_table<C: Consumer>(
+    mut w: World, mut s: Strings, message: [u8], tick: u32, mut c: C,
+) fails { s2replay.wire.Error, proto.Error, s2replay.demo.table.Error } {
+    // Find the entries.
+    let (table, count) = (0i32, 0i32)
+    let (from, to) = (0u64, 0u64)
+    let r = proto.Reader.new(message, proto.Options { max_message_bytes: message.len() })?
+    while r.next(message)? is .Some(f) {
+        match f.number() {
+            1 => table = r.int32(message, f)?,
+            2 => count = r.int32(message, f)?,
+            3 => {
+                from = f.end() - r.bytes_view(message, f)?.len()
+                to = f.end()
+            },
+            _ => {},
+        }
+    }
+
+    // The message does not repeat the name of the table.
+    if table < 0 || table.to_u64() >= s.uses.len() { fail .UnknownTable }
+    let use = s.uses[table.to_u64()]
+    if use is .Nothing { return }
+    read_entries(mut w, mut s.entries, use, table.to_u64(), count, message[from..to], tick, mut c)?
+}
+
+/// read_entries applies the entries of one table message.
+priv fn read_entries<C: Consumer>(
+    mut w: World, mut entries: s2replay.demo.table.Entries, use: Use, table: u64, count: i32, data: [u8], tick: u32, mut c: C,
+) fails { s2replay.wire.Error, proto.Error, s2replay.demo.table.Error } {
+    entries.start(w.tables.at(table.to_i32())?.format, count, data)?
+    while entries.next(data)? is .Some(entry) {
+        let key: Option<[u8]> = if entry.has_key { .Some(entries.key()) } else { .None }
+        let value: Option<[u8]> = if entry.has_value { .Some(entries.value()) } else { .None }
+        put_entry(mut w, use, table, entry.index, key, value, mut c)?
+    }
+}
+
+/// put_tables applies an encoded CDemoStringTables, which repeats every table.
+priv fn put_tables<C: Consumer>(
+    mut w: World, mut s: Strings, mask: ConsumerMask, message: [u8], mut c: C,
+) fails { proto.Error, s2replay.demo.table.Error } {
+    let r = proto.Reader.new(message, wide(message))?
+    while r.next(message)? is .Some(f) {
+        // Find the table by its name first, wherever the message holds it.
+        if f.number() != 1 { continue }
+        let head = r.child(message, f)?
+        let items = head
+        let name = ""
+        while head.next(message)? is .Some(part) { if part.number() == 1 { name = head.string(message, part)? } }
+        let table = open_table(mut w, mut s, mask, name)?
+        if s.uses[table] is .Nothing { continue }
+
+        // The entries follow in the order of their indexes.
+        let index: u32 = 0
+        while items.next(message)? is .Some(part) {
+            if part.number() != 2 { continue }
+            let item = items.child(message, part)?
+            let key: Option<[u8]> = .None
+            let value: Option<[u8]> = .None
+            while item.next(message)? is .Some(field) {
+                if field.number() == 1 { key = .Some(item.bytes_view(message, field)?) }
+                if field.number() == 2 { value = .Some(item.bytes_view(message, field)?) }
+            }
+            put_entry(mut w, s.uses[table], table, index, key, value, mut c)?
+            index += 1
+        }
+    }
+}
+
+/// put_entry applies one entry of a table.
+priv fn put_entry<C: Consumer>(
+    mut w: World, use: Use, table: u64, index: u32, key: Option<[u8]>, value: Option<[u8]>, mut c: C,
+) fails { proto.Error, s2replay.demo.table.Error } {
+    // Modifiers live in a store of their own.
+    if use is .Nothing { return }
+    if use is .Modifiers {
+        if value is .Some(data) && data.len() > 0 { change_modifier(mut w, index, data, mut c)? }
+        return
+    }
+    w.tables.put(table, index, key, value)?
+    if use is .Contents { return }
+
+    // The key of a baseline is the number of its class. An update can leave out either part.
+    let row = w.tables.at(table.to_i32())?
+    let class = class_key(row.key(index) ?? [])
+    if class >= 0 { (try w.classes.set_baseline(class, row.value(index) ?? [])).ok() ?? () }
+}
+
+/// class_key returns the class that the key of a baseline names, or minus one.
+priv fn class_key(key: [u8]) -> i32 {
+    if key.len() == 0 || key.len() > 5 { return -1 }
+    let out: i32 = 0
+    for byte in key {
+        if byte < '0' || byte > '9' { return -1 }
+        out = out * 10 + (byte - '0').to_i32()
+    }
+    out
+}
+
+/// change_modifier applies an entry of the ActiveModifiers table.
+priv fn change_modifier<C: Consumer>(mut w: World, index: u32, data: [u8], mut c: C) fails { proto.Error } {
+    // A demo can end a modifier that began before it.
+    let outline = outline_of(data)?
+    let serial: Option<u32> = if w.modifiers.at(index) is .Some(old) { old.serial_number } else { .None }
+    let is_known = w.modifiers.at(index).is_some()
+    if outline.is_removal && !is_known { return }
+
+    // Another serial number means another modifier. An entry without one changes the modifier that is there.
+    let is_other = !outline.is_removal && serial.is_some() && outline.serial.is_some() && serial != outline.serial
+    if is_other {
+        c.on_modifier(w, index, .Removed)
+        remove(mut w.modifiers, index)
+    }
+
+    // Show the last state of a modifier before it goes.
+    merge(mut w.modifiers, index, data)?
+    if outline.is_removal {
+        c.on_modifier(w, index, .Removed)
+        remove(mut w.modifiers, index)
+    } else {
+        c.on_modifier(w, index, if is_known && !is_other { .Refreshed } else { .Added })
+    }
+}

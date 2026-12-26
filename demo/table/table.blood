@@ -1,0 +1,44 @@
+namespace s2replay.demo.table
+
+/// Row is an entry of a table that keeps its contents.
+priv struct Row {
+    /// key is the entry's key.
+    priv key: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// value is the entry's value.
+    priv value: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+/// Table is one string table.
+pub struct Table {
+    /// name is the table's name, such as instancebaseline.
+    pub name: str
+    /// format is the way its messages hold entries.
+    pub format: Format = Format {}
+    /// places maps the index of an entry to its row, counted from one, or to zero.
+    priv places: Vec<u32> = []
+    /// rows holds the entries in the order that they came.
+    priv rows: Vec<Row> = []
+}
+
+/// key returns the key of an entry, or nothing when the table does not have the entry.
+pub fn Table.key(t: Table, index: u32) -> Option<[u8]> {
+    let row = place_of(t, index)?
+    .Some(t.rows[row].key.view_of())
+}
+
+/// value returns the value of an entry, or nothing when the table does not have the entry.
+pub fn Table.value(t: Table, index: u32) -> Option<[u8]> {
+    let row = place_of(t, index)?
+    .Some(t.rows[row].value.view_of())
+}
+
+/// len returns the index behind the last entry.
+pub fn Table.len(t: Table) -> u64 {
+    t.places.len()
+}
+
+/// place_of returns the row of an entry.
+priv fn place_of(t: Table, index: u32) -> Option<u64> {
+    if index.to_u64() >= t.places.len() || t.places[index.to_u64()] == 0 { return .None }
+    .Some(t.places[index.to_u64()].to_u64() - 1)
+}

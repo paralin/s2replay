@@ -1,7 +1,8 @@
 /vendor
 /.tools/
-*.dem
-*.dem.bz2
+.blood/
 .tmp/
 .DS_Store
+*.dem
+*.dem.bz2
 /s2replay

@@ -1,0 +1,52 @@
+namespace s2replay
+
+/// Emitter collects the events of a demo in the format of the output.
+priv struct Emitter {
+    /// is_binary says whether to write Protobuf instead of JSON Lines.
+    priv is_binary: bool
+    /// lines holds JSON Lines.
+    priv lines: s2replay.json.Writer = s2replay.json.Writer.new(.Html)
+    /// frames holds messages, each behind its length.
+    priv frames: proto.Writer = proto.Writer.new()
+}
+
+impl s2replay.events.Sink for Emitter {
+    /// on_event writes an event.
+    fn on_event(mut s: Emitter, world: s2replay.demo.World, fields: s2replay.events.Fields, move event: s2replay.events.Event) {
+        if !s.is_binary { return s2replay.events.jsonl.write_event(event, world, fields, mut s.lines) }
+        let message = event.to_proto(world, fields)
+        s.frames.raw_varint(s2replay.pb.event.ReplayEvent.encoded_len(message))
+        s2replay.pb.event.ReplayEvent.write(message, mut s.frames)
+    }
+
+    /// on_settled goes on.
+    fn on_settled(
+        mut s: Emitter, world: s2replay.demo.World, fields: s2replay.events.Fields, command: s2replay.demo.Command,
+    ) -> s2replay.demo.Flow {
+        .Continue
+    }
+}
+
+/// emit writes the events of a file to standard output.
+priv fn emit(path: str, is_binary: bool) needs { std.sys.Fs, std.sys.Stdio } fails { s2replay.demo.file.Trouble } {
+    // The demo skips whatever the events do not need.
+    let kinds = s2replay.events.Kinds.all()
+    let demo = s2replay.demo.Demo.new(s2replay.events.mask_for(kinds))
+    let extractor = s2replay.events.Extractor.new(kinds, Emitter { is_binary })
+    s2replay.demo.file.play(path, mut demo, mut extractor) { mut x =>
+        // Each piece of the file has a bounded number of events.
+        let written = try print(x.sink.lines.view_of())
+        if written.is_ok() { written = try print(x.sink.frames.view_of()) }
+        x.sink.lines.clear()
+        x.sink.frames.clear()
+        written
+    }?
+}
+
+/// print writes bytes to standard output.
+priv fn print(bytes: [u8]) needs { std.sys.Stdio } fails { s2replay.demo.file.Trouble } {
+    if bytes.len() == 0 { return }
+    try { std.sys.Stdio.write_out(bytes)? } catch {
+        std.sys.IoError { kind, .. } => fail s2replay.demo.file.Trouble { message: "standard output: ${kind}" },
+    }
+}

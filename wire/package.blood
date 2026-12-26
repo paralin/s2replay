@@ -1,0 +1,8 @@
+/// s2replay.wire reads and writes the bit streams inside a Source 2 demo.
+Package {
+    name: "s2replay.wire"
+    deps: [
+        Dep { name: "snappy", source: .Blood, caps: [] }
+    ]
+    caps: []
+}

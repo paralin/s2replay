@@ -1,0 +1,57 @@
+namespace s2replay.demo.entity
+
+/// MAX_HOPS is the number of lists that a field can be nested in, since each takes two parts of a path.
+priv const MAX_HOPS: u64 = 4
+
+/// Hop is one step from a row into a row of a list below it.
+@derive(Copy, Eq, Show)
+priv struct Hop {
+    /// link is the number of the list among the lists of its row.
+    priv link: u16 = 0
+    /// row is the element.
+    priv row: u16 = 0
+    /// cells is the number of cells in each row of the list.
+    priv cells: u16 = 0
+    /// links is the number of lists in each row of the list.
+    priv links: u16 = 0
+}
+
+/// Role says what a value means for the values below it.
+@derive(Copy, Eq, Show)
+priv enum Role {
+    /// Value means that nothing depends on it.
+    Value,
+    /// Presence says whether the member exists whose cells and lists follow.
+    Presence { link: u16, cells: u16, links: u16 },
+    /// Length says how many rows a list has.
+    Length { link: u16 },
+    /// Dropped means that the stream holds the value, but no name leads to it.
+    Dropped,
+}
+
+/// Slot is the place of one field in the entities of a class. Resolve it once for each class, then read any entity with it.
+@derive(Copy, Eq, Show)
+pub struct Slot {
+    /// codec is the way the stream holds the value.
+    priv codec: Codec = .Unsigned
+    /// role says what the value means for the values below it.
+    priv role: Role = .Value
+    /// cell is the first cell of the value in its row.
+    priv cell: u16 = 0
+    /// depth is the number of hops in use.
+    priv depth: u16 = 0
+    /// hops lead from the entity's own row to the row of the value.
+    priv hops: [Hop; 4] = [Hop {}; 4]
+}
+
+/// is_handle says whether the value names an entity.
+pub fn Slot.is_handle(s: Slot) -> bool {
+    s.codec is .Handle
+}
+
+/// push_hop adds a step into a list.
+priv fn push_hop(mut s: Slot, hop: Hop) fails { Error } {
+    if s.depth.to_u64() == MAX_HOPS { fail .UnknownField }
+    s.hops[s.depth.to_u64()] = hop
+    s.depth += 1
+}

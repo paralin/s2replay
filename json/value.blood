@@ -1,0 +1,52 @@
+namespace s2replay.json
+
+/// Value is one number or flag of an object.
+@derive(Copy)
+pub enum Value {
+    /// Unsigned is a whole number of at least zero.
+    Unsigned(u64),
+    /// Signed is a whole number.
+    Signed(i64),
+    /// Float is a number whose digits are those of a 32-bit float. It is zero when it is not finite.
+    Float(f32),
+    /// Double is a number with all digits.
+    Double(f64),
+    /// Flag is true or false.
+    Flag(bool),
+}
+
+/// is_zero says whether a value is the zero of its type.
+pub fn Value.is_zero(value: Value) -> bool {
+    match value {
+        .Unsigned(v) => v == 0,
+        .Signed(v) => v == 0,
+        .Float(v) => v == 0.0,
+        .Double(v) => v == 0.0,
+        .Flag(v) => !v,
+    }
+}
+
+/// value writes a value.
+pub fn Writer.value(mut w: Writer, value: Value) {
+    match value {
+        .Unsigned(v) => w.u64(v),
+        .Signed(v) => w.i64(v),
+        .Float(v) => w.f32(if v.is_finite() { v } else { 0.0 }),
+        .Double(v) => w.f64(v),
+        .Flag(v) => w.bool(v),
+    }
+}
+
+/// members writes members of an object in order.
+pub fn Writer.members(mut w: Writer, members: [(str, Value)]) {
+    for i in 0..members.len() {
+        w.key(members[i].0)
+        w.value(members[i].1)
+    }
+}
+
+/// text writes a member that holds a text.
+pub fn Writer.text(mut w: Writer, name: str, value: str) {
+    w.key(name)
+    w.str(value)
+}

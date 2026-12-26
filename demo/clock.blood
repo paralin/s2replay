@@ -1,0 +1,38 @@
+namespace s2replay.demo
+
+/// ServerTick is a tick of the server's own clock, which runs on through pauses.
+@derive(Copy, Eq, Show)
+pub struct ServerTick {
+    /// tick is the server's tick.
+    pub tick: u32
+    /// seen_at is the demo tick of the packet that said so.
+    pub seen_at: u32
+}
+
+/// Clock turns ticks into seconds.
+@derive(Copy, Eq, Show)
+pub struct Clock {
+    /// tick is the last tick of the demo, or zero before the first.
+    pub tick: u32 = 0
+    /// command is the tick of the current command, or PRE_GAME_TICK before the first tick.
+    pub command: u32 = PRE_GAME_TICK
+    /// interval is the length of a tick in seconds. It is 1/64 until the server gives it.
+    pub interval: f64 = 0.015625
+    /// is_exact says whether the server gave the interval.
+    pub is_exact: bool = false
+    /// server is the last tick that the server sent after the signon.
+    pub server: Option<ServerTick> = .None
+}
+
+/// seconds returns the time of the current tick since the start of the demo.
+pub fn Clock.seconds(c: Clock) -> f64 {
+    c.tick.to_f64() * c.interval
+}
+
+/// set_interval takes the interval that the server gives.
+priv fn set_interval(mut c: Clock, seconds: f32) {
+    if seconds > 0.0 {
+        c.interval = seconds.to_f64()
+        c.is_exact = true
+    }
+}

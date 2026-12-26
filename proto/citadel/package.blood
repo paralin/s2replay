@@ -1,0 +1,9 @@
+/// s2replay.pb.citadel holds the messages that only Deadlock sends.
+Package {
+    name: "s2replay.pb.citadel"
+    deps: [
+        Dep { name: "s2replay.pb.engine", caps: [] }
+        Dep { name: "proto", source: .Blood, caps: [] }
+    ]
+    caps: []
+}

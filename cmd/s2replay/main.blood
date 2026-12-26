@@ -1,0 +1,109 @@
+namespace s2replay
+
+/// VERSION is the version of the command.
+priv const VERSION: str = "0.1.0"
+
+/// Action names each operation of the command.
+@derive(Copy)
+priv enum Action {
+    /// Parse prints a report on a demo.
+    Parse,
+    /// Emit writes the events of a demo.
+    Emit,
+    /// Analyze writes the analysis of a demo.
+    Analyze,
+    /// Timeline writes the timeline of a demo.
+    Timeline,
+}
+
+/// build describes the command line.
+priv fn build() -> blood_cli.App<Action> {
+    // Every command takes one demo.
+    let app: blood_cli.App<Action> = blood_cli.App.new(blood_cli.Command { name: "s2replay", usage: "read Deadlock demos" })
+    app.version = VERSION
+    app.completion = true
+
+    // The format flag is the same wherever there is one.
+    let format = blood_cli.Flag { name: "format", value: .String("jsonl"), usage: "write `FORMAT`: jsonl or pb" }
+    let gap = blood_cli.Flag {
+        name: "combat-gap", value: .Float64(-1.0), usage: "group events at most `SECONDS` apart into combat windows", default_text: .Some("no windows"),
+    }
+    let events = blood_cli.Flag {
+        name: "combat-events", value: .StringSlice([]), usage: "let only `KINDS` form windows: damage, modifier, purchase or entity_sample",
+    }
+    app.command(.{ name: "parse", usage: "report the header, clock and commands of a demo", args_usage: "DEMO", action: .Some(.Parse) })
+    app.command(.{ name: "emit", usage: "write every event of a demo", args_usage: "DEMO", action: .Some(.Emit), flags: [format.clone()] })
+    app.command(.{
+        name: "analyze", usage: "write item and modifier intervals, combat windows and a summary", args_usage: "DEMO", action: .Some(.Analyze),
+        flags: [format, gap, events],
+    })
+
+    // A viewer reads the timeline as a whole.
+    let step = blood_cli.Flag { name: "track-step", value: .Float64(0.0), usage: "sample the track of each hero every `SECONDS`", default_text: .Some("no tracks") }
+    app.command(.{
+        name: "timeline", usage: "write the match as a MatchTimeline message with half-second columns", args_usage: "DEMO", action: .Some(.Timeline), flags: [step],
+    })
+    app
+}
+
+/// perform runs one action.
+priv fn perform(action: Action, context: blood_cli.Context) needs { std.sys.Fs, std.sys.Stdio } fails { blood_cli.ExitError } {
+    // One demo is all that a command can read.
+    let args = context.args()
+    if args.len() != 1 { fail blood_cli.ExitError { code: 2, message: "${context.command_path()} needs one DEMO" } }
+    let path = args.first() ?? ""
+
+    // Name the file in the message, and leave the status at one.
+    try {
+        match action {
+            .Parse => parse(path)?,
+            .Emit => emit(path, is_binary(context)?)?,
+            .Analyze => analyze(path, is_binary(context)?, windows(context)?)?,
+            .Timeline => timeline(path, context.float64("track-step"))?,
+        }
+    } catch {
+        s2replay.demo.file.Trouble { message } => fail blood_cli.ExitError { message },
+        blood_cli.ExitError { code, message } => fail blood_cli.ExitError { code, message },
+    }
+}
+
+/// is_binary reads the format flag.
+priv fn is_binary(context: blood_cli.Context) -> bool fails { blood_cli.ExitError } {
+    match context.string("format") {
+        "jsonl" => false,
+        "pb" => true,
+        other => fail blood_cli.ExitError { code: 2, message: "unknown format ${std.text.fmt_quoted(other)}: use jsonl or pb" },
+    }
+}
+
+/// windows reads the flags about combat windows. A gap below zero asks for none.
+priv fn windows(context: blood_cli.Context) -> Option<s2replay.analysis.WindowOptions> fails { blood_cli.ExitError } {
+    // Without a list every event counts.
+    let max_gap = context.float64("combat-gap")
+    if !(max_gap >= 0.0) { return .None }
+    let names = context.string_slice("combat-events")
+    if names.is_empty() { return .Some(s2replay.analysis.WindowOptions { max_gap }) }
+
+    // Only four kinds say something about a fight.
+    let kinds = s2replay.events.Kinds.none()
+    for name in names {
+        match name.trim() {
+            "damage" => kinds.add(.Damage),
+            "modifier" => kinds.add(.Modifier),
+            "purchase" => kinds.add(.Purchase),
+            "entity_sample" => kinds.add(.EntitySample),
+            other => fail blood_cli.ExitError { code: 2, message: "unknown combat event ${std.text.fmt_quoted(other)}" },
+        }
+    }
+    .Some(s2replay.analysis.WindowOptions { max_gap, kinds })
+}
+
+/// main runs the command with the arguments of the process and returns the exit status.
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let report = blood_cli.run(build(), std.os.args(), std.sys.Env.vars()) { action, context => try perform(action, context) }
+        if !report.stderr.is_empty() { std.sys.Stdio.eprintln(report.stderr.trim_end()) }
+        let is_written = (try std.sys.Stdio.write_out(report.stdout)).is_ok()
+        if is_written { report.code } else { 1 }
+    }
+}

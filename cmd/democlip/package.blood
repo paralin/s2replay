@@ -1,0 +1,13 @@
+/// democlip cuts tick ranges out of demos and joins them into one demo that the game plays from its first tick.
+Package {
+    name: "democlip"
+    entry: "democlip.main"
+    deps: [
+        Dep { name: "blood_cli", source: .Git { url: "https://github.com/aperturerobotics/blood-cli.git", rev: "195a945201279273b8f2ed961a597d071dcd790c" } }
+        Dep { name: "log", source: .Blood, caps: [.Clock, .Env, .Fs, .Stdio] }
+        Dep { name: "s2replay.clip", caps: [] }
+        Dep { name: "s2replay.clip.file", caps: [.Fs] }
+        Dep { name: "s2replay.demo.file", caps: [.Fs] }
+    ]
+    caps: [.Clock, .Env, .Fs, .Stdio]
+}

@@ -1,0 +1,63 @@
+namespace s2replay.demo.entity
+
+/// ValueVisitor receives the values of an entity. A path counts fields and rows as the field paths of the stream do.
+pub trait ValueVisitor {
+    /// on_number receives one number. A vector has one for each lane. A float is its IEEE 754 bits, and a signed number is
+    /// extended to 64 bits.
+    fn on_number(mut v: Self, path: [u32], lane: u32, bits: u64, tick: u32)
+    /// on_bytes receives a text or a block.
+    fn on_bytes(mut v: Self, path: [u32], bytes: [u8], tick: u32)
+}
+
+/// visit shows a visitor every value of an entity, in the order of the send table.
+pub fn Classes.visit<V: ValueVisitor>(c: Classes, schema: Schema, entity: Entity, mut visitor: V) {
+    // An entity without a layout has no values.
+    if entity.state.levels.is_empty() { return }
+    let .Some(layout) = c.items[entity.class.to_u64()].layout else { return }
+    let path: Vec<u32> = []
+    visit_row(schema, layout, entity.state, 0, 0, mut path, mut visitor)
+}
+
+/// visit_row shows the values of the fields of a layout, whose cells and links start at the given places.
+priv fn visit_row<V: ValueVisitor>(schema: Schema, layout: u32, state: State, cell: u64, link: u64, mut path: Vec<u32>, mut visitor: V) {
+    let fields: view Vec<Field> = schema.layouts[layout.to_u64()].fields
+    for i in 0..fields.len() {
+        // The field's own value comes first. The one of a list or a member is a length or a flag.
+        let field = fields[i]
+        let own = cell + field.cell.to_u64()
+        let codec: Codec = if field.shape is .Value | .Array { field.codec } else { .Unsigned }
+        path.push(i.to_u32())
+        visit_value(state, codec, own, path, mut visitor)
+
+        // The values below it follow.
+        if field.shape is .Member(number) { visit_row(schema, number, state, own + 1, link + field.link.to_u64(), mut path, mut visitor) }
+        if field.shape is .Array | .List | .Rows(_) { visit_list(schema, field, state, link + field.link.to_u64(), mut path, mut visitor) }
+        let _ = path.try_pop()
+    }
+}
+
+/// visit_list shows the values in the rows of a list.
+priv fn visit_list<V: ValueVisitor>(schema: Schema, field: Field, state: State, link: u64, mut path: Vec<u32>, mut visitor: V) {
+    let id = state.links[link].to_u64()
+    if id == 0 { return }
+    let level = state.levels[id]
+    for row in 0..level.rows {
+        // A row holds either one value or the fields of a part.
+        let cell = level.cell + row.to_u64() * level.width.to_u64()
+        path.push(row)
+        if field.shape is .Rows(number) {
+            visit_row(schema, number, state, cell, level.link + row.to_u64() * level.links.to_u64(), mut path, mut visitor)
+        } else {
+            visit_value(state, field.codec, cell, path, mut visitor)
+        }
+        let _ = path.try_pop()
+    }
+}
+
+/// visit_value shows the value at a cell, if the entity has it.
+priv fn visit_value<V: ValueVisitor>(state: State, codec: Codec, at: u64, path: Vec<u32>, mut visitor: V) {
+    let cell = state.cells[at]
+    if !cell.is_set { return }
+    if codec is .Text | .Block { return visitor.on_bytes(path[0..path.len()], state.texts[cell.bits - 1].view_of(), cell.tick) }
+    for lane in 0..lanes(codec) { visitor.on_number(path[0..path.len()], lane, state.cells[at + lane.to_u64()].bits, cell.tick) }
+}

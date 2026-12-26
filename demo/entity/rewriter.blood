@@ -1,0 +1,203 @@
+namespace s2replay.demo.entity
+
+/// EntityEdit chooses the entity references that a Rewriter writes.
+pub trait EntityEdit {
+    /// on_create sees each new entity with its class and serial number, and returns the serial number to write.
+    fn on_create(mut e: Self, index: u32, class: str, serial: u32) -> u32
+    /// on_delete sees each entity that the stream deletes.
+    fn on_delete(mut e: Self, index: u32)
+    /// on_handle returns the value to write for a handle.
+    fn on_handle(mut e: Self, handle: u32) -> u32
+}
+
+/// Rewriter writes entity data again with other serial numbers and handles, and copies every other bit. The type of a field
+/// says whether it is a handle, so no list of names is needed.
+///
+/// It learns the class of each entity from the entries that it sees. So it must see every message of one stream in order, from
+/// one that creates each entity that a later one updates.
+pub struct Rewriter {
+    /// classes holds the class of each index, counted from one, or zero.
+    priv classes: Vec<u32>
+    /// decoder reads field paths.
+    priv decoder: s2replay.wire.PathDecoder = s2replay.wire.PathDecoder.new()
+    /// paths holds the field paths of the entry being read.
+    priv paths: Vec<s2replay.wire.FieldPath> = []
+    /// scratch receives texts.
+    priv scratch: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+/// Output is the entity data being written.
+priv struct Output {
+    /// bits holds the data up to the last change.
+    priv bits: s2replay.wire.Writer = s2replay.wire.Writer.new()
+    /// copied is the number of source bits that bits covers.
+    priv copied: u64 = 0
+    /// is_changed says whether anything differs from the source.
+    priv is_changed: bool = false
+}
+
+/// new returns a rewriter that has seen no entities.
+pub fn Rewriter.new() -> Rewriter {
+    Rewriter { classes: Vec.filled(MAX_ENTITIES, 0) }
+}
+
+/// position returns the length of the output if the source were copied up to at.
+priv fn position(o: Output, at: u64) -> u64 {
+    o.bits.position() + at - o.copied
+}
+
+/// begin_change copies the source up to from and leaves out the bits up to to. Write their replacement next.
+priv fn begin_change(mut o: Output, data: [u8], from: u64, to: u64) fails { s2replay.wire.Error } {
+    o.bits.append(data, o.copied, from)?
+    o.copied = to
+    o.is_changed = true
+}
+
+/// finish_output copies the rest of the source and returns the output.
+priv fn finish_output(move o: Output, data: [u8]) -> Vec<u8> fails { s2replay.wire.Error } {
+    let Output { bits, copied, .. } = o
+    bits.append(data, copied, data.len() * 8)?
+    bits.finish()
+}
+
+/// Rewritten is the entity data of a message after an edit, with the list of field lengths beside it.
+priv struct Rewritten {
+    /// data is the entity data.
+    priv data: Vec<u8>
+    /// lengths is the list, or empty when the message has none.
+    priv lengths: Vec<u8>
+}
+
+/// rewrite applies an edit to the entity data of a message, and leaves the message alone when nothing differs or on a failure.
+/// It also writes the list of field lengths beside the data again, because the game finds the fields of each entity by it.
+pub fn Rewriter.rewrite<E: EntityEdit>(
+    mut w: Rewriter, schema: Schema, classes: Classes, mut message: s2replay.pb.engine.CSVCMsg_PacketEntities, mut edit: E,
+) fails { s2replay.wire.Error, Error } {
+    // Without entity_data, serialized_entities holds the entities themselves, and there is no list.
+    if classes.bits == 0 { fail .UnknownClass }
+    let count = std.num.max(message.updated_entries ?? 0, 0).to_u64()
+    let has_data = if message.entity_data is .Some(own) { own.len() > 0 } else { false }
+    let serialized: view Option<Vec<u8>> = message.serialized_entities
+    let table: [u8] = if serialized is .Some(bytes) { bytes[0..bytes.len()] } else { [] }
+    if !has_data {
+        if rewrite_entries(mut w, schema, classes, table, [], count, mut edit)? is .Some(result) { message.serialized_entities = .Some(result.data) }
+        return
+    }
+
+    // Replace both parts together.
+    let data: [u8] = if message.entity_data is .Some(own) { own[0..own.len()] } else { [] }
+    let result = rewrite_entries(mut w, schema, classes, data, table, count, mut edit)?
+    if move result is .Some(Rewritten { data: bytes, lengths }) {
+        if !lengths.is_empty() { message.serialized_entities = .Some(lengths) }
+        message.entity_data = .Some(bytes)
+    }
+}
+
+/// rewrite_baseline applies an edit to the handles in the baseline of a class, and returns nothing when none differs. A baseline
+/// comes from a real entity of the recording, so its handles name entities of that recording.
+pub fn Rewriter.rewrite_baseline<E: EntityEdit>(
+    mut w: Rewriter, schema: Schema, classes: Classes, class: u32, data: [u8], mut edit: E,
+) -> Option<Vec<u8>> fails { s2replay.wire.Error, Error } {
+    // A class without values has nothing to rewrite.
+    let layout = layout_of(classes, class)?
+    if data.len() == 0 { return .None }
+    let (r, out) = (s2replay.wire.Reader.new(data), Output {})
+    rewrite_fields(mut w, schema, layout, mut r, data, mut out, mut edit)?
+    if out.is_changed { .Some(finish_output(out, data)?) } else { .None }
+}
+
+/// layout_of returns the layout of a class.
+priv fn layout_of(classes: Classes, class: u32) -> u32 fails { Error } {
+    if class.to_u64() >= classes.items.len() { fail .UnknownClass }
+    let .Some(layout) = classes.items[class.to_u64()].layout else { fail .UnknownClass }
+    layout
+}
+
+/// rewrite_entries applies an edit to entity data, and returns nothing when no bit differs. Table is the list of field lengths, or
+/// empty.
+priv fn rewrite_entries<E: EntityEdit>(
+    mut w: Rewriter, schema: Schema, classes: Classes, data: [u8], table: [u8], count: u64, mut edit: E,
+) -> Option<Rewritten> fails { s2replay.wire.Error, Error } {
+    // Read the list along with the entries, to be sure that it belongs to them.
+    let (r, out) = (s2replay.wire.Reader.new(data), Output {})
+    let (old_lengths, new_lengths) = (s2replay.wire.Reader.new(table), s2replay.wire.Writer.new())
+    let is_match = true
+    let next: u64 = 0
+    for _ in 0..count {
+        // Entries count up from the index before.
+        let index = next + r.ubitvar(data)?.to_u64()
+        if index >= MAX_ENTITIES { fail .BadIndex }
+        next = index + 1
+        let command = r.bits(data, 2)?
+        if command & 1 != 0 {
+            if command & 2 != 0 {
+                w.classes[index] = 0
+                edit.on_delete(index.to_u32())
+            }
+            continue
+        }
+
+        // Only a new entity carries its class and serial number.
+        if command & 2 != 0 {
+            w.classes[index] = rewrite_identity(classes, index.to_u32(), mut r, data, mut out, mut edit)? + 1
+        } else if w.classes[index] == 0 {
+            fail .UnknownEntity
+        }
+
+        // A handle can take more or fewer bytes than before.
+        let from = r.position()
+        let written = position(out, from)
+        rewrite_fields(mut w, schema, layout_of(classes, w.classes[index] - 1)?, mut r, data, mut out, mut edit)?
+        if table.len() == 0 || !is_match { continue }
+        is_match = (try old_lengths.uvarint32(table)).ok() == .Some((r.position() - from).to_u32())
+        new_lengths.uvarint32((position(out, r.position()) - written).to_u32())
+    }
+
+    // A list that does not fit the old data cannot be brought in line with the new.
+    if !out.is_changed { return .None }
+    if table.len() > 0 && (!is_match || old_lengths.remaining() != 0) { fail .BadLengths }
+    .Some(Rewritten { data: finish_output(out, data)?, lengths: new_lengths.finish() })
+}
+
+/// rewrite_identity rewrites the serial number of a new entity and returns its class.
+priv fn rewrite_identity<E: EntityEdit>(
+    classes: Classes, index: u32, mut r: s2replay.wire.Reader, data: [u8], mut out: Output, mut edit: E,
+) -> u32 fails { s2replay.wire.Error, Error } {
+    // Let the edit choose the number.
+    let class = r.bits(data, classes.bits)?
+    let _ = layout_of(classes, class)?
+    let from = r.position()
+    let serial = r.bits(data, SERIAL_BITS)?
+    let chosen = edit.on_create(index, classes.items[class.to_u64()].name, serial)
+    if chosen != serial {
+        begin_change(mut out, data, from, r.position())?
+        out.bits.bits(chosen, SERIAL_BITS)
+    }
+
+    // The number behind it stays as it is.
+    let _ = r.uvarint32(data)?
+    class
+}
+
+/// rewrite_fields rewrites the handles among the fields of one entity.
+priv fn rewrite_fields<E: EntityEdit>(
+    mut w: Rewriter, schema: Schema, layout: u32, mut r: s2replay.wire.Reader, data: [u8], mut out: Output, mut edit: E,
+) fails { s2replay.wire.Error, Error } {
+    w.decoder.read(mut r, data, mut w.paths)?
+    for path in w.paths {
+        // Pass over everything but handles.
+        let slot = schema.slot_at(layout, path)?
+        if !slot.is_handle() {
+            skip(schema.encodings, slot, mut r, data, mut w.scratch)?
+            continue
+        }
+
+        // Copy a handle that stays the same with the bits around it.
+        let from = r.position()
+        let handle = r.uvarint32(data)?
+        let chosen = edit.on_handle(handle)
+        if chosen == handle { continue }
+        begin_change(mut out, data, from, r.position())?
+        out.bits.uvarint32(chosen)
+    }
+}

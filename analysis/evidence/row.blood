@@ -1,0 +1,38 @@
+namespace s2replay.analysis.evidence
+
+/// Row is the motion of one hero at one tick.
+@derive(Eq, Show)
+pub struct Row {
+    /// tick is the tick.
+    pub tick: u32
+    /// seconds is the time since the start of the demo.
+    pub seconds: f64
+    /// slot is the player's slot.
+    pub slot: i32
+    /// entity is the index of the hero.
+    pub entity: i32
+    /// serial tells the hero from others at its index.
+    pub serial: u32
+    /// position is the place.
+    pub position: s2replay.events.Triple
+    /// facing is the angles that the hero looks along.
+    pub facing: s2replay.events.Triple
+    /// velocity is the velocity.
+    pub velocity: s2replay.events.Triple
+}
+
+/// is_exact says whether a row has a part of a vector, with a source that is not behind the row.
+pub fn Row.is_exact(r: Row, t: s2replay.events.Triple, axis: u64) -> bool {
+    t.has[axis] && t.ticks[axis] <= r.tick
+}
+
+/// is_whole says whether a row has all three parts of a vector.
+priv fn is_whole(r: Row, t: s2replay.events.Triple) -> bool {
+    r.is_exact(t, 0) && r.is_exact(t, 1) && r.is_exact(t, 2)
+}
+
+/// is_fresh says whether a row has every part of a vector, none older than a limit.
+priv fn is_fresh(r: Row, t: s2replay.events.Triple, max_age: u32) -> bool {
+    for i in 0u64..3 { if !r.is_exact(t, i) || r.tick - t.ticks[i] > max_age { return false } }
+    true
+}

@@ -1,0 +1,70 @@
+namespace s2replay.wire
+
+/// COORD_FRACTION is the value of the lowest bit of a coordinate's fraction.
+priv const COORD_FRACTION: f32 = 0.03125
+
+/// NORMAL_STEPS is the largest magnitude that a normal's component can hold.
+priv const NORMAL_STEPS: f32 = 2047.0
+
+/// Vec3 is three components in the order that the stream holds them.
+@derive(Copy, Eq, Show)
+pub struct Vec3 {
+    /// x is the first component.
+    pub x: f32 = 0.0
+    /// y is the second component.
+    pub y: f32 = 0.0
+    /// z is the third component.
+    pub z: f32 = 0.0
+}
+
+/// float32 reads an IEEE 754 number of four bytes.
+@inline
+pub fn Reader.float32(mut r: Reader, data: [u8]) -> f32 fails { Error } {
+    std.f32.from_bits(r.bits(data, 32)?)
+}
+
+/// coord reads a map coordinate: a sign, an integer of 14 bits and a fraction of 5. Two flags let the stream leave out
+/// either part.
+pub fn Reader.coord(mut r: Reader, data: [u8]) -> f32 fails { Error } {
+    // Two flags say which parts follow.
+    let whole = r.bool(data)?
+    let fraction = r.bool(data)?
+    if !whole && !fraction { return 0.0 }
+
+    // The integer is stored less one, because the flag already tells zero.
+    let negative = r.bool(data)?
+    let value: f32 = if whole { (r.bits(data, 14)? + 1).to_f32() } else { 0.0 }
+    if fraction { value += r.bits(data, 5)?.to_f32() * COORD_FRACTION }
+    if negative { -value } else { value }
+}
+
+/// angle reads an angle in degrees that count bits, 1 to 32, spread over the full circle.
+pub fn Reader.angle(mut r: Reader, data: [u8], count: u32) -> f32 fails { Error } {
+    if count == 0 || count > 32 { fail .Overflow }
+    let steps = 1u64 << count.to_u64()
+    r.bits(data, count)?.to_f32() * 360.0 / steps.to_f32()
+}
+
+/// normal reads one component of a unit vector: a sign and 11 bits.
+pub fn Reader.normal(mut r: Reader, data: [u8]) -> f32 fails { Error } {
+    let negative = r.bool(data)?
+    let value = r.bits(data, 11)?.to_f32() * (1.0f32 / NORMAL_STEPS)
+    if negative { -value } else { value }
+}
+
+/// normal3 reads a unit vector: the x and y that are not zero, and the sign of the z that they imply.
+pub fn Reader.normal3(mut r: Reader, data: [u8]) -> Vec3 fails { Error } {
+    // Two flags say which components follow.
+    let has_x = r.bool(data)?
+    let has_y = r.bool(data)?
+    let out = Vec3 {}
+    if has_x { out.x = r.normal(data)? }
+    if has_y { out.y = r.normal(data)? }
+
+    // The vector has length one, so z needs only its sign.
+    let negative = r.bool(data)?
+    let square = out.x * out.x + out.y * out.y
+    if square < 1.0 { out.z = (1.0f32 - square).to_f64().sqrt().to_f32() }
+    if negative { out.z = -out.z }
+    out
+}

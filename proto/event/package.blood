@@ -1,0 +1,8 @@
+/// s2replay.pb.event holds the ReplayEvent stream that tools downstream read.
+Package {
+    name: "s2replay.pb.event"
+    deps: [
+        Dep { name: "proto", source: .Blood, caps: [] }
+    ]
+    caps: []
+}

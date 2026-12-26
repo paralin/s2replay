@@ -1,0 +1,296 @@
+namespace s2replay.analysis.evidence
+
+/// put_optional writes a member with a text unless it is empty.
+priv fn put_optional(mut w: s2replay.json.Writer, name: str, value: str) {
+    if value != "" { w.text(name, value) }
+}
+
+/// put_slots writes a member with a list of slots unless it is empty.
+priv fn put_slots(mut w: s2replay.json.Writer, name: str, slots: Vec<i32>) {
+    // No slot, no member.
+    if slots.is_empty() { return }
+    w.key(name)
+    w.open_list()
+    for slot in slots { w.i64(slot.to_i64()) }
+    w.close_list()
+}
+
+/// put_reasons writes a member with a list of texts unless it is empty.
+pub fn put_reasons(mut w: s2replay.json.Writer, name: str, reasons: Vec<str>) {
+    // No reason, no member.
+    if reasons.is_empty() { return }
+    w.key(name)
+    w.open_list()
+    for reason in reasons { w.str(reason) }
+    w.close_list()
+}
+
+/// put_source writes the members source and correspondence.
+pub fn put_source(mut w: s2replay.json.Writer, s: Source, c: Correspondence) {
+    // The source names the file, the match and the program.
+    w.key("source")
+    w.open()
+    w.text("sha256", s.file.sha256)
+    w.members([("match_id", .Unsigned(s.match_id))])
+
+    // The parser names itself behind the game.
+    w.text("game", s.game)
+    w.text("map", s.map)
+    w.members([("game_build", .Signed(s.build.to_i64()))])
+    w.text("parser", PARSER)
+    w.text("parser_revision", PARSER_REVISION)
+
+    // Two parts are there only when they say something.
+    put_optional(mut w, "vcs_revision", s.file.revision)
+    put_optional(mut w, "match_id_missing_reason", s.match_id_reason)
+    w.close()
+
+    // An expectation leaves out what it does not ask for.
+    w.key("correspondence")
+    w.open()
+    w.key("expected")
+    w.open()
+    put_optional(mut w, "sha256", c.expected.sha256)
+    if c.expected.match_id is .Some(id) { w.members([("match_id", .Unsigned(id))]) }
+    put_optional(mut w, "game", c.expected.game)
+    put_optional(mut w, "map", c.expected.map)
+
+    // The verdict stands behind it.
+    if c.expected.build != 0 { w.members([("game_build", .Signed(c.expected.build.to_i64()))]) }
+    w.close()
+    w.text("status", c.status.name())
+    put_optional(mut w, "reason", c.reason)
+    w.close()
+}
+
+/// put_range writes the member range. An end that some player lacks is no exact end.
+priv fn put_range(mut w: s2replay.json.Writer, r: Request, q: Quality) {
+    w.key("range")
+    w.open()
+    w.members([
+        ("requested_start_tick", .Unsigned(r.start.to_u64())), ("requested_end_tick", .Unsigned(r.end.to_u64())),
+        ("lead_in_start_tick", .Unsigned(r.first().to_u64())), ("requested_lead_in_ticks", .Unsigned(r.lead_in.to_u64())),
+        ("lead_in_ticks", .Unsigned((r.start - r.first()).to_u64())), ("exact_start_tick", .Unsigned(if q.has_start { r.start.to_u64() } else { 0 })),
+        ("exact_end_tick", .Unsigned(if q.has_end { r.end.to_u64() } else { 0 })),
+    ])
+    w.close()
+}
+
+/// put_participant writes one player.
+priv fn put_participant(mut w: s2replay.json.Writer, p: Participant) {
+    // A hero or team of zero is left out like one that is unknown.
+    w.open()
+    w.members([("player_slot", .Signed(p.slot.to_i64()))])
+    put_names(mut w, p)
+
+    // The first entity is the one that older readers know.
+    let entities = p.entities()
+    w.members([("historical_entity_id", .Signed((if entities.is_empty() { -1i32 } else { entities[0] }).to_i64()))])
+    w.key("historical_entity_ids")
+    w.open_list()
+    for entity in entities { w.i64(entity.to_i64()) }
+    w.close_list()
+
+    // Each epoch is an object.
+    w.key("epochs")
+    w.open_list()
+    for e in p.epochs {
+        w.open()
+        w.members([
+            ("entity_id", .Signed(e.entity.to_i64())), ("serial", .Unsigned(e.serial.to_u64())), ("first_sample_tick", .Unsigned(e.first.to_u64())),
+            ("last_sample_tick", .Unsigned(e.last.to_u64())),
+        ])
+        w.close()
+    }
+    w.close_list()
+    w.close()
+}
+
+/// put_names writes the hero and the team of a player as a segment orders them.
+priv fn put_names(mut w: s2replay.json.Writer, p: Participant) {
+    if (p.hero_id ?? 0) != 0 { w.members([("hero_id", .Unsigned((p.hero_id ?? 0).to_u64()))]) }
+    if (p.team ?? 0) != 0 { w.members([("team", .Signed((p.team ?? 0).to_i64()))]) }
+    w.members([("has_hero_id", .Flag(p.hero_id is .Some(_))), ("has_team", .Flag(p.team is .Some(_)))])
+}
+
+/// AXES holds the ends of the names of members with one part of a vector.
+priv const AXES: [str; 3] = ["_x", "_y", "_z"]
+
+/// put_scalar writes one part of a vector: its value with its source, or the reason that it has none.
+priv fn put_scalar(mut w: s2replay.json.Writer, name: str, axis: u64, row: Row, t: s2replay.events.Triple, field: str, reason: str) {
+    // A value from behind the row is no evidence for it.
+    let is_exact = row.is_exact(t, axis)
+    w.key_around("", name, AXES[axis])
+    w.open()
+    w.members([("value", .Float(if is_exact { t.values[axis] } else { 0.0 }))])
+    w.text("source_field", field)
+
+    // A missing value says why.
+    let (tick, age): (u32, u32) = if is_exact { (t.ticks[axis], row.tick - t.ticks[axis]) } else { (0, 0) }
+    w.members([("sample_tick", .Unsigned(tick.to_u64())), ("freshness_ticks", .Unsigned(age.to_u64()))])
+    w.text("quality", if is_exact { "exact" } else { "missing" })
+    if !is_exact { w.text("missing_reason", if t.ticks[axis] > row.tick { "sample_tick_after_row_tick" } else { reason }) }
+    w.close()
+}
+
+/// VELOCITY_REASONS holds the reasons that a part of a velocity is missing.
+priv const VELOCITY_REASONS: [str; 3] = ["m_vecVelocity.m_vecX_not_present", "m_vecVelocity.m_vecY_not_present", "m_vecVelocity.m_vecZ_not_present"]
+
+/// put_row writes a row that the demo has.
+priv fn put_row(mut w: s2replay.json.Writer, row: Row, is_lead_in: bool) {
+    // The head says who and when.
+    w.open()
+    w.members([
+        ("tick", .Unsigned(row.tick.to_u64())), ("game_time", .Double(row.seconds)), ("lead_in", .Flag(is_lead_in)), ("player_slot", .Signed(row.slot.to_i64())),
+        ("entity_id", .Signed(row.entity.to_i64())), ("entity_serial", .Unsigned(row.serial.to_u64())),
+    ])
+
+    // Each vector has a reason of its own.
+    let (p, f, v) = (row.position, row.facing, row.velocity)
+    for i in 0u64..3 { put_scalar(mut w, "position", i, row, p, p.position_field(i), "position_not_present") }
+    for i in 0u64..3 { put_scalar(mut w, "facing", i, row, f, f.facing_field(i), "m_angEyeAngles_not_present") }
+    for i in 0u64..3 { put_scalar(mut w, "velocity", i, row, v, v.velocity_field(i), VELOCITY_REASONS[i]) }
+    w.close()
+}
+
+/// put_gap writes a row that the demo lacks.
+priv fn put_gap(mut w: s2replay.json.Writer, tick: u32, slot: i32, is_lead_in: bool) {
+    // Its entity is minus one.
+    w.open()
+    w.members([
+        ("tick", .Unsigned(tick.to_u64())), ("lead_in", .Flag(is_lead_in)), ("player_slot", .Signed(slot.to_i64())), ("entity_id", .Signed(-1)),
+        ("entity_serial", .Signed(-1)),
+    ])
+    let none = s2replay.events.Triple.none()
+    let row = Row { tick, seconds: 0.0, slot, entity: -1, serial: 0, position: none, facing: none, velocity: none }
+    for name in ["position", "facing", "velocity"] { for i in 0u64..3 { put_scalar(mut w, name, i, row, none, "", "no_entity_sample_at_tick") } }
+    w.close()
+}
+
+/// put_quality writes the member quality.
+priv fn put_quality(mut w: s2replay.json.Writer, e: SegmentEvidence) {
+    // Count the rows, then what they have.
+    let q: view Quality = e.quality
+    w.key("quality")
+    w.open()
+    w.members([
+        ("rows", .Unsigned(q.expected)), ("observed_rows", .Unsigned(q.observed)), ("missing_rows", .Unsigned(q.expected - q.observed)),
+        ("lead_in_rows", .Unsigned(q.lead_in)), ("requested_rows", .Unsigned(q.expected - q.lead_in)), ("participants", .Unsigned(e.participants.len())),
+        ("exact_facing_rows", .Unsigned(q.facing)), ("exact_velocity_rows", .Unsigned(q.velocity)), ("missing_facing_rows", .Unsigned(q.expected - q.facing)),
+        ("missing_velocity_rows", .Unsigned(q.expected - q.velocity)), ("exact_start_present", .Flag(q.has_start)), ("exact_end_present", .Flag(q.has_end)),
+    ])
+    if !q.missing_slots.is_empty() || !q.has_start || !q.has_end { w.text("boundary_missing_reason", "requested boundary coverage is incomplete") }
+    put_slots(mut w, "missing_participant_slots", q.missing_slots)
+
+    // Name the first missing rows.
+    if !q.missing_rows.is_empty() {
+        w.key("missing_requested_rows")
+        w.open_list()
+        for (tick, slot) in q.missing_rows {
+            w.open()
+            w.members([("tick", .Unsigned(tick.to_u64())), ("player_slot", .Signed(slot.to_i64()))])
+            w.close()
+        }
+        w.close_list()
+    }
+    w.members([("missing_requested_rows_total", .Unsigned(q.missing)), ("coalesced_rows", .Unsigned(q.coalesced)), ("ambiguous_rows", .Unsigned(q.ambiguous))])
+
+    // Name the fields that some row lacks.
+    put_slots(mut w, "ambiguous_participants", q.ambiguous_slots)
+    let fields: Vec<str> = []
+    if q.facing != q.expected { fields.push("m_angEyeAngles") }
+    if q.velocity != q.expected { for field in ["m_vecVelocity.m_vecX", "m_vecVelocity.m_vecY", "m_vecVelocity.m_vecZ"] { fields.push(field.clone()) } }
+    put_reasons(mut w, "missing_fields", fields)
+    w.close()
+}
+
+/// put_segment writes a segment as an object.
+priv fn put_segment(mut w: s2replay.json.Writer, e: SegmentEvidence) {
+    // The demo and the players come before the rows.
+    w.open()
+    w.members([("schema_version", .Signed(SEGMENT_VERSION.to_i64()))])
+    put_source(mut w, e.source, e.correspondence)
+    put_range(mut w, e.request, e.quality)
+    w.key("participants")
+    w.open_list()
+    for p in e.participants { put_participant(mut w, p) }
+    w.close_list()
+
+    // Every player has a row at every tick.
+    let at: u64 = 0
+    w.key("rows")
+    w.open_list()
+    for tick in e.request.first().to_u64()..e.request.end.to_u64() + 1 {
+        for p in e.participants {
+            let is_lead_in = tick < e.request.start.to_u64()
+            if at < e.rows.len() && e.rows[at].tick.to_u64() == tick && e.rows[at].slot == p.slot {
+                put_row(mut w, e.rows[at], is_lead_in)
+                at += 1
+            } else {
+                put_gap(mut w, tick.to_u32(), p.slot, is_lead_in)
+            }
+        }
+    }
+    w.close_list()
+
+    // The verdict closes the object.
+    put_quality(mut w, e)
+    w.text("eligibility", e.eligibility.name())
+    put_reasons(mut w, "eligibility_reasons", e.reasons)
+    w.close()
+}
+
+/// write_json writes the evidence as one line.
+pub fn SegmentEvidence.write_json(e: SegmentEvidence, mut w: s2replay.json.Writer) {
+    put_segment(mut w, e)
+    w.end_line()
+}
+
+/// write_json writes the teamfight as one line.
+pub fn Teamfight.write_json(t: Teamfight, mut w: s2replay.json.Writer) {
+    // The verdict on the players comes first.
+    let (identity, conflict) = t.identity()
+    w.open()
+    w.members([("schema_version", .Signed(TEAMFIGHT_VERSION.to_i64()))])
+    w.text("identity_status", identity)
+    put_optional(mut w, "identity_reason", conflict)
+
+    // Each player follows.
+    w.key("participants")
+    w.open_list()
+    for p in t.evidence.participants { put_fighter(mut w, p, t.absent.contains(p.slot)) }
+    w.close_list()
+
+    // The verdict on the ends follows.
+    let (boundary, gap) = t.boundary()
+    w.key("boundary")
+    w.open()
+    w.text("status", boundary)
+    put_optional(mut w, "reason", gap)
+    put_slots(mut w, "missing_start_slots", t.missing_start)
+    put_slots(mut w, "missing_end_slots", t.missing_end)
+    w.close()
+
+    // The evidence itself is the last member.
+    put_slots(mut w, "hero_placeholder_substitutions", t.picked)
+    w.key("evidence")
+    put_segment(mut w, t.evidence)
+    w.close()
+    w.end_line()
+}
+
+/// put_fighter writes one player of a teamfight.
+priv fn put_fighter(mut w: s2replay.json.Writer, p: Participant, is_absent: bool) {
+    // The flag of each name stands right behind it here.
+    w.open()
+    w.members([("player_slot", .Signed(p.slot.to_i64()))])
+    w.text("status", if is_absent { "missing" } else { "observed" })
+    if is_absent { w.text("reason", "census participant has no rows in the requested window") }
+
+    // A zero is left out like an unknown one.
+    if (p.hero_id ?? 0) != 0 { w.members([("hero_id", .Unsigned((p.hero_id ?? 0).to_u64()))]) }
+    w.members([("has_hero_id", .Flag(p.hero_id is .Some(_)))])
+    if (p.team ?? 0) != 0 { w.members([("team", .Signed((p.team ?? 0).to_i64()))]) }
+    w.members([("has_team", .Flag(p.team is .Some(_)))])
+    w.close()
+}

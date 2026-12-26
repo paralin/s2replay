@@ -1,0 +1,217 @@
+namespace s2replay.analysis.runback
+
+/// FACTS_VERSION is the version of the JSON form of the facts.
+pub const FACTS_VERSION: i32 = 2
+
+/// PAWN_CLASS is the class of a player's hero.
+priv const PAWN_CLASS: str = "CCitadelPlayerPawn"
+
+/// Request selects a tick.
+@derive(Eq, Show)
+pub struct Request {
+    /// tick is the tick, which must be above zero.
+    pub tick: u32
+    /// expected is the demo that the caller has in mind.
+    pub expected: Option<s2replay.analysis.evidence.Expectation> = .None
+    /// max_age is the highest age in ticks that the motion of a hero may have.
+    pub max_age: Option<u32> = .None
+}
+
+/// Hero is the hero of one player. Every number in it is a place in Facts.snapshot.
+pub struct Hero {
+    /// slot is the player's slot.
+    pub slot: i32
+    /// pawn is the hero itself.
+    pub pawn: u64
+    /// controller is the player's controller, which has the scoreboard.
+    pub controller: Option<u64>
+    /// items holds the items that the hero owns.
+    pub items: Vec<u64>
+    /// abilities holds the abilities that the hero owns.
+    pub abilities: Vec<u64>
+    /// modifiers holds the modifiers that are on the hero.
+    pub modifiers: Vec<s2replay.pb.analysis.AnalysisModifier>
+}
+
+/// Facts is the world at one tick, sorted into heroes with what they own, objectives and the rest. The lists hold places in the
+/// entities of the snapshot, in the order of the entity indexes.
+pub struct Facts {
+    /// source is the demo.
+    pub source: s2replay.analysis.evidence.Source
+    /// correspondence says whether it is the expected one.
+    pub correspondence: s2replay.analysis.evidence.Correspondence
+    /// snapshot is the world.
+    pub snapshot: s2replay.analysis.evidence.Snapshot
+    /// start_tick is the server's tick at the start of the demo, or zero when the header lacks it.
+    pub start_tick: i32
+    /// heroes holds the heroes by slot.
+    pub heroes: Vec<Hero> = []
+    /// others holds every entity that is no hero, controller, ability or item.
+    pub others: Vec<u64> = []
+    /// mid_boss is the Mid Boss.
+    pub mid_boss: Option<u64> = .None
+    /// towers holds the guardians of the bases.
+    pub towers: Vec<u64> = []
+    /// walkers holds the walkers.
+    pub walkers: Vec<u64> = []
+    /// transients holds the items that no hero of a player owns.
+    pub transients: Vec<u64> = []
+    /// rejuv is the last report on the rejuvenator.
+    pub rejuv: Option<Rejuv>
+    /// unattributed is the number of heroes without a player.
+    pub unattributed: u64 = 0
+    /// eligibility says whether the motion of the heroes is fresh enough.
+    pub eligibility: s2replay.analysis.evidence.Eligibility = .NotDeclared
+    /// reasons says why not.
+    pub reasons: Vec<str> = ["freshness requirement not declared"]
+}
+
+/// is_controller says whether a class is that of a player's controller.
+priv fn is_controller(name: str) -> bool { name.contains("CitadelPlayerController") }
+
+/// is_ability says whether a class is that of an ability.
+priv fn is_ability(name: str) -> bool { name.contains("Ability") }
+
+/// is_item says whether a class is that of an item.
+priv fn is_item(name: str) -> bool { name.contains("CCitadel_Item_") || name.contains("CCitadelItem") }
+
+/// Links finds what a handle names in a snapshot, and the player of each hero.
+priv struct Links {
+    /// places holds the place of each entity by its index, counted from one.
+    priv places: Vec<u64> = []
+    /// slots holds the slot of the player by the place of the hero, or minus one.
+    priv slots: Vec<i32>
+}
+
+/// hero_of returns the place of the hero that a handle names.
+priv fn hero_of(links: Links, entities: Vec<s2replay.analysis.evidence.EntityState>, handle: s2replay.events.Reading<u32>) -> Option<u64> {
+    // The serial tells the hero from an entity that took its index.
+    let index = s2replay.demo.entity.handle_index(handle.value).to_u64()
+    if !handle.is_set || index >= links.places.len() || links.places[index] == 0 { return .None }
+    let at = links.places[index] - 1
+    let e: view s2replay.analysis.evidence.EntityState = entities[at]
+    if e.class_name == PAWN_CLASS && e.sample.serial == s2replay.demo.entity.handle_serial(handle.value) { .Some(at) } else { .None }
+}
+
+/// facts_mask returns the parts of a demo that the facts come from.
+pub fn facts_mask() -> s2replay.demo.ConsumerMask { s2replay.analysis.evidence.moment_mask(Tracker.kinds()) }
+
+/// new sorts the world of a moment that has played to the tick of the request.
+pub fn Facts.new(
+    move moment: s2replay.analysis.evidence.Moment<Tracker>, move request: Request, move file: s2replay.analysis.evidence.FileIdentity,
+) -> Facts fails { s2replay.analysis.evidence.Error } {
+    // The header can name the map that the server started with, so the map comes from the world.
+    if request.tick == 0 { fail .NoTick }
+    let (tracker, header, found) = moment.into_parts()
+    let .Some(h) = header else { fail .NoHeader }
+    let snapshot = s2replay.analysis.evidence.take_found(move found, request.tick)?
+    let source = s2replay.analysis.evidence.Source { file, game: snapshot.game_dir.clone(), map: snapshot.map.clone(), build: h.build_num ?? 0 }
+    let modifiers = open_modifiers(mut tracker)
+
+    // Heroes come first, since everything else refers to them.
+    let correspondence = source.compare(request.expected.clone())
+    let f = Facts { source, correspondence, snapshot, start_tick: h.server_start_tick ?? 0, rejuv: tracker.rejuv }
+    let links = Links { slots: Vec.filled(f.snapshot.entities.len(), -1) }
+    for i in 0..f.snapshot.entities.len() {
+        while links.places.len() <= f.snapshot.entities[i].entity.to_u64() { links.places.push(0) }
+        links.places[f.snapshot.entities[i].entity.to_u64()] = i + 1
+    }
+    find_heroes(mut f, mut links)?
+    share_out(mut f, links, modifiers)
+    if request.max_age is .Some(max_age) { grade(mut f, max_age) }
+    f
+}
+
+/// find_heroes finds the player of every hero.
+priv fn find_heroes(mut f: Facts, mut links: Links) fails { s2replay.analysis.evidence.Error } {
+    // A controller names its hero.
+    let entities: view Vec<s2replay.analysis.evidence.EntityState> = f.snapshot.entities
+    let controllers: Vec<Option<u64>> = Vec.filled(entities.len(), .None)
+    for i in 0..entities.len() {
+        if !is_controller(entities[i].class_name) { continue }
+        if hero_of(links, entities, entities[i].sample.pawn) is .Some(pawn) { controllers[pawn] = .Some(i) }
+    }
+
+    // The slot of the controller stands in for one that the hero lacks.
+    let heroes: Vec<Hero> = []
+    let unattributed: u64 = 0
+    for i in 0..entities.len() {
+        if entities[i].class_name != PAWN_CLASS { continue }
+        let slot = entities[i].slot
+        if slot >= s2replay.analysis.evidence.MAX_SLOTS { fail .BadSlots }
+        if slot >= 0 && heroes.any({ h => h.slot == slot && entities[h.pawn].slot == slot }) { fail .SharedSlot(slot) }
+        if slot < 0 && controllers[i] is .Some(c) { slot = entities[c].slot }
+        if slot < 0 {
+            unattributed += 1
+            continue
+        }
+        links.slots[i] = slot
+        heroes.push(Hero { slot, pawn: i, controller: controllers[i], items: [], abilities: [], modifiers: [] })
+    }
+    heroes.sort_by { a, b => a.slot.cmp(b.slot) }
+    f.heroes = heroes
+    f.unattributed = unattributed
+}
+
+/// share_out gives every other entity and every modifier its place in the facts.
+priv fn share_out(mut f: Facts, links: Links, modifiers: Vec<s2replay.pb.analysis.AnalysisModifier>) {
+    // An ability or an item belongs to its owner. The rest of the world has no owner here.
+    for i in 0..f.snapshot.entities.len() {
+        let name = f.snapshot.entities[i].class_name.clone()
+        if name == PAWN_CLASS || is_controller(name) { continue }
+        if is_ability(name) || is_item(name) {
+            let owner = hero_of(links, f.snapshot.entities, f.snapshot.entities[i].sample.owner)
+            let has_player = if owner is .Some(at) { links.slots[at] >= 0 } else { false }
+            for k in 0..f.heroes.len() {
+                if owner != .Some(f.heroes[k].pawn) { continue }
+                if is_ability(name) { f.heroes[k].abilities.push(i) }
+                if is_item(name) { f.heroes[k].items.push(i) }
+            }
+            if is_item(name) && !has_player { f.transients.push(i) }
+            continue
+        }
+
+        // Three classes are objectives as well.
+        f.others.push(i)
+        match name {
+            "CNPC_MidBoss" => f.mid_boss = .Some(i),
+            "CNPC_BaseDefenseSentry" => f.towers.push(i),
+            "CNPC_BarrackBoss" => f.walkers.push(i),
+            _ => {},
+        }
+    }
+
+    // A modifier names its hero by a handle.
+    for m in modifiers {
+        let parent = hero_of(links, f.snapshot.entities, s2replay.events.Reading { value: m.parent, tick: 0, is_set: true })
+        for k in 0..f.heroes.len() { if parent == .Some(f.heroes[k].pawn) { f.heroes[k].modifiers.push(m.clone()) } }
+    }
+}
+
+/// grade says whether every hero has a whole motion that is no older than a limit.
+priv fn grade(mut f: Facts, max_age: u32) {
+    // The first problem is the reason.
+    f.eligibility = .Ineligible
+    if !(f.correspondence.status is .Matched) {
+        f.reasons = ["replay identity correspondence is not matched"]
+        return
+    }
+    if f.heroes.is_empty() {
+        f.reasons = ["no attributed hero slots"]
+        return
+    }
+
+    // Old motion would put a hero in the wrong place.
+    let tick = f.snapshot.tick
+    for hero in f.heroes {
+        let s: view s2replay.events.Sample = f.snapshot.entities[hero.pawn].sample
+        for t in [s.position, s.facing, s.velocity] {
+            let oldest = std.num.min(std.num.min(t.ticks[0], t.ticks[1]), t.ticks[2])
+            if t.is_whole() && tick.saturating_sub(oldest) <= max_age { continue }
+            f.reasons = ["hero row has missing or stale exact fields"]
+            return
+        }
+    }
+    f.eligibility = .Eligible
+    f.reasons = []
+}

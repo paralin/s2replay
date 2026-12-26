@@ -1,0 +1,96 @@
+namespace s2replay.events
+
+/// NO_SLOT is the slot of an entity that belongs to no player.
+priv const NO_SLOT: i32 = -1
+
+/// LOBBY_NAME is the number of the lobby's slot among the names of ClassFields.own_slot.
+priv const LOBBY_NAME: u8 = 6
+
+/// Inventory is the items of one player.
+priv struct Inventory {
+    /// slot is the player's slot.
+    priv slot: i32
+    /// items holds the items in ascending order.
+    priv items: Vec<u32> = []
+}
+
+/// Roster knows which entities and items belong to which player.
+priv struct Roster {
+    /// slots holds the player's slot by entity index.
+    priv slots: Vec<i32> = []
+    /// inventories holds the players that have items.
+    priv inventories: Vec<Inventory> = []
+}
+
+/// slot_of returns the slot of the player behind an entity, or minus one.
+priv fn slot_of(r: Roster, entity: i32) -> i32 {
+    if entity < 0 || entity.to_u64() >= r.slots.len() { NO_SLOT } else { r.slots[entity.to_u64()] }
+}
+
+/// assign gives an entity to a player.
+priv fn assign(mut r: Roster, entity: u32, slot: i32) {
+    if entity.to_u64() >= r.slots.len() { r.slots.append_copy(Vec.filled(entity.to_u64() + 1 - r.slots.len(), NO_SLOT)) }
+    r.slots[entity.to_u64()] = slot
+}
+
+/// release takes an entity from its player.
+priv fn release(mut r: Roster, entity: u32) {
+    if entity.to_u64() < r.slots.len() { r.slots[entity.to_u64()] = NO_SLOT }
+}
+
+/// follow learns the player of an entity that names one, or of the hero of a controller.
+priv fn follow(mut r: Roster, world: s2replay.demo.World, c: ClassFields, index: u32) {
+    let e: view s2replay.demo.entity.Entity = world.entities.at(index)
+    for (field, name) in c.own_slot.slots {
+        // A slot in the lobby stands on the controller, and any other on the entity that it belongs to.
+        let slot = e.i32(field) ?? NO_SLOT
+        if slot < 0 { continue }
+        if name != LOBBY_NAME { return assign(mut r, index, slot) }
+
+        // The hero is in whichever field names one that exists.
+        for (link, _) in c.pawn.slots {
+            if active_index(world, e.u32(link) ?? s2replay.demo.entity.NO_HANDLE) is .Some(pawn) { return assign(mut r, pawn, slot) }
+        }
+    }
+}
+
+/// active_index returns the index of the entity that a handle names, unless it left or was replaced.
+priv fn active_index(world: s2replay.demo.World, handle: u32) -> Option<u32> {
+    let index = world.entities.index_of(handle)?
+    if world.entities.at(index).phase is .Active { .Some(index) } else { .None }
+}
+
+/// owner_of returns the index of the active entity that owns another, and the slot of its player. Each is minus one without it.
+priv fn owner_of(r: Roster, world: s2replay.demo.World, e: s2replay.demo.entity.Entity, c: ClassFields) -> (i32, i32) {
+    let owner = active_index(world, read_u32(e, c.owner).value)
+    if owner is .Some(index) { (index.to_i32(), slot_of(r, index.to_i32())) } else { (-1, NO_SLOT) }
+}
+
+/// items_of returns the items of a player in ascending order.
+priv fn items_of(r: Roster, slot: i32) -> Vec<u32> {
+    for i in 0..r.inventories.len() { if r.inventories[i].slot == slot { return r.inventories[i].items.clone() } }
+    []
+}
+
+/// take_item adds an item to a player's.
+priv fn take_item(mut r: Roster, slot: i32, item: u32) {
+    // Find the player.
+    let at: u64 = 0
+    while at < r.inventories.len() && r.inventories[at].slot != slot { at += 1 }
+    if at == r.inventories.len() { r.inventories.push(Inventory { slot }) }
+    if r.inventories[at].items.contains(item) { return }
+
+    // Keep the order.
+    r.inventories[at].items.push(item)
+    r.inventories[at].items.sort()
+}
+
+/// drop_item takes an item from a player.
+priv fn drop_item(mut r: Roster, slot: i32, item: u32) {
+    for i in 0..r.inventories.len() {
+        if r.inventories[i].slot != slot { continue }
+        let kept: Vec<u32> = []
+        for owned in r.inventories[i].items { if owned != item { kept.push(owned) } }
+        r.inventories[i].items = kept
+    }
+}

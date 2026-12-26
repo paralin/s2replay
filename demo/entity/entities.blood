@@ -1,0 +1,156 @@
+namespace s2replay.demo.entity
+
+/// MAX_ENTITIES is the number of indexes that fit a handle.
+pub const MAX_ENTITIES: u64 = 1u64 << 14
+
+/// Change says what a message did to an entity.
+@derive(Copy, Eq, Show)
+pub enum Change {
+    /// Created means that the entity is new, even when its index had another one.
+    Created,
+    /// Updated means that some of its values may have changed.
+    Updated,
+    /// Left means that its updates stop. It keeps its values.
+    Left,
+    /// Deleted means that it no longer exists.
+    Deleted,
+}
+
+/// Entities holds the entities of a demo by index.
+pub struct Entities {
+    /// items holds the entities, with free indexes between them.
+    priv items: Vec<Entity> = []
+    /// decoder reads field paths.
+    priv decoder: s2replay.wire.PathDecoder = s2replay.wire.PathDecoder.new()
+    /// paths holds the field paths of the entry being read.
+    priv paths: Vec<s2replay.wire.FieldPath> = []
+    /// scratch receives texts that nothing keeps.
+    priv scratch: std.bytes.Bytes = std.bytes.Bytes.new()
+}
+
+/// new returns no entities.
+pub fn Entities.new() -> Entities {
+    Entities {}
+}
+
+/// len returns the number of indexes, free or not.
+pub fn Entities.len(e: Entities) -> u64 {
+    e.items.len()
+}
+
+/// at returns the entity at an index, which must be below len. It can be absent.
+pub fn Entities.at(e: Entities, index: u32) -> view Entity {
+    e.items[index.to_u64()]
+}
+
+/// has says whether an index has an entity.
+pub fn Entities.has(e: Entities, index: u32) -> bool {
+    index.to_u64() < e.items.len() && e.items[index.to_u64()].phase != .Absent
+}
+
+/// index_of returns the index of the entity that a handle names, or nothing when another entity took its place.
+pub fn Entities.index_of(e: Entities, handle: u32) -> Option<u32> {
+    let index = handle_index(handle)
+    if handle == NO_HANDLE || handle == 0xffff_ffff || !e.has(index) { return .None }
+    if e.items[index.to_u64()].serial == handle_serial(handle) { .Some(index) } else { .None }
+}
+
+/// next applies the next entry of a message, and returns what it did to which entity. It returns nothing at the end. After a
+/// failure the rest of the message cannot be read.
+pub fn Entities.next(
+    mut e: Entities, mut classes: Classes, schema: Schema, mut frame: Frame, message: [u8], tick: u32,
+) -> Option<(u32, Change)> fails { s2replay.wire.Error, Error } {
+    // An entry holds the distance from the index before and two flags.
+    let data = message[frame.data.from..frame.data.to]
+    let .Some((index, command)) = next_entry(mut frame, data)? else { return .None }
+    let at = index.to_u64()
+    if command & 1 != 0 {
+        // The entity may have left before the demo starts.
+        let is_deleted = command & 2 != 0
+        if e.has(index) { e.items[at].phase = if is_deleted { .Absent } else { .Left } }
+        return .Some((index, if is_deleted { .Deleted } else { .Left }))
+    }
+
+    // A new entity names its class. Any other must exist.
+    let is_new = command & 2 != 0
+    if is_new {
+        let (class, serial) = read_identity(mut frame.r, data, classes)?
+        reserve_entity(mut e, at)
+        e.items[at].class = class
+        e.items[at].serial = serial
+        drop_values(mut e.items[at].state)
+    } else if !e.has(index) {
+        fail .UnknownEntity
+    }
+    e.items[at].phase = .Active
+
+    // Read its values, or pass over them when nobody wants the class.
+    let class = e.items[at].class.to_u64()
+    let is_wanted = classes.items[class].is_wanted
+    let known = field_bits(mut frame, message)
+    if !is_wanted && known is .Some(bits) {
+        frame.r.skip(bits)?
+        return .Some((index, if is_new { .Created } else { .Updated }))
+    }
+    let .Some(layout) = classes.items[class].layout else { fail .UnknownClass }
+    if is_new && is_wanted { start_from_baseline(mut e, mut classes, schema, class, layout, at)? }
+
+    // Follow the fields even when nobody keeps them, to find the next entry.
+    let from = frame.r.position()
+    let target: Option<u64> = if is_wanted { .Some(at) } else { .None }
+    read_fields(mut e, schema, layout, target, mut frame.r, data, tick)?
+
+    // A list of lengths that is wrong once cannot be used to skip.
+    if known is .Some(bits) && frame.r.position() - from != bits { frame.lengths = .None }
+    .Some((index, if is_new { .Created } else { .Updated }))
+}
+
+/// reserve_entity makes room for an index.
+priv fn reserve_entity(mut e: Entities, at: u64) {
+    if at < e.items.len() { return }
+    e.items.reserve(at + 1 - e.items.len())
+    while e.items.len() <= at { e.items.push(Entity {}) }
+}
+
+/// read_identity reads the class and the serial number of a new entity.
+priv fn read_identity(mut r: s2replay.wire.Reader, data: [u8], classes: Classes) -> (u32, u32) fails { s2replay.wire.Error, Error } {
+    // The engine sends one more number, which only its prediction uses.
+    let class = r.bits(data, classes.bits)?
+    let serial = r.bits(data, SERIAL_BITS)?
+    let _ = r.uvarint32(data)?
+    if class.to_u64() >= classes.items.len() { fail .UnknownClass }
+    (class, serial)
+}
+
+/// start_from_baseline gives a new entity the values of its class baseline, which it decodes only once.
+priv fn start_from_baseline(
+    mut e: Entities, mut classes: Classes, schema: Schema, class: u64, layout: u32, at: u64,
+) fails { s2replay.wire.Error, Error } {
+    // Decode in place, and keep a copy for the entities after this one.
+    if !classes.items[class].is_decoded {
+        let row: view Layout = schema.layouts[layout.to_u64()]
+        reset(mut e.items[at].state, row.cells, row.links)
+        let data = classes.items[class].baseline.view_of()
+        let r = s2replay.wire.Reader.new(data)
+        if data.len() > 0 { read_fields(mut e, schema, layout, .Some(at), mut r, data, 0)? }
+        copy_from(mut classes.items[class].template, e.items[at].state)
+        classes.items[class].is_decoded = true
+        return
+    }
+    copy_from(mut e.items[at].state, classes.items[class].template)
+}
+
+/// read_fields reads the paths and values of one entry into the entity at target, or drops them without a target.
+priv fn read_fields(
+    mut e: Entities, schema: Schema, layout: u32, target: Option<u64>, mut r: s2replay.wire.Reader, data: [u8], tick: u32,
+) fails { s2replay.wire.Error, Error } {
+    // All paths come before the first value.
+    e.decoder.read(mut r, data, mut e.paths)?
+    for i in 0..e.paths.len() {
+        let slot = schema.slot_at(layout, e.paths[i])?
+        match target {
+            .Some(at) => write(mut e.items[at].state, schema.encodings, slot, mut r, data, tick, mut e.scratch)?,
+            .None => skip(schema.encodings, slot, mut r, data, mut e.scratch)?,
+        }
+    }
+}

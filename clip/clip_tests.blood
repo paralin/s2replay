@@ -1,0 +1,117 @@
+namespace s2replay.clip
+
+/// VOLUME is the class of an entity that the game never forgets.
+priv const VOLUME: str = "CSoundVolume"
+
+/// handle_of returns the handle of an entity.
+priv fn handle_of(index: u32, serial: u32) -> u32 { index | serial << INDEX_BITS }
+
+/// create is on_create under a shorter name.
+priv fn create(mut s: Serials, index: u32, class: str, serial: u32) -> u32 { s.on_create(index, class, serial) }
+
+test "an entity keeps its serial number over a join" {
+    // The first demo has a volume at 1095 and something else at 7.
+    let s = Serials {}
+    open(mut s)
+    assert create(mut s, 1095, VOLUME, 420) == 420
+    assert create(mut s, 7, "CNPC_Boss", 9) == 9
+
+    // The frame of the second one is compared before it is written.
+    s.source = 1
+    open(mut s)
+    s.is_matching = true
+    let _ = create(mut s, 7, "CNPC_Trooper", 11)
+    let _ = create(mut s, 1095, VOLUME, 574)
+    s.is_matching = false
+
+    // So a handle can name an entity that comes behind it.
+    assert create(mut s, 7, "CNPC_Trooper", 11) == 11
+    assert s.on_handle(handle_of(1095, 574)) == handle_of(1095, 420)
+    assert create(mut s, 1095, VOLUME, 574) == 420
+    assert s.on_handle(handle_of(7, 11)) == handle_of(7, 11)
+
+    // The next entity at the index is another one.
+    s.on_delete(1095)
+    assert create(mut s, 1095, VOLUME, 575) == 575
+
+    // A second range of the same demo keeps what the first one chose.
+    open(mut s)
+    assert create(mut s, 1095, VOLUME, 574) == 420
+}
+
+/// baselines returns a snapshot of the class baselines, each with one byte.
+priv fn baselines(items: [(str, u8)]) -> s2replay.pb.engine.CDemoStringTables {
+    let table = s2replay.pb.engine.CDemoStringTables_table_t { table_name: .Some(BASELINE_TABLE) }
+    for i in 0..items.len() { table.items.push(s2replay.pb.engine.CDemoStringTables_items_t { str: .Some(items[i].0.clone()), data: .Some([items[i].1]) }) }
+    s2replay.pb.engine.CDemoStringTables { tables: [table] }
+}
+
+/// items_text returns the keys and values of a snapshot.
+priv fn items_text(snapshot: s2replay.pb.engine.CDemoStringTables) -> str {
+    let out = ""
+    for item in snapshot.tables[0].items { out.push("${item.str ?? ""}=${item.data ?? []} ") }
+    out
+}
+
+test "a baseline follows its key to the place in the clip" {
+    let s = Slots {}
+    let first = baselines([("778", 1), ("775", 2)])
+    align(mut s, mut first)
+    assert items_text(first) == "778=[1] 775=[2] "
+    let second = baselines([("775", 3), ("900", 5), ("778", 4)])
+    align(mut s, mut second)
+    assert items_text(second) == "778=[4] 775=[3] 900=[5] "
+
+    // A key that a demo lacks keeps its place and the value that the game has.
+    let third = baselines([("775", 6)])
+    align(mut s, mut third)
+    assert items_text(third) == "778=[] 775=[6] 900=[] "
+}
+
+test "an update of the baselines names the places of the clip" {
+    // Place 0 of the second demo is 775 and place 1 is 778.
+    let s = Slots {}
+    let (first, second) = (baselines([("778", 1), ("775", 1)]), baselines([("775", 1), ("778", 1)]))
+    align(mut s, mut first)
+    align(mut s, mut second)
+    let format = TableFormat { id: 7, format: s2replay.demo.table.Format { is_fixed: false, size_bits: 0, flags: 1, is_varint: true } }
+    let body = update_of(format, [
+        Change { index: 0, key: "", value: .Some([8]) }, Change { index: 1, key: "", value: .Some([9]) }, Change { index: 2, key: "900", value: .Some([7]) },
+    ])?
+    let w = s2replay.wire.Writer.new()
+    put_message(mut w, s2replay.demo.SVC_UPDATE_STRING_TABLE, body[0..body.len()])?
+    let stream = w.finish()
+
+    // Every entry gets its key, because the game may not have it at that place.
+    let still = Carry { is_on: false, rewriter: s2replay.demo.entity.Rewriter.new() }
+    let Option.Some(out) = remap(mut s, stream[0..stream.len()], format, format, mut still, s2replay.demo.World.new())? else { assert false }
+    let expected = update_of(format, [
+        Change { index: 0, key: "778", value: .Some([9]) }, Change { index: 1, key: "775", value: .Some([8]) }, Change { index: 2, key: "900", value: .Some([7]) },
+    ])?
+    let same = s2replay.wire.Writer.new()
+    put_message(mut same, s2replay.demo.SVC_UPDATE_STRING_TABLE, expected[0..expected.len()])?
+    assert out == same.finish()
+}
+
+test "a clock without entities is no frame" {
+    // The entity message has an older tick than the clock.
+    let w = s2replay.wire.Writer.new()
+    let entities = s2replay.pb.engine.CSVCMsg_PacketEntities.encode(s2replay.pb.engine.CSVCMsg_PacketEntities { delta_from: .Some(36), server_tick: .Some(39) })
+    put_message(mut w, s2replay.demo.SVC_PACKET_ENTITIES, entities[0..entities.len()])?
+    let clock = s2replay.pb.engine.CNETMsg_Tick.encode(s2replay.pb.engine.CNETMsg_Tick { tick: .Some(42) })
+    put_message(mut w, s2replay.demo.NET_TICK, clock[0..clock.len()])?
+    let data = w.finish()
+    let still = Carry { is_on: false, rewriter: s2replay.demo.entity.Rewriter.new() }
+    let out = rewrite(data[0..data.len()], 10, .Follow, mut still, s2replay.demo.World.new()) { _ => true }?
+    assert (out.frame, out.tick, out.lowest) == (49, 52, 46)
+}
+
+test "options and prefixes leave out what they name" {
+    let all = Options {}
+    let bare = Options { is_without_input: true, is_without_camera: true }
+    for kind in [4u32, 55, 76, 79, 326, 300] { assert is_kept(all, kind) }
+    assert [4u32, 55, 300].all({ kind => is_kept(bare, kind) })
+    assert ![76u32, 79, 326].any({ kind => is_kept(bare, kind) })
+    assert [4u32, 44, 45, 55].all({ kind => is_state(kind) })
+    assert ![47u32, 48, 49, 62, 72, 76, 79, 100, 326].any({ kind => is_state(kind) })
+}

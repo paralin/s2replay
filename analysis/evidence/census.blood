@@ -1,0 +1,85 @@
+namespace s2replay.analysis.evidence
+
+/// Census is the world at one tick: every active entity with its class, place, health, hero and team. It gives an entity no
+/// category, because the demo does not.
+pub struct Census {
+    /// snapshot is the world.
+    priv snapshot: Snapshot
+}
+
+/// census checks a snapshot. Every value must be finite, and none may come from behind the tick.
+pub fn census(move found: Option<Snapshot>, tick: u32) -> Census fails { Error } {
+    // The demo may not reach the tick, or may skip it.
+    let snapshot = take_found(move found, tick)?
+    for row in snapshot.entities {
+        let s: view s2replay.events.Sample = row.sample
+        let (health, shield) = (s.health.is_set, s.shield.is_set)
+        let sources = [
+            ("health", s.health.tick, health), ("max_health", s.max_health.tick, health), ("shield", s.shield.tick, shield),
+            ("max_shield", s.max_shield.tick, shield), ("hero_id", s.hero_id.tick, s.hero_id.is_set), ("team", s.team.tick, s.team.is_set),
+            ("position_x", s.position.ticks[0], s.position.is_whole()), ("position_y", s.position.ticks[1], s.position.is_whole()),
+            ("position_z", s.position.ticks[2], s.position.is_whole()),
+        ]
+        for (field, source, is_set) in sources { if is_set && source > tick { fail .LateSource { entity: row.entity, field: field.clone() } } }
+    }
+    Census { snapshot }
+}
+
+/// take_found returns a snapshot whose values are all finite.
+pub fn take_found(move found: Option<Snapshot>, tick: u32) -> Snapshot fails { Error } {
+    // The time before the first tick has no snapshot.
+    if tick == s2replay.demo.PRE_GAME_TICK { fail .NoTick }
+    let .Some(snapshot) = move found else { fail .TickNotObserved(tick) }
+    for row in snapshot.entities {
+        let invalid = row.sample.invalid_names()
+        if !invalid.is_empty() { fail .NotFinite { entity: row.entity, field: invalid[0].clone() } }
+    }
+    snapshot
+}
+
+/// write_json writes the census as one line.
+pub fn Census.write_json(c: Census, mut w: s2replay.json.Writer) {
+    // The entities stand in the order of their indexes.
+    let tick = c.snapshot.tick
+    w.open()
+    w.members([("tick", .Unsigned(tick.to_u64()))])
+
+    // Each one is an object.
+    w.key("entities")
+    w.open_list()
+    for row in c.snapshot.entities { put_entity(mut w, row, tick) }
+    w.close_list()
+    w.close()
+    w.end_line()
+}
+
+/// put_entity writes one entity. Its state was read at the tick itself, so its own age is zero.
+priv fn put_entity(mut w: s2replay.json.Writer, row: EntityState, tick: u32) {
+    // The class is a name of the engine, not a category.
+    let s: view s2replay.events.Sample = row.sample
+    w.open()
+    w.members([("entity_id", .Unsigned(row.entity.to_u64())), ("entity_serial", .Unsigned(s.serial.to_u64())), ("class_id", .Unsigned(s.class.to_u64()))])
+    w.text("class_name", row.class_name)
+    w.members([("source_tick", .Unsigned(tick.to_u64())), ("freshness_ticks", .Unsigned(0))])
+
+    // Each value has the tick of its last write and its age.
+    let is_placed = s.position.is_whole()
+    for (i, name) in [(0u64, "position_x"), (1, "position_y"), (2, "position_z")] {
+        put_value(mut w, name, .Float(s.position.values[i]), s.position.ticks[i], is_placed, tick)
+    }
+    put_value(mut w, "health", .Float(s.health.value), s.health.tick, s.health.is_set, tick)
+    put_value(mut w, "shield", .Float(s.shield.value), s.shield.tick, s.shield.is_set, tick)
+    put_value(mut w, "hero_id", .Unsigned(s.hero_id.value.to_u64()), s.hero_id.tick, s.hero_id.is_set, tick)
+    put_value(mut w, "team", .Signed(s.team.value.to_i64()), s.team.tick, s.team.is_set, tick)
+    w.close()
+}
+
+/// put_value writes a value with its source, or zeros when the entity does not have it.
+priv fn put_value(mut w: s2replay.json.Writer, name: str, value: s2replay.json.Value, source: u32, is_set: bool, tick: u32) {
+    // The age counts from the tick of the census.
+    w.key(name)
+    w.open()
+    let (shown, at, age): (s2replay.json.Value, u32, u32) = if is_set { (value, source, tick - source) } else { (.Unsigned(0), 0, 0) }
+    w.members([("value", shown), ("present", .Flag(is_set)), ("source_tick", .Unsigned(at.to_u64())), ("freshness_ticks", .Unsigned(age.to_u64()))])
+    w.close()
+}

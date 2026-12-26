@@ -1,0 +1,14 @@
+/// s2replay.analysis.evidence takes exact evidence from a demo: the world at one tick, or every hero in a range of ticks.
+Package {
+    name: "s2replay.analysis.evidence"
+    deps: [
+        Dep { name: "proto", source: .Blood, caps: [] }
+        Dep { name: "s2replay.demo", caps: [] }
+        Dep { name: "s2replay.demo.entity", caps: [] }
+        Dep { name: "s2replay.events", caps: [] }
+        Dep { name: "s2replay.json", caps: [] }
+        Dep { name: "s2replay.pb.engine", caps: [] }
+        Dep { name: "s2replay.pb.event", caps: [] }
+    ]
+    caps: []
+}

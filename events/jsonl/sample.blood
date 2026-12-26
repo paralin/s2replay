@@ -1,0 +1,167 @@
+namespace s2replay.events.jsonl
+
+/// AXES holds the ends of the names of members with one part of a vector.
+priv const AXES: [str; 3] = ["_x", "_y", "_z"]
+
+/// AXIS_TICKS holds the ends of the names of members with the tick of one part of a vector.
+priv const AXIS_TICKS: [str; 3] = ["_x_tick", "_y_tick", "_z_tick"]
+
+/// put_nonzero writes a member unless its value is zero.
+priv fn put_nonzero(mut w: s2replay.json.Writer, prefix: str, name: str, suffix: str, value: s2replay.json.Value) {
+    if value.is_zero() { return }
+    w.key_around(prefix, name, suffix)
+    w.value(value)
+}
+
+/// put_reading writes a value, its tick and whether the entity has it, each unless it is zero.
+priv fn put_reading(mut w: s2replay.json.Writer, name: str, value: s2replay.json.Value, tick: u32, is_set: bool) {
+    put_nonzero(mut w, "", name, "", value)
+    put_nonzero(mut w, "", name, "_tick", .Unsigned(tick.to_u64()))
+    put_nonzero(mut w, "has_", name, "", .Flag(is_set))
+}
+
+/// put_link writes the parts of a handle, its tick and whether the entity has it, each unless it is zero.
+priv fn put_link(mut w: s2replay.json.Writer, name: str, link: s2replay.events.Reading<u32>) {
+    let (index, serial) = (s2replay.demo.entity.handle_index(link.value), s2replay.demo.entity.handle_serial(link.value))
+    put_nonzero(mut w, "", name, "_serial", .Unsigned(serial.to_u64()))
+    put_reading(mut w, name, .Unsigned(index.to_u64()), link.tick, link.is_set)
+}
+
+/// put_axes writes a member for each axis unless its value is zero.
+priv fn put_axes(mut w: s2replay.json.Writer, prefix: str, name: str, ends: [str], values: [s2replay.json.Value; 3]) {
+    for i in 0u64..3 { put_nonzero(mut w, prefix, name, ends[i], values[i]) }
+}
+
+/// put_source writes the name of the field that one part of a vector came from, unless there is none.
+priv fn put_source(mut w: s2replay.json.Writer, name: str, axis: u64, field: str) {
+    if field.is_empty() { return }
+    w.key_around(name, AXES[axis], "_source_field")
+    w.str(field)
+}
+
+/// ticks_of returns the ticks of three numbers as values.
+priv fn ticks_of(t: s2replay.events.Triple) -> [s2replay.json.Value; 3] {
+    [.Unsigned(t.ticks[0].to_u64()), .Unsigned(t.ticks[1].to_u64()), .Unsigned(t.ticks[2].to_u64())]
+}
+
+/// put_camera writes the angles of the camera, which are lists.
+priv fn put_camera(mut w: s2replay.json.Writer, s: s2replay.events.Sample) {
+    // The numbers and their ticks stand in two lists.
+    w.key("camera_angles")
+    w.open_list()
+    for value in s.camera.values { w.f32(value) }
+    w.close_list()
+    w.key("camera_angles_ticks")
+    w.open_list()
+    for tick in s.camera.ticks { w.u64(tick.to_u64()) }
+    w.close_list()
+
+    // Two more lists say where they come from.
+    w.key("camera_angles_source_fields")
+    w.open_list()
+    for axis in 0u64..3 { w.str(s.camera.camera_field(axis)) }
+    w.close_list()
+    w.key("has_camera_angles")
+    w.open_list()
+    for has in s.camera.has { w.bool(has) }
+    w.close_list()
+}
+
+/// put_vectors writes the place, the view and the velocity.
+priv fn put_vectors(mut w: s2replay.json.Writer, s: s2replay.events.Sample) {
+    // The place always has its numbers.
+    let (p, f, v) = (s.position, s.facing, s.velocity)
+    w.members([("position_x", .Float(p.values[0])), ("position_y", .Float(p.values[1])), ("position_z", .Float(p.values[2]))])
+    put_axes(mut w, "", "position", AXIS_TICKS, ticks_of(p))
+    for i in 0u64..3 { put_source(mut w, "position", i, s.position.position_field(i)) }
+    for i in 0u64..3 { put_source(mut w, "facing", i, s.facing.facing_field(i)) }
+    for i in 0u64..3 { put_source(mut w, "velocity", i, s.velocity.velocity_field(i)) }
+
+    // The other two leave out what is zero.
+    put_axes(mut w, "", "facing", AXES, [.Float(f.values[0]), .Float(f.values[1]), .Float(f.values[2])])
+    put_axes(mut w, "", "velocity", AXES, [.Float(v.values[0]), .Float(v.values[1]), .Float(v.values[2])])
+    put_axes(mut w, "", "facing", AXIS_TICKS, ticks_of(f))
+    put_axes(mut w, "", "velocity", AXIS_TICKS, ticks_of(v))
+    put_nonzero(mut w, "has_", "facing", "", .Flag(f.is_whole()))
+    put_axes(mut w, "has_", "facing", AXES, [.Flag(f.has[0]), .Flag(f.has[1]), .Flag(f.has[2])])
+    put_nonzero(mut w, "has_", "velocity", "", .Flag(v.is_whole()))
+    put_axes(mut w, "has_", "velocity", AXES, [.Flag(v.has[0]), .Flag(v.has[1]), .Flag(v.has[2])])
+}
+
+/// put_sample writes the members of a sample.
+priv fn put_sample(mut w: s2replay.json.Writer, s: s2replay.events.Sample, class_name: str, e: s2replay.events.Event) {
+    // The entity comes behind the camera and the life state.
+    put_camera(mut w, s)
+    put_reading(mut w, "life_state", .Unsigned(s.life_state.value.to_u64()), s.life_state.tick, s.life_state.is_set)
+    w.members([("tick", .Unsigned(e.tick.to_u64())), ("game_time", .Double(e.seconds)), ("entity", .Signed(e.entity.to_i64()))])
+    put_nonzero(mut w, "", "entity_serial", "", .Unsigned(s.serial.to_u64()))
+    w.members([("class_id", .Unsigned(s.class.to_u64()))])
+    w.text("class_name", class_name)
+
+    // Health and shield come before the ticks of both.
+    w.members([
+        ("health", .Float(s.health.value)), ("max_health", .Float(s.max_health.value)), ("shield", .Float(s.shield.value)),
+        ("max_shield", .Float(s.max_shield.value)),
+    ])
+    put_nonzero(mut w, "", "health", "_tick", .Unsigned(s.health.tick.to_u64()))
+    put_nonzero(mut w, "", "max_health", "_tick", .Unsigned(s.max_health.tick.to_u64()))
+    put_nonzero(mut w, "", "shield", "_tick", .Unsigned(s.shield.tick.to_u64()))
+    put_nonzero(mut w, "", "max_shield", "_tick", .Unsigned(s.max_shield.tick.to_u64()))
+    put_vectors(mut w, s)
+
+    // Five flags are there even when they are false.
+    put_nonzero(mut w, "", "hero_id", "", .Unsigned(s.hero_id.value.to_u64()))
+    put_nonzero(mut w, "", "hero_id", "_tick", .Unsigned(s.hero_id.tick.to_u64()))
+    put_nonzero(mut w, "", "team", "", .Signed(s.team.value.to_i64()))
+    put_nonzero(mut w, "", "team", "_tick", .Unsigned(s.team.tick.to_u64()))
+    w.members([
+        ("has_health", .Flag(s.health.is_set)), ("has_shield", .Flag(s.shield.is_set)), ("has_position", .Flag(s.position.is_whole())),
+        ("has_hero_id", .Flag(s.hero_id.is_set)), ("has_team", .Flag(s.team.is_set)),
+    ])
+    put_details(mut w, s)
+}
+
+/// put_details writes the members of a sample that few entities have.
+priv fn put_details(mut w: s2replay.json.Writer, s: s2replay.events.Sample) {
+    // Name what was not finite.
+    let invalid = s.invalid_names()
+    if !invalid.is_empty() {
+        w.key("invalid_fields")
+        w.open_list()
+        for name in invalid { w.str(name) }
+        w.close_list()
+    }
+    put_nonzero(mut w, "", "player_slot", "", .Signed(s.own_slot.to_i64()))
+
+    // Abilities and controllers have links.
+    put_reading(mut w, "level", .Unsigned(s.level.value.to_u64()), s.level.tick, s.level.is_set)
+    put_reading(mut w, "subclass_id", .Unsigned(s.subclass_id.value.to_u64()), s.subclass_id.tick, s.subclass_id.is_set)
+    put_reading(mut w, "ability_slot", .Unsigned(s.ability_slot.value.to_u64()), s.ability_slot.tick, s.ability_slot.is_set)
+    put_reading(mut w, "upgrade_info", .Unsigned(s.upgrade_info.value.to_u64()), s.upgrade_info.tick, s.upgrade_info.is_set)
+    put_link(mut w, "owner_entity", s.owner)
+    put_link(mut w, "pawn_entity", s.pawn)
+
+    // The economy and the timers follow.
+    put_reading(mut w, "net_worth", .Signed(s.net_worth.value.to_i64()), s.net_worth.tick, s.net_worth.is_set)
+    put_reading(mut w, "souls", .Signed(s.souls.value.to_i64()), s.souls.tick, s.souls.is_set)
+    put_reading(mut w, "lane", .Signed(s.lane.value.to_i64()), s.lane.tick, s.lane.is_set)
+    put_reading(mut w, "remaining_charges", .Signed(s.remaining_charges.value.to_i64()), s.remaining_charges.tick, s.remaining_charges.is_set)
+    put_reading(mut w, "stamina_latch_time", .Float(s.stamina_latch_time.value), s.stamina_latch_time.tick, s.stamina_latch_time.is_set)
+    put_reading(mut w, "stamina_latch_value", .Float(s.stamina_latch_value.value), s.stamina_latch_value.tick, s.stamina_latch_value.is_set)
+
+    // The cooldown is the current one.
+    put_reading(mut w, "cooldown_start", .Float(s.cooldown_start.value), s.cooldown_start.tick, s.cooldown_start.is_set)
+    put_reading(mut w, "charge_recharge_start", .Float(s.charge_recharge_start.value), s.charge_recharge_start.tick, s.charge_recharge_start.is_set)
+    put_reading(mut w, "charge_recharge_end", .Float(s.charge_recharge_end.value), s.charge_recharge_end.tick, s.charge_recharge_end.is_set)
+    put_reading(mut w, "cooldown_end", .Float(s.cooldown_end.value), s.cooldown_end.tick, s.cooldown_end.is_set)
+
+    // The scoreboard is that of a controller.
+    put_reading(mut w, "deaths", .Signed(s.deaths.value.to_i64()), s.deaths.tick, s.deaths.is_set)
+    put_reading(mut w, "last_hits", .Signed(s.last_hits.value.to_i64()), s.last_hits.tick, s.last_hits.is_set)
+    put_reading(mut w, "denies", .Signed(s.denies.value.to_i64()), s.denies.tick, s.denies.is_set)
+    put_reading(mut w, "kill_streak", .Signed(s.kill_streak.value.to_i64()), s.kill_streak.tick, s.kill_streak.is_set)
+    put_reading(mut w, "hero_damage", .Signed(s.hero_damage.value.to_i64()), s.hero_damage.tick, s.hero_damage.is_set)
+    w.members([("grounded", .Flag(s.grounded ?? false)), ("crouching", .Flag(s.crouching ?? false))])
+    put_nonzero(mut w, "has_", "grounded", "", .Flag(s.grounded is .Some(_)))
+    put_nonzero(mut w, "has_", "crouching", "", .Flag(s.crouching is .Some(_)))
+}

@@ -1,0 +1,29 @@
+namespace s2replay.analysis.runback
+
+/// modifier returns a change of the modifier at an index.
+priv fn modifier(tick: u32, index: i32, subclass: u32, transition: str) -> s2replay.events.Event {
+    let body = s2replay.pb.event.ReplayModifier { table_index: index, transition: transition.clone(), modifier_subclass: subclass }
+    s2replay.events.Event { tick, seconds: tick.to_f64(), body: .Modifier(body) }
+}
+
+test "the open modifiers go by their start and their subclass" {
+    // The tracker reads neither the world nor the fields.
+    let (world, fields) = (s2replay.demo.World.new(), s2replay.events.Fields.new())
+    let t = Tracker.new()
+    for event in [modifier(9, 0, 3, "add"), modifier(4, 1, 8, "add"), modifier(4, 2, 7, "add"), modifier(5, 3, 1, "add"), modifier(6, 3, 1, "remove")] {
+        t.on_event(world, fields, event.clone())
+    }
+    let found = ""
+    for m in open_modifiers(mut t) { found.push("${m.start_tick}:${m.modifier_subclass} ") }
+    assert found == "4:7 4:8 9:3 "
+}
+
+test "the last report on the rejuvenator counts" {
+    let (world, fields) = (s2replay.demo.World.new(), s2replay.events.Fields.new())
+    let t = Tracker.new()
+    for (tick, kind) in [(1u32, "rejuv_status"), (2, "rejuv_status"), (3, "boss_killed")] {
+        let body = s2replay.pb.event.ReplayObjective { kind: kind.clone(), objective_team: 2, objective_id: 5, entity_type: 3 }
+        t.on_event(world, fields, s2replay.events.Event { tick, seconds: 0.0, body: .Objective(body) })
+    }
+    assert t.rejuv == .Some(Rejuv { tick: 2, killing_team: 2, event_type: 5, user_team: 3 })
+}

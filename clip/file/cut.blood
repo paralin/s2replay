@@ -1,0 +1,83 @@
+namespace s2replay.clip.file
+
+/// PIECE_BYTES is the number of bytes to read from a file at a time.
+priv const PIECE_BYTES: u64 = 1u64 << 18
+
+/// Cut is a range of ticks of a file, both ends included.
+@derive(Eq, Show)
+pub struct Cut {
+    /// path is the file.
+    pub path: str
+    /// from is the first tick.
+    pub from: u32
+    /// to is the last tick.
+    pub to: u32
+}
+
+/// cut writes one demo from ranges of others, and returns the classes whose baseline it had to leave as recorded. It holds no more than one
+/// full packet and the packets behind it. The clip grows in a file beside the output and replaces it at the end, so a failure changes nothing.
+pub fn cut(out: str, cuts: [Cut], options: s2replay.clip.Options) -> Vec<u32> needs { std.sys.Fs } fails { s2replay.demo.file.Trouble } {
+    // Ranges of the same file come from the same demo.
+    let ranges: Vec<s2replay.clip.Range> = []
+    for i in 0..cuts.len() {
+        let source = i
+        for k in 0..i { if source == i && cuts[k].path == cuts[i].path { source = k } }
+        ranges.push(s2replay.clip.Range { source: source.to_u32(), from: cuts[i].from, to: cuts[i].to })
+    }
+    let joiner = s2replay.clip.Joiner.new(options, ranges)
+    let partial = "$out.partial"
+    let reason: Option<str> = try {
+        cut_all(partial, cuts, ranges, mut joiner)?
+        std.sys.Fs.rename(partial, out)?
+        .None
+    } catch {
+        s2replay.demo.file.Trouble { message } => .Some(message),
+        std.sys.IoError { kind, path } => .Some("${if path.is_empty() { out } else { path }}: ${kind}"),
+    }
+    if reason is .Some(message) {
+        // A failure to open the partial file leaves nothing to remove.
+        let is_left = (try std.sys.Fs.remove(partial)).is_err() && ((try std.sys.Fs.exists(partial)).ok() ?? false)
+        fail s2replay.demo.file.Trouble { message: if is_left { "$message ($partial could not be removed)" } else { message.clone() } }
+    }
+    joiner.kept_classes()
+}
+
+/// cut_all reads every range and writes the output.
+priv fn cut_all(
+    out: str, cuts: [Cut], ranges: Vec<s2replay.clip.Range>, mut joiner: s2replay.clip.Joiner,
+) needs { std.sys.Fs } fails { s2replay.demo.file.Trouble, std.sys.IoError } {
+    // One joiner writes every range into the same file.
+    let target = std.sys.Fs.open(out, std.sys.OpenHow.Truncate)?
+    defer std.sys.Fs.close_quiet(move target)
+    for i in 0..cuts.len() {
+        joiner.begin(ranges[i])
+        read_range(cuts[i].path, target, mut joiner)?
+        let ended = try joiner.end()
+        if ended is .Err(e) { fail s2replay.demo.file.Trouble { message: "${cuts[i].path}: ${e.message()}" } }
+    }
+
+    // The header points to the end of the file.
+    let header = joiner.finish()
+    std.sys.Fs.write_all(target, joiner.take_output())?
+    let done: u64 = 0
+    while done < header.len() { done += std.sys.Fs.write_at(target, done, header.view_range(done, header.len()))? }
+}
+
+/// read_range gives a joiner the demo of a range in pieces.
+priv fn read_range(
+    path: str, target: std.os.Fd, mut joiner: s2replay.clip.Joiner,
+) needs { std.sys.Fs } fails { s2replay.demo.file.Trouble, std.sys.IoError } {
+    // The memory for the piece serves the whole file.
+    let fd = std.sys.Fs.open(path, std.sys.OpenHow.Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let piece = std.bytes.Bytes.with_capacity(PIECE_BYTES)
+    while std.sys.Fs.read_some(fd, mut piece)? > 0 {
+        let pushed = try joiner.push(piece.view_of())
+        std.sys.Fs.write_all(target, joiner.take_output())?
+        match pushed {
+            .Ok(flow) => if flow is .Stop { return },
+            .Err(e) => fail s2replay.demo.file.Trouble { message: "$path: ${e.message()}" },
+        }
+        piece.clear()
+    }
+}

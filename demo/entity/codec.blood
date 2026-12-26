@@ -1,0 +1,246 @@
+namespace s2replay.demo.entity
+
+/// FloatCodec is the way the stream holds one float.
+@derive(Copy, Eq, Show)
+pub enum FloatCodec {
+    /// Plain is an IEEE 754 number.
+    Plain,
+    /// Coord is a map coordinate.
+    Coord,
+    /// SimTime is a varint of thirtieths of a second.
+    SimTime,
+    /// RuneTime is the low four bits of an IEEE 754 number.
+    RuneTime,
+    /// Quantized is a step between two bounds. It holds the number of an encoding of the schema.
+    Quantized(u32),
+}
+
+/// Codec is the way the stream holds one value.
+@derive(Copy, Eq, Show)
+pub enum Codec {
+    /// Bool is one bit.
+    Bool,
+    /// Unsigned is a varint of at most 32 bits.
+    Unsigned,
+    /// Handle is an Unsigned that names an entity.
+    Handle,
+    /// Signed is a zigzag varint of at most 32 bits.
+    Signed,
+    /// Wide is a varint of at most 64 bits.
+    Wide,
+    /// FixedWide is eight bytes.
+    FixedWide,
+    /// Byte is eight bits.
+    Byte,
+    /// SignedByte is eight bits with a sign.
+    SignedByte,
+    /// AbilitySlot is a zigzag varint of which the engine keeps 16 bits.
+    AbilitySlot,
+    /// Float is one float.
+    Float(FloatCodec),
+    /// Vector is several floats of one kind.
+    Vector { count: u32, part: FloatCodec },
+    /// Normal is a unit vector.
+    Normal,
+    /// PitchYaw is two angles of a width, and a roll of zero.
+    PitchYaw(u32),
+    /// Angles is three angles of a width.
+    Angles(u32),
+    /// PreciseAngles is a flag for each of three angles, and 20 bits for each flag.
+    PreciseAngles,
+    /// CoordAngles is a flag for each of three angles, and a coordinate for each flag.
+    CoordAngles,
+    /// Text is bytes up to a zero.
+    Text,
+    /// Block is a length and that many bytes.
+    Block,
+}
+
+/// lanes returns the number of cells that a value fills.
+priv fn lanes(c: Codec) -> u32 {
+    match c {
+        .Vector { count, .. } => count,
+        .Normal | .PitchYaw(_) | .Angles(_) | .PreciseAngles | .CoordAngles => 3,
+        _ => 1,
+    }
+}
+
+/// codec_of returns the codec of a type name with the settings of its field.
+priv fn codec_of(mut encodings: Vec<s2replay.wire.Quantized>, base: str, encoder: str, field: s2replay.pb.engine.ProtoFlattenedSerializerField_t) -> Codec {
+    // One encoder overrides the type.
+    let is_signed = base is "int8" | "int16" | "int32" | "int64"
+    if encoder == "fixed8" { return if is_signed { .SignedByte } else { .Byte } }
+    if is_signed { return .Signed }
+
+    // The rest follows from the type.
+    match base {
+        "float32" => .Float(float_codec(mut encodings, encoder, field)),
+        "CNetworkedQuantizedFloat" => .Float(quantized_codec(mut encodings, field)),
+        "Vector" | "VectorWS" => if encoder == "normal" { .Normal } else { .Vector { count: 3, part: float_codec(mut encodings, encoder, field) } },
+        "Vector2D" => .Vector { count: 2, part: float_codec(mut encodings, encoder, field) },
+        "Vector4D" => .Vector { count: 4, part: float_codec(mut encodings, encoder, field) },
+        "QAngle" => angle_codec(encoder, field),
+        "GameTime_t" => .Float(.Plain),
+        "uint64" | "CStrongHandle" | "HeroFacetKey_t" | "ResourceId_t" => if encoder == "fixed64" { .FixedWide } else { .Wide },
+        "EAbilitySlots_t" => .AbilitySlot,
+        "bool" | "CBodyComponent" | "CPhysicsComponent" | "CRenderComponent" => .Bool,
+        "char" | "CUtlString" | "CUtlSymbolLarge" => .Text,
+        "CUtlBinaryBlock" => .Block,
+        "CHandle" | "CEntityHandle" => .Handle,
+        _ => .Unsigned,
+    }
+}
+
+/// float_codec returns the codec of a float, or of one part of a vector.
+priv fn float_codec(mut encodings: Vec<s2replay.wire.Quantized>, encoder: str, field: s2replay.pb.engine.ProtoFlattenedSerializerField_t) -> FloatCodec {
+    match encoder {
+        "coord" => .Coord,
+        "simtime" => .SimTime,
+        "runetime" => .RuneTime,
+        _ => quantized_codec(mut encodings, field),
+    }
+}
+
+/// quantized_codec returns the codec of a float with a width. A width of zero, or of 32 and more, means a plain float.
+priv fn quantized_codec(mut encodings: Vec<s2replay.wire.Quantized>, field: s2replay.pb.engine.ProtoFlattenedSerializerField_t) -> FloatCodec {
+    // Fields share nothing, so each one gets an encoding of its own.
+    let bits = field.bit_count ?? 0
+    if bits <= 0 || bits >= 32 { return .Plain }
+    let flags = (field.encode_flags ?? 0).to_u32()
+    encodings.push(s2replay.wire.Quantized.new(bits.to_u32(), flags, field.low_value ?? 0.0, field.high_value ?? 1.0))
+    .Quantized((encodings.len() - 1).to_u32())
+}
+
+/// angle_codec returns the codec of three angles.
+priv fn angle_codec(encoder: str, field: s2replay.pb.engine.ProtoFlattenedSerializerField_t) -> Codec {
+    let bits = std.num.max(field.bit_count ?? 0, 0).to_u32()
+    match encoder {
+        "qangle_pitch_yaw" => .PitchYaw(bits),
+        "qangle_precise" => .PreciseAngles,
+        _ => if bits == 0 { .CoordAngles } else if bits >= 32 { .Vector { count: 3, part: .Plain } } else { .Angles(bits) },
+    }
+}
+
+/// read_lanes reads any value except Text and Block, as the content of up to four cells. A float is its IEEE 754 bits, and a
+/// signed number is extended to 64 bits.
+priv fn read_lanes(encodings: [s2replay.wire.Quantized], codec: Codec, mut r: s2replay.wire.Reader, data: [u8]) -> [u64; 4] fails { s2replay.wire.Error, Error } {
+    // A lane that the codec leaves out is zero.
+    let out: [u64; 4] = [0; 4]
+    match codec {
+        .Bool => out[0] = r.bits(data, 1)?.to_u64(),
+        .Unsigned | .Handle => out[0] = r.uvarint32(data)?.to_u64(),
+        .Signed => out[0] = r.varint32(data)?.to_i64().to_u64(),
+        .Wide => out[0] = r.uvarint64(data)?,
+        .FixedWide => out[0] = r.fixed64(data)?,
+        .Byte => out[0] = r.bits(data, 8)?.to_u64(),
+        .SignedByte => out[0] = r.bits(data, 8)?.to_u8().to_i8().to_i64().to_u64(),
+        .AbilitySlot => {
+            // Minus one stands for no slot.
+            let slot = r.varint32(data)?
+            if slot < -1 || slot > 0xffff { fail .BadValue }
+            out[0] = slot.to_u16().to_u64()
+        },
+        .Float(part) => out[0] = lane(read_float(encodings, part, mut r, data)?),
+        .Vector { count, part } => for i in 0..count.to_u64() { out[i] = lane(read_float(encodings, part, mut r, data)?) },
+        .Normal => {
+            let normal = r.normal3(data)?
+            out = [lane(normal.x), lane(normal.y), lane(normal.z), 0]
+        },
+        .PitchYaw(bits) => for i in 0u64..2 { out[i] = lane(r.angle(data, bits)?) },
+        .Angles(bits) => for i in 0u64..3 { out[i] = lane(r.angle(data, bits)?) },
+        .PreciseAngles => {
+            let flags = r.bits(data, 3)?
+            for i in 0u32..3 { if (flags >> i) & 1 == 1 { out[i.to_u64()] = lane(r.angle(data, 20)?) } }
+        },
+        .CoordAngles => {
+            let flags = r.bits(data, 3)?
+            for i in 0u32..3 { if (flags >> i) & 1 == 1 { out[i.to_u64()] = lane(r.coord(data)?) } }
+        },
+        .Text | .Block => fail .BadValue,
+    }
+    out
+}
+
+/// lane returns the cell content of a float.
+@inline
+priv fn lane(value: f32) -> u64 {
+    value.to_bits().to_u64()
+}
+
+/// read_float reads one float.
+priv fn read_float(encodings: [s2replay.wire.Quantized], codec: FloatCodec, mut r: s2replay.wire.Reader, data: [u8]) -> f32 fails { s2replay.wire.Error } {
+    match codec {
+        .Plain => r.float32(data)?,
+        .Coord => r.coord(data)?,
+        .SimTime => r.uvarint32(data)?.to_f32() * (1.0f32 / 30.0),
+        .RuneTime => std.f32.from_bits(r.bits(data, 4)?),
+        .Quantized(at) => encodings[at.to_u64()].read(mut r, data)?,
+    }
+}
+
+/// read_bytes replaces out with a Text or Block value, without the zero or the length around it.
+priv fn read_bytes(codec: Codec, mut r: s2replay.wire.Reader, data: [u8], mut out: std.bytes.Bytes) fails { s2replay.wire.Error } {
+    out.clear()
+    if codec is .Block {
+        let size = r.uvarint32(data)?.to_u64()
+        r.copy_into(data, size * 8, mut out)?
+    } else {
+        r.text_into(data, r.remaining() / 8, mut out)?
+    }
+}
+
+/// FieldType is the C++ type of a field, taken apart.
+@derive(Eq, Show)
+priv struct FieldType {
+    /// base is the name in front of any brackets.
+    priv base: str
+    /// element is the text between the angle brackets, or empty.
+    priv element: str
+    /// is_pointer says whether the game keeps the value behind a pointer, so that it can be absent.
+    priv is_pointer: bool
+    /// is_array says whether a count follows in square brackets.
+    priv is_array: bool
+}
+
+/// parse_type takes the text of a type apart.
+priv fn parse_type(text: str) -> FieldType {
+    // The base ends at the first bracket or star. Those behind it belong to the element.
+    let name = text.trim()
+    let end = name.len()
+    let element = ""
+    if (try name.find("<")) is .Ok(open) {
+        end = open
+        element = between(name, open, '>')
+    }
+    let star = (try name.find("*")).ok() ?? name.len()
+    let is_pointer = star < end
+    end = std.num.min(end, star)
+
+    // An empty pair of brackets does not make an array.
+    let is_array = false
+    if (try name.find("[")) is .Ok(open) {
+        end = std.num.min(end, open)
+        is_array = !between(name, open, ']').is_empty()
+    }
+
+    // The game keeps these components behind a pointer without saying so, and sends a lone character as a number.
+    let base = name[0..end].trim()
+    if base is "CBodyComponent" | "CLightComponent" | "CPhysicsComponent" | "CRenderComponent" | "CPlayerLocalData" { is_pointer = true }
+    if base == "char" && !is_array { base = "uint8" }
+    FieldType { base, element, is_pointer, is_array }
+}
+
+/// between returns the trimmed text from behind an opening bracket up to the last closing one.
+priv fn between(text: str, open: u64, close: u8) -> str {
+    let at = text.len()
+    while at > open + 1 {
+        at -= 1
+        if text.byte(at) == close { return text[open + 1..at].trim() }
+    }
+    ""
+}
+
+/// is_vector says whether a type is a list of values with a length.
+priv fn is_vector(t: FieldType) -> bool {
+    t.base is "CUtlVector" | "CNetworkUtlVectorBase" | "CUtlVectorEmbeddedNetworkVar"
+}

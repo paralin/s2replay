@@ -1,0 +1,23 @@
+namespace s2replay.demo.names
+
+/// is_known says whether any of the schema's lists of messages has a number.
+priv fn is_known(kind: i32) -> bool {
+    // A list has the number when it reads back as itself and not as an unknown one.
+    if !(s2replay.pb.engine.NET_Messages.from_i32(kind) is .Unknown(_)) { return true }
+    if !(s2replay.pb.engine.SVC_Messages.from_i32(kind) is .Unknown(_) | .Unspecified) { return true }
+    if !(s2replay.pb.engine.EBaseUserMessages.from_i32(kind) is .Unknown(_) | .Unspecified) { return true }
+    if !(s2replay.pb.engine.EBaseGameEvents.from_i32(kind) is .Unknown(_) | .Unspecified) { return true }
+    if !(s2replay.pb.engine.EBaseEntityMessages.from_i32(kind) is .Unknown(_) | .Unspecified) { return true }
+    if !(s2replay.pb.citadel.CitadelUserMessageIds.from_i32(kind) is .Unknown(_) | .Unspecified) { return true }
+    if !(s2replay.pb.citadel.ECitadelGameEvents.from_i32(kind) is .Unknown(_) | .Unspecified) { return true }
+    !(s2replay.pb.citadel.CitadelEntityMessageIds.from_i32(kind) is .Unknown(_) | .Unspecified)
+}
+
+test "every message of the schema has a name and no other has" {
+    for kind in 0u32..1024 { assert is_known(kind.to_i32()) == (message_name(kind) != "kind$kind") }
+}
+
+test "every command of the schema has a name" {
+    for kind in 0u32..19 { assert command_name(kind).starts_with("DEM_") }
+    assert command_name(19) == "19"
+}

@@ -1,0 +1,166 @@
+namespace s2replay.json
+
+/// Dialect says which characters a text escapes beyond the ones that JSON requires.
+@derive(Copy, Eq, Show)
+pub enum Dialect {
+    /// Plain escapes only what JSON requires.
+    Plain,
+    /// Html also escapes the characters that end a script or an entity in HTML.
+    Html,
+}
+
+/// Writer appends JSON to a buffer that the caller empties between lines. It places the commas.
+pub struct Writer {
+    /// out holds the text.
+    priv out: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// dialect says which characters to escape.
+    priv dialect: Dialect
+    /// needs_comma says whether a value stands before the next one.
+    priv needs_comma: bool = false
+}
+
+/// new returns a writer without text.
+pub fn Writer.new(dialect: Dialect) -> Writer {
+    Writer { dialect }
+}
+
+/// view_of returns the text.
+pub fn Writer.view_of(w: Writer) -> [u8] {
+    w.out.view_of()
+}
+
+/// clear drops the text and keeps its memory.
+pub fn Writer.clear(mut w: Writer) {
+    w.out.clear()
+    w.needs_comma = false
+}
+
+/// open starts an object.
+pub fn Writer.open(mut w: Writer) {
+    before(mut w)
+    w.out.push_byte('{')
+    w.needs_comma = false
+}
+
+/// close ends an object.
+pub fn Writer.close(mut w: Writer) {
+    w.out.push_byte('}')
+    w.needs_comma = true
+}
+
+/// open_list starts a list.
+pub fn Writer.open_list(mut w: Writer) {
+    before(mut w)
+    w.out.push_byte('[')
+    w.needs_comma = false
+}
+
+/// close_list ends a list.
+pub fn Writer.close_list(mut w: Writer) {
+    w.out.push_byte(']')
+    w.needs_comma = true
+}
+
+/// end_line ends a line. The next value starts a new text.
+pub fn Writer.end_line(mut w: Writer) {
+    w.out.push_byte('\n')
+    w.needs_comma = false
+}
+
+/// key starts a member of an object. Its value must follow. The name must not need escapes.
+pub fn Writer.key(mut w: Writer, name: str) {
+    // The colon takes the place of the next comma.
+    before(mut w)
+    w.out.push_byte('"')
+    w.out.push_str(name)
+    w.out.push_str("\":")
+    w.needs_comma = false
+}
+
+/// key_around starts a member whose name is a word between a prefix and a suffix.
+pub fn Writer.key_around(mut w: Writer, prefix: str, name: str, suffix: str) {
+    // The parts go straight into the output.
+    before(mut w)
+    w.out.push_byte('"')
+    w.out.push_str(prefix)
+    w.out.push_str(name)
+    w.out.push_str(suffix)
+    w.out.push_str("\":")
+    w.needs_comma = false
+}
+
+/// null writes the absent value.
+pub fn Writer.null(mut w: Writer) {
+    before(mut w)
+    w.out.push_str("null")
+    w.needs_comma = true
+}
+
+/// bool writes a flag.
+pub fn Writer.bool(mut w: Writer, value: bool) {
+    before(mut w)
+    w.out.push_str(if value { "true" } else { "false" })
+    w.needs_comma = true
+}
+
+/// i64 writes a whole number.
+pub fn Writer.i64(mut w: Writer, value: i64) {
+    before(mut w)
+    w.out.push_i64(value)
+    w.needs_comma = true
+}
+
+/// u64 writes a whole number of at least zero.
+pub fn Writer.u64(mut w: Writer, value: u64) {
+    before(mut w)
+    w.out.push_u64(value)
+    w.needs_comma = true
+}
+
+/// f64 writes the shortest digits that read back as the value. JSON has no other numbers, so a value that is not finite is null.
+pub fn Writer.f64(mut w: Writer, value: f64) {
+    // The digits fit a buffer of fixed size.
+    let digits: [u8; 24] = [0u8; 24]
+    let len: u64 = 0
+    std.json.put_f64(mut digits, mut len, value)
+    before(mut w)
+    push_number(mut w.out, digits[0..len])
+    w.needs_comma = true
+}
+
+/// f32 writes the shortest digits that read back as the value among 32-bit floats, and null for a value that is not finite.
+pub fn Writer.f32(mut w: Writer, value: f32) {
+    // The digits fit a buffer of fixed size.
+    let digits: [u8; 24] = [0u8; 24]
+    let len: u64 = 0
+    std.json.put_f32(mut digits, mut len, value)
+    before(mut w)
+    push_number(mut w.out, digits[0..len])
+    w.needs_comma = true
+}
+
+/// str writes a text.
+pub fn Writer.str(mut w: Writer, value: str) {
+    // The standard escapes come first.
+    before(mut w)
+    let from = w.out.len()
+    std.json.push_str(mut w.out, value)
+    if w.dialect is .Html { escape_html(mut w.out, from) }
+    w.needs_comma = true
+}
+
+/// base64 writes bytes as a text.
+pub fn Writer.base64(mut w: Writer, value: [u8]) {
+    // The alphabet needs no escapes.
+    before(mut w)
+    w.out.push_byte('"')
+    w.out.push_str(std.enc.base64_str(value, .Standard))
+    w.out.push_byte('"')
+    w.needs_comma = true
+}
+
+/// before writes the comma behind the last value.
+@inline
+priv fn before(mut w: Writer) {
+    if w.needs_comma { w.out.push_byte(',') }
+}

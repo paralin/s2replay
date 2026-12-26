@@ -1,0 +1,75 @@
+namespace s2replay.demo
+
+/// RootWorld is a map that is loaded without a parent.
+@derive(Eq, Show)
+priv struct RootWorld {
+    /// handle is the number of its spawn group.
+    priv handle: u32
+    /// name is the name of the map.
+    priv name: str
+}
+
+/// World is the state of a demo behind the last message. Only the parts that the mask asks for are filled.
+pub struct World {
+    /// clock holds the current tick.
+    pub clock: Clock = Clock {}
+    /// game_dir is the directory of the game on the server.
+    pub game_dir: str = ""
+    /// max_coord is half the width of the world, from which cells count, or zero when the server does not say.
+    pub max_coord: f32 = 0.0
+    /// schema holds the send tables.
+    pub schema: s2replay.demo.entity.Schema
+    /// classes holds the classes of the entities.
+    pub classes: s2replay.demo.entity.Classes
+    /// entities holds the entities.
+    pub entities: s2replay.demo.entity.Entities
+    /// tables holds the string tables. Only the ones that the mask asks for, and instancebaseline, have contents.
+    pub tables: s2replay.demo.table.Tables
+    /// modifiers holds the modifiers on entities.
+    pub modifiers: Modifiers
+    /// failures is the number of messages that could not be applied.
+    pub failures: u64 = 0
+    /// first_failure is the first of them.
+    pub first_failure: Option<Failure> = .None
+    /// boot_map is the map that the server started with.
+    priv boot_map: str = ""
+    /// roots holds the maps that are loaded without a parent.
+    priv roots: Vec<RootWorld> = []
+}
+
+/// new returns the state before the first message.
+pub fn World.new() -> World {
+    World {
+        schema: s2replay.demo.entity.Schema.new(), classes: s2replay.demo.entity.Classes.new(), entities: s2replay.demo.entity.Entities.new(),
+        tables: s2replay.demo.table.Tables.new(), modifiers: Modifiers.new(),
+    }
+}
+
+/// map_name returns the name of the current map. A map that loads later replaces the one that the server started with. With two
+/// such maps nobody can tell which one the players see, so the name is empty.
+pub fn World.map_name(w: World) -> str {
+    let name = w.boot_map.clone()
+    for root in w.roots {
+        if root.name == w.boot_map { continue }
+        if name != w.boot_map && name != root.name { return "" }
+        name = root.name.clone()
+    }
+    name
+}
+
+/// fail_with counts a message that could not be applied.
+priv fn fail_with(mut w: World, failure: Failure) {
+    w.failures += 1
+    if w.first_failure is .None { w.first_failure = .Some(failure) }
+}
+
+/// load_root notes a map that is loaded without a parent.
+priv fn load_root(mut w: World, handle: u32, name: str) {
+    unload_root(mut w, handle)
+    w.roots.push(RootWorld { handle, name: name.clone() })
+}
+
+/// unload_root forgets a map.
+priv fn unload_root(mut w: World, handle: u32) {
+    w.roots.retain { root => root.handle != handle }
+}

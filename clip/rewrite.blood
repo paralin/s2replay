@@ -1,0 +1,148 @@
+namespace s2replay.clip
+
+/// SVC_USER_CMDS is the message with the input of the players.
+priv const SVC_USER_CMDS: u32 = 76
+
+/// SVC_USER_CMD_KEYFRAME is the message with a full frame of the input, which later messages build on.
+priv const SVC_USER_CMD_KEYFRAME: u32 = 79
+
+/// CAMERA_CONTROLLER is the message with a camera command of the server to one player.
+priv const CAMERA_CONTROLLER: u32 = 326
+
+/// FIRST_USER_MESSAGE is the lowest number of a message that is an effect rather than a state.
+priv const FIRST_USER_MESSAGE: u32 = 100
+
+/// MIN_MESSAGE_BITS is the number of bits that a packet must have left to hold another message. Fewer are padding.
+priv const MIN_MESSAGE_BITS: u64 = 9
+
+/// Options says what to leave out of a clip.
+@derive(Copy, Eq, Show)
+pub struct Options {
+    /// is_without_input leaves out the recorded input of the players.
+    pub is_without_input: bool = false
+    /// is_without_camera leaves out the camera commands of the server. A demo has the commands to every player, and playback applies
+    /// each to the camera of the viewer.
+    pub is_without_camera: bool = false
+}
+
+/// is_kept says whether a clip has the messages of a kind.
+priv fn is_kept(o: Options, kind: u32) -> bool {
+    if o.is_without_input && (kind == SVC_USER_CMDS || kind == SVC_USER_CMD_KEYFRAME) { return false }
+    !(o.is_without_camera && kind == CAMERA_CONTROLLER)
+}
+
+/// is_state says whether a kind of message changes the state. The rest are sounds, input, voice and effects, which would all play
+/// at once when many packets are applied in one frame.
+priv fn is_state(kind: u32) -> bool {
+    match kind {
+        47 | 48 | 49 | 62 | 72 | SVC_USER_CMDS | SVC_USER_CMD_KEYFRAME => false,
+        _ => kind < FIRST_USER_MESSAGE,
+    }
+}
+
+/// Stream is the messages of a packet after a rewrite.
+priv struct Stream {
+    /// data holds the messages.
+    priv data: Vec<u8>
+    /// tick is the highest tick of the server in them, or zero.
+    priv tick: u32 = 0
+    /// lowest is the lowest tick, or the highest number without one.
+    priv lowest: u32 = 0xffff_ffff
+    /// frame is the highest tick of an entity message, or zero.
+    priv frame: u32 = 0
+}
+
+/// Pass says how the entity messages of a packet change.
+@derive(Copy, Eq, Show)
+priv enum Pass {
+    /// Copy keeps them, apart from their ticks.
+    Copy,
+    /// Opening means that a segment starts here, so the entities of the one before are gone. Is_other says whether that one came from
+    /// another demo.
+    Opening {
+        /// is_other says whether the segment before came from another demo.
+        is_other: bool,
+    },
+    /// Follow means that they build on the packets before.
+    Follow,
+}
+
+/// low_bits returns the lowest 32 bits of a number.
+priv fn low_bits(value: i64) -> u32 { (value & 0xffff_ffff).to_u32() }
+
+/// signed returns the number with a sign that has the same 32 bits.
+priv fn signed(value: u32) -> i32 {
+    let wide = value.to_i64()
+    (if wide > 0x7fff_ffff { wide - 0x1_0000_0000 } else { wide }).to_i32()
+}
+
+/// shifted returns a tick of the server in the time of the clip, and notes it.
+priv fn shifted(mut s: Stream, tick: u32, offset: u32) -> u32 {
+    let out = tick.wrapping_add(offset)
+    s.tick = std.num.max(s.tick, out)
+    s.lowest = std.num.min(s.lowest, out)
+    out
+}
+
+/// rewrite returns a stream with only the messages that a filter keeps, and with every tick of the server moved by an offset. A
+/// carry changes the entities.
+priv fn rewrite(
+    data: [u8], offset: u32, pass: Pass, mut carry: Carry, base: s2replay.demo.World, keep: (u32) -> bool,
+) -> Stream fails { s2replay.wire.Error, proto.Error, s2replay.demo.entity.Error } {
+    // A message that stays the same needs no copy of its own.
+    let (out, w) = (Stream { data: [] }, s2replay.wire.Writer.new())
+    let r = s2replay.wire.Reader.new(data)
+    let body = std.bytes.Bytes.new()
+    while r.remaining() >= MIN_MESSAGE_BITS {
+        let kind = r.ubitvar(data)?
+        let bits = r.uvarint32(data)?.to_u64() * 8
+        let from = r.position()
+        r.skip(bits)?
+        if !keep(kind) { continue }
+        if kind != s2replay.demo.NET_TICK && kind != s2replay.demo.SVC_PACKET_ENTITIES {
+            w.ubitvar(kind)
+            w.uvarint32((bits / 8).to_u32())
+            w.append(data, from, from + bits)?
+            continue
+        }
+
+        // Two kinds hold a tick.
+        body.clear()
+        let copy = s2replay.wire.Reader.new(data)
+        copy.skip(from)?
+        copy.copy_into(data, bits, mut body)?
+        let options = proto.Options { max_message_bytes: body.len(), max_unknown_bytes: body.len() }
+        if kind == s2replay.demo.NET_TICK {
+            let m = s2replay.pb.engine.CNETMsg_Tick.decode(body.view_of(), options)?
+            m.tick = .Some(shifted(mut out, m.tick ?? 0, offset))
+            let bytes = s2replay.pb.engine.CNETMsg_Tick.encode(m)
+            put_message(mut w, kind, bytes[0..bytes.len()])?
+        } else {
+            let m = s2replay.pb.engine.CSVCMsg_PacketEntities.decode(body.view_of(), options)?
+            let frame = shifted(mut out, m.server_tick ?? 0, offset)
+            m.server_tick = .Some(frame)
+            out.frame = std.num.max(out.frame, frame)
+            if m.delta_from is .Some(from_tick) { m.delta_from = .Some(signed(shifted(mut out, low_bits(from_tick.to_i64()), offset))) }
+            carry_message(mut carry, base, pass, mut m)?
+            let bytes = s2replay.pb.engine.CSVCMsg_PacketEntities.encode(m)
+            put_message(mut w, kind, bytes[0..bytes.len()])?
+        }
+    }
+    out.data = w.finish()
+    out
+}
+
+/// insert_after_tick returns a stream with more messages behind its tick, so that all of them apply in the same frame.
+priv fn insert_after_tick(data: [u8], more: [u8], more_bits: u64) -> Vec<u8> fails { s2replay.wire.Error } {
+    let w = s2replay.wire.Writer.new()
+    let r = s2replay.wire.Reader.new(data)
+    while r.remaining() >= MIN_MESSAGE_BITS {
+        let from = r.position()
+        let kind = r.ubitvar(data)?
+        let bits = r.uvarint32(data)?.to_u64() * 8
+        r.skip(bits)?
+        w.append(data, from, r.position())?
+        if kind == s2replay.demo.NET_TICK { w.append(more, 0, more_bits)? }
+    }
+    w.finish()
+}

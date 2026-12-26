@@ -2,13 +2,14 @@
 
 <h1>s2replay</h1>
 
-<p><b>Fast, streaming Source 2 replay parser and analysis library for Deadlock.</b></p>
+<p><b>Fast, streaming Source 2 replay parser and analysis library for Deadlock, in Go and Blood.</b></p>
 
 <a href="#getting-started"><img alt="Install" src="https://img.shields.io/badge/Install-2b2b2b?style=for-the-badge&logo=github&logoColor=white"></a>
 <a href="https://pkg.go.dev/github.com/paralin/s2replay"><img alt="Go Reference" src="https://img.shields.io/badge/Go_Reference-00ADD8?style=for-the-badge&logo=go&logoColor=white"></a>
 
 <p>
 <img alt="Go 1.25" src="https://img.shields.io/badge/Go-1.25-00ADD8?style=flat-square&logo=go&logoColor=white">
+<img alt="Blood v0.0.19+" src="https://img.shields.io/badge/Blood-v0.0.19+-b3261e?style=flat-square">
 <img alt="Source 2 PBDEMS2" src="https://img.shields.io/badge/Source_2-PBDEMS2-2b2b2b?style=flat-square">
 <img alt="Deadlock" src="https://img.shields.io/badge/Game-Deadlock-e4572e?style=flat-square">
 <img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-green?style=flat-square">
@@ -16,14 +17,20 @@
 
 </div>
 
-**s2replay** decodes [Source 2] (`PBDEMS2`) replay files in pure Go and turns
-them into a typed, attributed event stream for [Deadlock]. It reads `.dem` files
-one command at a time, decodes network and Citadel user messages, tracks entity
-and active-modifier state, and ships both a Go library and command-line tools
-for event export, streaming analysis, match timelines, and clip cutting.
+**s2replay** decodes [Source 2] (`PBDEMS2`) replay files and turns them into a
+typed, attributed event stream for [Deadlock]. It reads `.dem` files one command
+at a time, decodes network and Citadel user messages, tracks entity and
+active-modifier state, and ships libraries and command-line tools for event
+export, streaming analysis, match timelines, and clip cutting.
+
+The repository holds two implementations side by side, one in Go and one in
+[Blood]. They share the schemas, the command names and the output formats. The
+Go library is the stable one, and the [Blood library](#blood-library) is
+experimental.
 
 [Source 2]: https://developer.valvesoftware.com/wiki/Source_2
 [Deadlock]: https://store.steampowered.com/app/1422450/Deadlock/
+[Blood]: https://github.com/anomalyco/blood
 
 ```go
 f, err := os.Open("match.dem")
@@ -53,6 +60,8 @@ for {
 > at schema version `3`.
 
 ## Getting started
+
+This section covers Go. [Blood library](#blood-library) covers Blood.
 
 Add the library to a Go module (requires Go 1.25+):
 
@@ -144,6 +153,81 @@ consumers (schema version `3`). Combat windows are opt-in: pass `--combat-gap`
 | [`cmd/runback-facts`](cmd/runback-facts) | Extract exact-tick (`-tick`) or match-time (`-clock`) replay state as JSON.                 |
 | [`cmd/demolayout`](cmd/demolayout)     | Inspect container header offsets, full-packet ticks, and inner packet message histograms.     |
 | [`cmd/demomoments`](cmd/demomoments)   | Fast disk-speed scan for clip-worthy moments (kills, streaks, chat, parries, state changes).  |
+
+## Blood library
+
+The Blood library is experimental. It is designed around what replay consumers
+read, to use less memory and allocate less for each tick:
+
+- It compiles send tables to flat slots, and it skips the entity classes,
+  messages, string tables and modifiers that the consumer does not ask for. A
+  wanted class is decoded whole.
+- Events, intervals and clips take bounded memory for any length of match. A
+  timeline grows only with its result.
+- Its packages need no capabilities, except `demo/file`, `clip/file` and the
+  commands.
+
+| Layer | Responsibility |
+| --- | --- |
+| `proto/**` | Reflect-free Blood Protobuf codecs for Source 2 demo/net/user messages, `ReplayEvent`, `Analysis`, and `MatchTimeline`. |
+| `wire/` | Bit reader, Snappy block decompressor, Huffman field-path decoder, and Source 2 quantized float codecs (`caps: []`). |
+| `demo/` | Streaming `PBDEMS2` container reader, string tables, sendtable compiler, flat-slot entity store, and selective class, message, and table masks (`caps: []`). `demo/names` has the schema's names, and `demo/file` is the `.Fs` adapter. |
+| `events/` | Deadlock event attribution (damage, neutral camp damage, kills, abilities, purchases, modifiers, troopers, projectiles, match clock), with JSON Lines in `events/jsonl` (`caps: []`). |
+| `analysis/` | Streaming interval analyzer, fixed-step `MatchTimeline` builder (`timeline`), exact-tick runback facts (`runback`), and world census and segment/teamfight evidence (`evidence`) (`caps: []`). |
+| `clip/` | `PBDEMS2` tick-range cutter, demo joiner, fingerprint, and camera-stripper (`caps: []` core + thin `.Fs` adapter in `clip/file`). |
+| `json/`, `digest/` | JSON writer, and a SHA-256 that names demo files. Nobody has reviewed the digest for security, so use it for no secret and no signature (`caps: []`). |
+| `cmd/**` | Command-line tools (`s2replay`, `democlip`, `demolayout`, `demomoments`, `runback-facts`) on `blood-cli`. |
+
+Install [Blood] (`v0.0.19+`), then run these from the repository root:
+
+```sh
+blood check               # Type-check all packages
+blood lint                # Run Blood's linter
+blood test                # Run the Blood tests
+blood build cmd/s2replay  # Build the s2replay command
+```
+
+The Blood commands take the same subcommands as the Go ones, and add
+`s2replay timeline`:
+
+```sh
+# Write the whole match as one MatchTimeline message, with a track of each hero
+s2replay timeline --track-step 0.1 match.dem > timeline.pb
+
+# Print the world at one tick, or at a time on the match clock
+runback-facts --demo match.dem --tick 63280
+runback-facts --demo match.dem --clock 600
+
+# Join two ranges of ticks into one demo that the game plays from its start
+democlip -o clip.dem --strip-camera match.dem:60000-60500 match.dem:120000-
+
+# Compare the send tables and classes of demos. Only equal ones can be joined
+democlip --fingerprint a.dem b.dem
+
+# List the commands of a demo, and the messages in a range of ticks
+demolayout match.dem 100-120
+
+# Find chat, kills, streaks, shots, parries and game states worth a clip
+demomoments match.dem
+```
+
+### Differences from the Go library
+
+- **Position samples**: The Go library also reads message 145, a particle
+  message, as the position of a hero. This library does not, so it leaves out
+  the few false samples that result.
+- **Kill streaks**: A streak of a pawn that no player is known for has the
+  player slot -1.
+- **Numbers**: A value that is not finite becomes zero outside entity samples,
+  because JSON has no form for it.
+- **Runback facts**: Open modifiers stand in the order of their start tick and
+  then their subclass.
+- **Clips**: `democlip` refuses a range without commands, and it writes the
+  output file only when the whole clip succeeds.
+- **Moments**: `demomoments` measures the distance of a parry at its own tick,
+  and it reports every game state even when the game replaces the entity that
+  holds it.
+- **Flags**: Long flags take two dashes.
 
 ## Why s2replay
 

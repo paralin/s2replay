@@ -1,0 +1,135 @@
+namespace s2replay.analysis.evidence
+
+/// PARSER is the name of this library in evidence.
+pub const PARSER: str = "s2replay-blood"
+
+/// PARSER_REVISION is the version of what this library reads from a demo. Raise it when the same demo gives other evidence.
+pub const PARSER_REVISION: str = "1"
+
+/// FileIdentity is what the caller knows about the file and the program. The caller has the file, so the caller computes its digest.
+@derive(Eq, Show)
+pub struct FileIdentity {
+    /// sha256 is the SHA-256 digest of the whole file in lowercase hexadecimal digits.
+    pub sha256: str
+    /// revision is the source revision of the program, or empty when nobody recorded it.
+    pub revision: str = ""
+}
+
+/// Source tells which demo evidence comes from, and what read it.
+@derive(Eq, Show)
+pub struct Source {
+    /// file identifies the bytes and the program.
+    pub file: FileIdentity
+    /// match_id is the number of the match, or zero.
+    pub match_id: u64 = 0
+    /// game is the game as the demo names it.
+    pub game: str
+    /// map is the name of the map.
+    pub map: str
+    /// build is the build of the game's server.
+    pub build: i32
+    /// match_id_reason says why match_id is zero, where the demo was searched for one.
+    pub match_id_reason: str = ""
+}
+
+/// Expectation is the identity that a caller expects. An empty part is not compared, but a match needs sha256, map and build.
+@derive(Eq, Show)
+pub struct Expectation {
+    /// sha256 is the expected digest of the file.
+    pub sha256: str = ""
+    /// match_id is the expected match.
+    pub match_id: Option<u64> = .None
+    /// game is the expected game.
+    pub game: str = ""
+    /// map is the expected map.
+    pub map: str = ""
+    /// build is the expected build.
+    pub build: i32 = 0
+}
+
+/// Match says whether a demo is the expected one.
+@derive(Copy, Eq, Show)
+pub enum Match {
+    /// Pending means that the expectation says too little.
+    Pending,
+    /// Matched means that every expected part agrees.
+    Matched,
+    /// Mismatched means that a part differs.
+    Mismatched,
+}
+
+/// name returns the name of a verdict in JSON.
+pub fn Match.name(m: Match) -> str {
+    match m {
+        .Pending => "pending",
+        .Matched => "matched",
+        .Mismatched => "mismatched",
+    }
+}
+
+/// Correspondence is the result of comparing a demo with an expectation.
+@derive(Eq, Show)
+pub struct Correspondence {
+    /// expected is the expectation, or an empty one.
+    pub expected: Expectation = Expectation {}
+    /// status is the verdict.
+    pub status: Match
+    /// reason says what is missing or differs.
+    pub reason: str = ""
+}
+
+/// compare compares a source with an expectation.
+pub fn Source.compare(s: Source, move expected: Option<Expectation>) -> Correspondence {
+    // Without the three parts that name one demo there is no verdict.
+    let .Some(e) = move expected else { return Correspondence { status: .Pending, reason: "no expected replay identity supplied" } }
+    let (status, reason) = judge(s, e)
+    Correspondence { expected: e, status, reason }
+}
+
+/// judge returns the verdict on an expectation and its reason.
+priv fn judge(s: Source, e: Expectation) -> (Match, str) {
+    // The digest must be complete before it can say anything.
+    if e.sha256 != "" && !is_digest(e.sha256) { return (.Mismatched, "expected SHA256 must be 64 lowercase hexadecimal characters") }
+    if e.sha256 == "" || e.map == "" || e.build == 0 { return (.Pending, "expected SHA256, map, and nonzero game build are required") }
+
+    // The first part that differs is the reason.
+    if e.sha256 != s.file.sha256 { return (.Mismatched, "replay hash mismatch") }
+    if e.match_id is .Some(id) && id != s.match_id { return (.Mismatched, "match id mismatch") }
+    if e.game != "" && e.game != s.game { return (.Mismatched, "game mismatch") }
+    if e.map != s.map { return (.Mismatched, "map mismatch") }
+    if e.build != s.build { return (.Mismatched, "game build mismatch") }
+    (.Matched, "")
+}
+
+/// is_digest says whether a text has the form of a SHA-256 digest.
+priv fn is_digest(text: str) -> bool {
+    if text.len() != 64 { return false }
+    for b in std.bytes.of_str(text) { if !(b >= '0' && b <= '9' || b >= 'a' && b <= 'f') { return false } }
+    true
+}
+
+/// Eligibility says whether evidence is good enough for a use that needs fresh values.
+@derive(Copy, Eq, Show)
+pub enum Eligibility {
+    /// NotDeclared means that the request sets no limit.
+    NotDeclared,
+    /// Eligible means that every value is fresh enough.
+    Eligible,
+    /// Ineligible means that the evidence cannot serve the use.
+    Ineligible,
+}
+
+/// name returns the name of a verdict in JSON.
+pub fn Eligibility.name(e: Eligibility) -> str {
+    match e {
+        .NotDeclared => "not_declared",
+        .Eligible => "eligible",
+        .Ineligible => "ineligible",
+    }
+}
+
+/// read_header keeps the first file header among the commands of a demo.
+pub fn read_header(mut header: Option<s2replay.pb.engine.CDemoFileHeader>, command: s2replay.demo.Command, payload: [u8]) {
+    if command.kind != s2replay.demo.DEM_FILE_HEADER || header is .Some(_) { return }
+    header = (try s2replay.pb.engine.CDemoFileHeader.decode(payload, proto.Options {})).ok()
+}

@@ -1,0 +1,412 @@
+namespace s2replay.clip
+
+/// DEFAULT_INTERVAL is the length of a tick in seconds in a demo whose file info lacks it.
+priv const DEFAULT_INTERVAL: f32 = 0.015625
+
+/// Range is a range of ticks of one demo, both ends included.
+@derive(Copy, Eq, Show)
+pub struct Range {
+    /// source is the number of the demo. Ranges of the same demo have the same number.
+    pub source: u32
+    /// from is the first tick.
+    pub from: u32
+    /// to is the last tick.
+    pub to: u32
+}
+
+/// Segment is the state of the range that is being read.
+priv struct Segment {
+    /// range is the range.
+    priv range: Range
+    /// is_other says whether the range before came from another demo.
+    priv is_other: bool
+    /// commands cuts its demo into commands.
+    priv commands: s2replay.demo.Commands = s2replay.demo.Commands.new()
+    /// signon plays the signon of its demo, for the send tables and the string tables.
+    priv signon: s2replay.demo.Demo = new_signon()
+    /// is_new says whether no command came yet.
+    priv is_new: bool = true
+    /// baselines is the form of the class baselines in the demo.
+    priv baselines: Option<TableFormat> = .None
+    /// is_signon says whether the signon has not ended.
+    priv is_signon: bool = true
+    /// schema holds the send tables and the classes as the demo stores them.
+    priv schema: Vec<u8> = []
+    /// tables holds the last state of each string table.
+    priv tables: s2replay.pb.engine.CDemoStringTables = s2replay.pb.engine.CDemoStringTables {}
+    /// frame is the stream of the last full packet before the range.
+    priv frame: Option<Vec<u8>> = .None
+    /// since holds the streams of the packets between that one and the range.
+    priv since: Vec<Vec<u8>> = []
+    /// offset is what to add to the ticks of the server.
+    priv offset: u32 = 0
+    /// base is the tick of the clip at the start of the range.
+    priv base: u32 = 0
+    /// is_open says whether the range has begun.
+    priv is_open: bool = false
+    /// is_done says whether the range has ended.
+    priv is_done: bool = false
+}
+
+/// new_signon returns a demo that plays only a signon.
+priv fn new_signon() -> s2replay.demo.Demo { s2replay.demo.Demo.new(s2replay.demo.ConsumerMask.none()) }
+
+/// Joiner writes one demo from ranges of others.
+///
+/// The game builds its first frame from ordinary packets and reads a full packet only to jump. So each segment opens with one packet that
+/// rebuilds the state at its start: the entities of the last full packet before it, with an update of every string table. The packets
+/// since then follow at the same tick without their effects, then a full packet to jump to, then the range itself. The ticks of the server
+/// rise across the segments, because the game stalls on one that runs backward.
+///
+/// Give each range its demo from the first byte on: call begin, push the bytes until it says Stop, and call end. Write out take_output
+/// in between. At last call finish, and write the header that it returns over the first bytes.
+pub struct Joiner {
+    /// output holds the bytes that are ready.
+    priv output: std.bytes.Bytes = std.bytes.Bytes.new()
+    /// options says what to leave out.
+    priv options: Options
+    /// is_joined says whether there are several ranges.
+    priv is_joined: bool
+    /// first is the world behind the signon of the first demo, with the classes and string tables that the game has.
+    priv first: s2replay.demo.World = s2replay.demo.World.new()
+    /// schema holds the send tables and the classes of the first demo.
+    priv schema: Vec<u8> = []
+    /// segment is the current range.
+    priv segment: Segment
+    /// count is the number of ranges that began.
+    priv count: u64 = 0
+    /// carry chooses the serial numbers of the entities.
+    priv carry: Carry
+    /// slots chooses the places of the class baselines.
+    priv slots: Slots = Slots {}
+    /// last is the last tick of the clip.
+    priv last: u32 = 0
+    /// game is the last tick of the server in the clip.
+    priv game: u32 = 0
+    /// frames is the number of packets in the ranges.
+    priv frames: u32 = 0
+    /// written is the number of bytes that the caller took.
+    priv written: u64 = 0
+    /// groups is the spawn groups command of the first demo.
+    priv groups: Option<(bool, Vec<u8>)> = .None
+    /// info is the file info of the first demo.
+    priv info: s2replay.pb.engine.CDemoFileInfo = s2replay.pb.engine.CDemoFileInfo {}
+}
+
+/// new returns a joiner for some ranges.
+pub fn Joiner.new(options: Options, ranges: [Range]) -> Joiner {
+    // Only a second demo needs other serial numbers.
+    let is_mixed = false
+    for i in 0..ranges.len() { if ranges[i].source != ranges[0].source { is_mixed = true } }
+    let carry = Carry { is_on: is_mixed, rewriter: s2replay.demo.entity.Rewriter.new() }
+    let segment = Segment { range: Range { source: 0, from: 0, to: 0 }, is_other: false }
+    Joiner { options, is_joined: ranges.len() > 1, carry, segment }
+}
+
+/// kept_classes returns the classes whose baseline could not be read, and which the clip has as the demo does.
+pub fn Joiner.kept_classes(j: Joiner) -> Vec<u32> { j.carry.kept.clone() }
+
+/// take_output hands over the bytes that are ready.
+pub fn Joiner.take_output(mut j: Joiner) -> std.bytes.Bytes {
+    j.written += j.output.len()
+    std.mem.replace(mut j.output, std.bytes.Bytes.new())
+}
+
+/// begin starts a range.
+pub fn Joiner.begin(mut j: Joiner, range: Range) {
+    let is_other = j.count > 0 && j.segment.range.source != range.source
+    j.segment = Segment { range, is_other }
+    j.count += 1
+    j.carry.serials.source = range.source
+}
+
+/// push reads the next bytes of the demo of the range, and says whether it needs more. The first demo is read to its end, where it has
+/// more to say about itself.
+pub fn Joiner.push(mut j: Joiner, bytes: [u8]) -> s2replay.demo.Flow fails { Error } {
+    // A demo that breaks off still has its whole commands.
+    j.segment.commands.push(bytes)
+    while next_command(mut j)? is .Some(command) {
+        try { read_command(mut j, command)? } catch {
+            Error.OtherSchema => fail .OtherSchema,
+            Error.NoFullPacket(tick) => fail .NoFullPacket(tick),
+            Error.NoKey => fail .NoKey,
+            Error.BadDemo => fail .BadDemo,
+            _ => fail .BadMessage,
+        }
+        if j.segment.is_done && j.count > 1 { return .Stop }
+    }
+    .Continue
+}
+
+/// next_command returns the next command, or nothing until more bytes are pushed.
+priv fn next_command(mut j: Joiner) -> Option<s2replay.demo.Command> fails { Error } {
+    try { j.segment.commands.next()? } catch { _ => fail .BadDemo }
+}
+
+/// payload_of returns a copy of the payload of the current command.
+priv fn payload_of(mut j: Joiner, command: s2replay.demo.Command) -> Vec<u8> fails { Error } {
+    try { copy_of(j.segment.commands.payload(command)?) } catch { _ => fail .BadDemo }
+}
+
+/// read_command sorts a command into the parts of its demo.
+priv fn read_command(
+    mut j: Joiner, command: s2replay.demo.Command,
+) fails { s2replay.wire.Error, proto.Error, s2replay.demo.entity.Error, s2replay.demo.table.Error, s2replay.demo.Error, Error } {
+    // The signon ends with a command of its own.
+    if j.segment.is_signon { return read_signon(mut j, command)? }
+    match command.kind {
+        s2replay.demo.DEM_STOP => return,
+        s2replay.demo.DEM_SPAWN_GROUPS => {
+            if j.count == 1 { j.groups = .Some((command.is_packed, copy_of(j.segment.commands.stored(command)))) }
+            return
+        },
+        s2replay.demo.DEM_FILE_INFO => {
+            let payload = payload_of(mut j, command)?
+            if j.count == 1 { j.info = s2replay.pb.engine.CDemoFileInfo.decode(payload[0..payload.len()], wide(payload.len()))? }
+            return
+        },
+        _ => {},
+    }
+
+    // The range ends at the first command behind it.
+    if command.tick == s2replay.demo.PRE_GAME_TICK || j.segment.is_done { return }
+    if command.tick > j.segment.range.to {
+        j.segment.is_done = true
+        return
+    }
+    if command.tick < j.segment.range.from { return read_before(mut j, command)? }
+    if !j.segment.is_open { open_range(mut j)? }
+    copy_command(mut j, command)?
+}
+
+/// wide returns the options for a message that the demo already bounded.
+priv fn wide(bytes: u64) -> proto.Options { proto.Options { max_message_bytes: bytes, max_unknown_bytes: bytes } }
+
+/// Nobody is a consumer that reads nothing.
+@derive(Copy)
+priv struct Nobody {}
+
+impl s2replay.demo.Consumer for Nobody {
+    /// on_message is never called.
+    fn on_message(mut c: Nobody, world: s2replay.demo.World, message: s2replay.demo.Message, payload: [u8]) {}
+    /// on_entity is never called.
+    fn on_entity(mut c: Nobody, world: s2replay.demo.World, index: u32, change: s2replay.demo.entity.Change) {}
+    /// on_modifier is never called.
+    fn on_modifier(mut c: Nobody, world: s2replay.demo.World, index: u32, change: s2replay.demo.ModifierChange) {}
+    /// on_command goes on.
+    fn on_command(mut c: Nobody, world: s2replay.demo.World, command: s2replay.demo.Command, payload: [u8]) -> s2replay.demo.Flow { .Continue }
+}
+
+/// read_signon takes a command from before the match. The clip has the signon of the first demo as it is.
+priv fn read_signon(mut j: Joiner, command: s2replay.demo.Command) fails { s2replay.demo.Error, proto.Error, Error } {
+    // Play it, to learn the send tables and the string tables.
+    let copy = std.bytes.Bytes.new()
+    if j.segment.is_new {
+        j.segment.is_new = false
+        push_magic(mut copy)
+        if j.count == 1 { push_magic(mut j.output) }
+    }
+    push_stored(mut copy, command.kind, command.is_packed, command.tick, j.segment.commands.stored(command))
+    if j.count == 1 { push_stored(mut j.output, command.kind, command.is_packed, command.tick, j.segment.commands.stored(command)) }
+    let nobody = Nobody {}
+    let _ = j.segment.signon.push(copy.view_of(), mut nobody)?
+
+    // Two demos fit together only when both of these are the same.
+    match command.kind {
+        s2replay.demo.DEM_SEND_TABLES | s2replay.demo.DEM_CLASS_INFO => {
+            let payload = payload_of(mut j, command)?
+            j.segment.schema.append_copy(payload)
+        },
+        s2replay.demo.DEM_FILE_HEADER => {
+            // The clip counts ticks of the server from the start of the first demo.
+            let payload = payload_of(mut j, command)?
+            let header = s2replay.pb.engine.CDemoFileHeader.decode(payload[0..payload.len()], wide(payload.len()))?
+            if j.count == 1 { j.game = low_bits((header.server_start_tick ?? 0).to_i64() - 1) }
+        },
+        s2replay.demo.DEM_STRING_TABLES => {
+            let payload = payload_of(mut j, command)?
+            take_tables(mut j.segment.tables, s2replay.pb.engine.CDemoStringTables.decode(payload[0..payload.len()], wide(payload.len()))?)
+        },
+        s2replay.demo.DEM_SYNC_TICK => end_signon(mut j)?,
+        _ => {},
+    }
+}
+
+/// push_magic appends the header of a demo. Its offsets are known only at the end.
+priv fn push_magic(mut out: std.bytes.Bytes) {
+    out.push_str("PBDEMS2\0")
+    out.push_u64_le(0)
+}
+
+/// end_signon compares the demo with the first one, or makes it the first.
+priv fn end_signon(mut j: Joiner) fails { Error } {
+    j.segment.is_signon = false
+    if j.count == 1 {
+        let world = std.mem.replace(mut j.segment.signon, new_signon()).into_world()
+        j.segment.baselines = table_format(world, BASELINE_TABLE)
+        j.first = world
+        j.schema = std.mem.replace(mut j.segment.schema, [])
+        return
+    }
+    if j.segment.schema != j.schema { fail .OtherSchema }
+    j.segment.baselines = table_format(j.segment.signon.world, BASELINE_TABLE)
+}
+
+/// take_tables replaces the string tables that a snapshot has.
+priv fn take_tables(mut tables: s2replay.pb.engine.CDemoStringTables, move snapshot: s2replay.pb.engine.CDemoStringTables) {
+    for table in move snapshot.tables {
+        let at: u64 = 0
+        while at < tables.tables.len() && tables.tables[at].table_name != table.table_name { at += 1 }
+        if at == tables.tables.len() { tables.tables.push(table) } else { tables.tables[at] = table }
+    }
+}
+
+/// read_before follows the state up to the range. A full packet replaces everything before it.
+priv fn read_before(mut j: Joiner, command: s2replay.demo.Command) fails { s2replay.wire.Error, proto.Error, s2replay.demo.entity.Error, Error } {
+    // A packet builds on the full packet before it.
+    if command.kind == s2replay.demo.DEM_PACKET && j.segment.frame is .Some(_) {
+        let payload = payload_of(mut j, command)?
+        let packet = s2replay.pb.engine.CDemoPacket.decode(payload[0..payload.len()], wide(payload.len()))?
+        j.segment.since.push(packet.data ?? [])
+    }
+    if command.kind != s2replay.demo.DEM_FULL_PACKET { return }
+
+    // The frame of the segment brings its string tables.
+    let payload = payload_of(mut j, command)?
+    let full = s2replay.pb.engine.CDemoFullPacket.decode(payload[0..payload.len()], wide(payload.len()))?
+    if full.string_table is .Some(tables) { take_tables(mut j.segment.tables, tables.clone()) }
+    let data: Vec<u8> = if full.packet is .Some(packet) { packet.data.clone() ?? [] } else { [] }
+
+    // A copy without changes finds its lowest tick.
+    let nothing = Carry { is_on: false, rewriter: s2replay.demo.entity.Rewriter.new() }
+    let ticks = rewrite(data[0..data.len()], 0, .Copy, mut nothing, j.first) { _ => true }?
+
+    // The frame follows the last tick of the server in the clip.
+    j.segment.offset = j.game.wrapping_add(1).wrapping_sub(ticks.lowest)
+    j.segment.frame = .Some(data)
+    j.segment.since.clear()
+}
+
+/// open_range writes the state at the start of the range.
+priv fn open_range(
+    mut j: Joiner,
+) fails { s2replay.wire.Error, proto.Error, s2replay.demo.entity.Error, s2replay.demo.table.Error, Error } {
+    // The opening stands one tick before the range, and behind the last segment.
+    j.segment.is_open = true
+    let .Some(data) = std.mem.replace(mut j.segment.frame, .None) else { fail .NoFullPacket(j.segment.range.from) }
+    let tick = if j.count == 1 { 0 } else { j.last + 1 }
+    j.segment.base = tick + 1
+    let (options, offset) = (j.options, j.segment.offset)
+    let pass = Pass.Opening { is_other: j.segment.is_other }
+    let frame = rewrite(data[0..data.len()], offset, pass, mut j.carry, j.first) { kind => is_kept(options, kind) }?
+
+    // The first frame and the full packet need the same places for the class baselines.
+    let snapshot = std.mem.replace(mut j.segment.tables, s2replay.pb.engine.CDemoStringTables {})
+    if j.is_joined && j.segment.baselines is .Some(_) { align(mut j.slots, mut snapshot) }
+    carry_snapshot(mut snapshot, mut j.carry, j.first)
+
+    // The game plays the packet, and the full packet serves a jump.
+    let (update, bits) = tables_update(snapshot, j.first)?
+    push_packet(mut j.output, tick, insert_after_tick(frame.data[0..frame.data.len()], update[0..update.len()], bits)?)
+    let packet = s2replay.pb.engine.CDemoPacket { data: .Some(frame.data) }
+    push_full(mut j.output, tick, s2replay.pb.engine.CDemoFullPacket { string_table: .Some(snapshot), packet: .Some(packet) })
+
+    // The packets since then follow the frame that they build on.
+    let highest = frame.frame
+    for packet in std.mem.replace(mut j.segment.since, []) {
+        let next = rewrite(packet[0..packet.len()], offset, .Follow, mut j.carry, j.first) { kind => is_state(kind) }?
+        highest = std.num.max(highest, next.frame)
+        if !next.data.is_empty() {
+            let remapped = remap_stream(mut j, next.data)?
+            push_packet(mut j.output, tick, remapped)
+        }
+    }
+    j.game = std.num.max(j.game, highest)
+}
+
+/// push_full appends a full packet.
+priv fn push_full(mut out: std.bytes.Bytes, tick: u32, full: s2replay.pb.engine.CDemoFullPacket) {
+    let payload = s2replay.pb.engine.CDemoFullPacket.encode(full)
+    push_payload(mut out, s2replay.demo.DEM_FULL_PACKET, tick, payload[0..payload.len()])
+}
+
+/// remap_stream returns the messages of a packet with the class baselines in the places of the clip.
+priv fn remap_stream(
+    mut j: Joiner, move data: Vec<u8>,
+) -> Vec<u8> fails { s2replay.wire.Error, proto.Error, s2replay.demo.table.Error, Error } {
+    // One range of one demo keeps its places.
+    if !j.is_joined { return data }
+    let .Some(from) = j.segment.baselines else { return data }
+    let .Some(to) = table_format(j.first, BASELINE_TABLE) else { return data }
+    remap(mut j.slots, data[0..data.len()], from, to, mut j.carry, j.first)? ?? data
+}
+
+/// copy_command writes a command of the range.
+priv fn copy_command(
+    mut j: Joiner, command: s2replay.demo.Command,
+) fails { s2replay.wire.Error, proto.Error, s2replay.demo.entity.Error, s2replay.demo.table.Error, Error } {
+    // Only packets hold ticks of the server.
+    let tick = j.segment.base + (command.tick - j.segment.range.from)
+    j.last = tick
+    let (options, offset) = (j.options, j.segment.offset)
+    match command.kind {
+        s2replay.demo.DEM_PACKET => {
+            let payload = payload_of(mut j, command)?
+            let packet = s2replay.pb.engine.CDemoPacket.decode(payload[0..payload.len()], wide(payload.len()))?
+            let data = remap_stream(mut j, packet.data ?? [])?
+            let out = rewrite(data[0..data.len()], offset, .Follow, mut j.carry, j.first) { kind => is_kept(options, kind) }?
+            j.game = std.num.max(j.game, out.tick)
+            j.frames += 1
+            push_packet(mut j.output, tick, out.data)
+        },
+        s2replay.demo.DEM_FULL_PACKET => {
+            // Its string tables take the places of the clip first, since its updates build on them.
+            let payload = payload_of(mut j, command)?
+            let full = s2replay.pb.engine.CDemoFullPacket.decode(payload[0..payload.len()], wide(payload.len()))?
+            if full.string_table is .Some(tables) {
+                let snapshot = tables.clone()
+                carry_snapshot(mut snapshot, mut j.carry, j.first)
+                if j.is_joined && j.segment.baselines is .Some(_) { align(mut j.slots, mut snapshot) }
+                full.string_table = .Some(snapshot)
+            }
+            let inner: Vec<u8> = if full.packet is .Some(packet) { packet.data.clone() ?? [] } else { [] }
+            let data = remap_stream(mut j, inner)?
+            let out = rewrite(data[0..data.len()], offset, .Follow, mut j.carry, j.first) { kind => is_kept(options, kind) }?
+            j.game = std.num.max(j.game, out.tick)
+            full.packet = .Some(s2replay.pb.engine.CDemoPacket { data: .Some(out.data) })
+            push_full(mut j.output, tick, full)
+        },
+        kind => push_stored(mut j.output, kind, command.is_packed, tick, j.segment.commands.stored(command)),
+    }
+}
+
+/// end ends a range at the end of its demo, or where push said Stop.
+pub fn Joiner.end(j: Joiner) fails { Error } {
+    if !j.segment.is_open { fail .EmptyRange }
+}
+
+/// finish writes the end of the clip, and returns the header to write over its first bytes.
+pub fn Joiner.finish(mut j: Joiner) -> std.bytes.Bytes {
+    // The first demo knows the spawn groups and the match.
+    push_stored(mut j.output, s2replay.demo.DEM_STOP, false, j.last, [])
+    let groups_at = j.written + j.output.len()
+    if j.groups is .Some((is_packed, payload)) { push_stored(mut j.output, s2replay.demo.DEM_SPAWN_GROUPS, is_packed, j.last, payload[0..payload.len()]) }
+    let info_at = j.written + j.output.len()
+
+    // The length of a tick comes from the length of the first demo.
+    let ticks = j.info.playback_ticks ?? 0
+    let interval = if ticks > 0 { (j.info.playback_time ?? 0.0) / ticks.to_f32() } else { DEFAULT_INTERVAL }
+    let info = s2replay.pb.engine.CDemoFileInfo {
+        playback_time: .Some(j.last.to_f32() * interval), playback_ticks: .Some(j.last.to_i32()), playback_frames: .Some(j.frames.to_i32()),
+        game_info: j.info.game_info.clone(),
+    }
+    let payload = s2replay.pb.engine.CDemoFileInfo.encode(info)
+    push_stored(mut j.output, s2replay.demo.DEM_FILE_INFO, false, j.last, payload[0..payload.len()])
+
+    // Both offsets have 32 bits.
+    let header = std.bytes.Bytes.new()
+    header.push_str("PBDEMS2\0")
+    header.push_u32_le(low_bits(info_at.to_i64()))
+    header.push_u32_le(low_bits(groups_at.to_i64()))
+    header
+}

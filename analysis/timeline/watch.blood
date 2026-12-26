@@ -1,0 +1,216 @@
+namespace s2replay.analysis.timeline
+
+/// MELEE_CLASS is the ability that every hero hits with.
+priv const MELEE_CLASS: str = "CCitadel_Ability_HoldMelee"
+
+/// PARRY_CLASS is the ability that every hero parries with.
+priv const PARRY_CLASS: str = "CCitadel_Ability_MeleeParry"
+
+/// PARRY_SECONDS is how long after its start a parry can still succeed. The game gives it less than a second.
+priv const PARRY_SECONDS: f64 = 1.5
+
+/// STATE_FIELD is the field with the first states that modifiers put a hero into.
+priv const STATE_FIELD: str = "m_pModifierProp.m_bvEnabledStateMask.0000"
+
+/// STUNNED is the bit of a stun in the first states.
+priv const STUNNED: u32 = 1u32 << 20
+
+/// QUIET_PARTS holds parts of the names of abilities that every hero has for moving and hitting. They are not listed as casts.
+priv const QUIET_PARTS: [str; 8] = ["Jump", "Dash", "Slide", "Melee", "ClimbRope", "Mantle", "ZipLine", "Sprint"]
+
+/// Watch follows what the demo shows only as the state of entities: melee attacks, parries and stuns. The messages about melee hits go
+/// only to the attacker, so a demo lacks them.
+priv struct Watch {
+    /// tick is the tick of the last look.
+    priv tick: u32 = 0
+    /// due is the time of the look that is asked for.
+    priv due: Option<f64> = .None
+    /// pawns holds the heroes to look at.
+    priv pawns: Vec<Pawn> = []
+    /// known is the number of heroes that the look covers. A hero that appears in the tick waits for the next one.
+    priv known: u64 = 0
+    /// state_slot is the place of the states in the class of the heroes, once it is known.
+    priv state_slot: Option<(u32, s2replay.demo.entity.Slot)> = .None
+    /// fists holds the melee abilities to look at.
+    priv fists: Vec<Fist> = []
+    /// guards holds the parry abilities to look at.
+    priv guards: Vec<Guard> = []
+}
+
+/// Pawn is a hero.
+@derive(Copy, Eq, Show)
+priv struct Pawn {
+    /// entity is the index of the hero.
+    priv entity: u32
+    /// player is the number of the player.
+    priv player: u32
+    /// stun is the place of the message of the current stun.
+    priv stun: Option<u64> = .None
+}
+
+/// Fist is a melee ability. Each attack gives it a new time and kind.
+priv struct Fist {
+    /// entity is the index of the ability.
+    priv entity: u32
+    /// class is the number of its class.
+    priv class: u32
+    /// player is the number of the player.
+    priv player: u32
+    /// triggered is the server time of the last attack.
+    priv triggered: f32 = 0.0
+    /// time_slot is the place of the time.
+    priv time_slot: s2replay.demo.entity.Slot
+    /// kind_slot is the place of the kind.
+    priv kind_slot: Option<s2replay.demo.entity.Slot>
+}
+
+/// Guard is a parry ability. A parry that succeeds gives it an end behind its start.
+priv struct Guard {
+    /// entity is the index of the ability.
+    priv entity: u32
+    /// class is the number of its class.
+    priv class: u32
+    /// end_slot is the place of the end.
+    priv end_slot: s2replay.demo.entity.Slot
+    /// open is the place of the message of a parry that can still succeed.
+    priv open: Option<u64> = .None
+    /// started is the server time at which that parry began.
+    priv started: f32 = 0.0
+    /// closes is the time at which it can no longer succeed.
+    priv closes: f64 = 0.0
+}
+
+/// ask asks for a look at the end of the command when an event starts a new tick.
+priv fn ask(mut w: Watch, tick: u32, now: f64) {
+    if tick == w.tick { return }
+    w.tick = tick
+    w.due = .Some(now)
+    w.known = w.pawns.len()
+}
+
+/// forget drops everything that depends on the classes.
+priv fn forget(mut w: Watch) {
+    w.state_slot = .None
+    w.fists.clear()
+    w.guards.clear()
+}
+
+/// follow_pawn starts to look at a hero for stuns.
+priv fn follow_pawn(mut w: Watch, entity: u32, player: u32) {
+    for i in 0..w.pawns.len() {
+        if w.pawns[i].entity == entity {
+            w.pawns[i] = Pawn { entity, player }
+            return
+        }
+    }
+    w.pawns.push(Pawn { entity, player })
+}
+
+/// add_cast adds the use of an ability or item by the hero that owns it. The first use of a melee or parry ability also starts to follow
+/// that ability.
+priv fn add_cast(mut t: Timeline, world: s2replay.demo.World, now: f64, entity: u32, m: s2replay.pb.event.ReplayAbilityCast) {
+    // Nobody controls the other owners.
+    let player = if m.owner_entity < 0 { NOBODY } else { lookup(t.pawns, m.owner_entity.to_u32()) }
+    if player == NOBODY { return }
+    if m.class_name == MELEE_CLASS {
+        t.players[player.to_u64()].row.melee_ability_id = m.subclass_id
+        follow_fist(mut t.watch, world, entity, player)
+        if t.watch.due is .None { t.watch.due = .Some(now) }
+    } else if m.class_name == PARRY_CLASS {
+        t.out.parries.push(s2replay.pb.analysis.TimelineParry { seconds: now, player })
+        follow_guard(mut t.watch, mut t.out, world, entity, m.cooldown_start, now)
+    }
+    for part in QUIET_PARTS { if m.class_name.contains(part) { return } }
+
+    // The timers run on the clock of the server. Their distance is the cooldown.
+    let cooldown = (m.cooldown_end - m.cooldown_start).to_f64()
+    t.out.ability_casts.push(s2replay.pb.analysis.TimelineAbilityCast {
+        seconds: now, player, class_name: m.class_name.clone(), ability_id: m.subclass_id, cooldown_end: if cooldown > 0.0 { now + cooldown } else { 0.0 },
+    })
+}
+
+/// follow_fist starts to follow a melee ability.
+priv fn follow_fist(mut w: Watch, world: s2replay.demo.World, entity: u32, player: u32) {
+    // An index can pass to another ability.
+    let class = world.entities.at(entity).class
+    let time_slot = world.classes.slot(world.schema, class, "m_flAttackTriggeredTime")
+    let kind_slot = world.classes.slot(world.schema, class, "m_eCurrentAttackType")
+    for fist in w.fists { if fist.entity == entity { return } }
+    if time_slot is .Some(slot) { w.fists.push(Fist { entity, class, player, time_slot: slot, kind_slot }) }
+}
+
+/// follow_guard opens a parry. The one before it ends here, with what the ability shows now.
+priv fn follow_guard(
+    mut w: Watch, mut out: s2replay.pb.analysis.MatchTimeline, world: s2replay.demo.World, entity: u32, started: f32, now: f64,
+) {
+    // Find the ability, or start to follow it.
+    let class = world.entities.at(entity).class
+    let .Some(end_slot) = world.classes.slot(world.schema, class, "m_flParrySuccessEndTime") else { return }
+    let at: u64 = 0
+    while at < w.guards.len() && w.guards[at].entity != entity { at += 1 }
+    if at == w.guards.len() { w.guards.push(Guard { entity, class, end_slot }) }
+
+    // The new parry is the last one in the list.
+    settle(mut w.guards[at], mut out, world, now)
+    w.guards[at].open = .Some(out.parries.len() - 1)
+    w.guards[at].started = started
+    w.guards[at].closes = now + PARRY_SECONDS
+}
+
+/// settle closes a parry that succeeded or that ran out of time.
+priv fn settle(mut g: Guard, mut out: s2replay.pb.analysis.MatchTimeline, world: s2replay.demo.World, now: f64) {
+    // The ability can be gone.
+    let .Some(place) = g.open else { return }
+    if !world.entities.has(g.entity) || world.entities.at(g.entity).class != g.class { return }
+    let end = world.entities.at(g.entity).f32(g.end_slot) ?? 0.0
+    if end > g.started {
+        out.parries[place].parried = true
+        g.open = .None
+    } else if now > g.closes {
+        g.open = .None
+    }
+}
+
+/// look reads the entities, if an event asked for it.
+priv fn look(mut w: Watch, mut out: s2replay.pb.analysis.MatchTimeline, world: s2replay.demo.World) {
+    // One look serves the whole command.
+    let .Some(now) = w.due else { return }
+    w.due = .None
+    for fist in mut w.fists {
+        if !world.entities.has(fist.entity) || world.entities.at(fist.entity).class != fist.class { continue }
+        let e: view s2replay.demo.entity.Entity = world.entities.at(fist.entity)
+        let triggered = e.f32(fist.time_slot) ?? 0.0
+        if !(triggered > fist.triggered) { continue }
+        fist.triggered = triggered
+        let kind = if fist.kind_slot is .Some(slot) { e.i32(slot) ?? 0 } else { 0 }
+        out.melees.push(s2replay.pb.analysis.TimelineMelee {
+            seconds: now, player: fist.player, kind: s2replay.pb.analysis.TimelineMeleeKind.from_i32(kind),
+        })
+    }
+    for guard in mut w.guards { settle(mut guard, mut out, world, now) }
+
+    // A stun lasts from the first look that shows it to the first that does not.
+    for i in 0..std.num.min(w.known, w.pawns.len()) {
+        let .Some(is_stunned) = read_stun(mut w, world, w.pawns[i].entity) else { continue }
+        if w.pawns[i].stun is .Some(place) {
+            out.stuns[place].end_seconds = now
+            if !is_stunned { w.pawns[i].stun = .None }
+        } else if is_stunned {
+            w.pawns[i].stun = .Some(out.stuns.len())
+            out.stuns.push(s2replay.pb.analysis.TimelineStun { player: w.pawns[i].player, seconds: now, end_seconds: now })
+        }
+    }
+}
+
+/// read_stun says whether a hero is stunned, or nothing when no hero is at the index.
+priv fn read_stun(mut w: Watch, world: s2replay.demo.World, entity: u32) -> Option<bool> {
+    // All heroes share one class.
+    if !world.entities.has(entity) { return .None }
+    let e: view s2replay.demo.entity.Entity = world.entities.at(entity)
+    if w.state_slot is .None && world.classes.at(e.class).name == PAWN_CLASS {
+        if world.classes.slot(world.schema, e.class, STATE_FIELD) is .Some(slot) { w.state_slot = .Some((e.class, slot)) }
+    }
+    let (class, slot) = w.state_slot?
+    if e.class != class { return .None }
+    .Some((e.u32(slot) ?? 0) & STUNNED != 0)
+}

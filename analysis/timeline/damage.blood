@@ -1,0 +1,77 @@
+namespace s2replay.analysis.timeline
+
+/// TROOPER_TARGET is the game's number for a lane trooper as a target.
+priv const TROOPER_TARGET: u32 = 4
+
+/// NEUTRAL_TARGET is the game's number for a creature of a neutral camp as a target.
+priv const NEUTRAL_TARGET: u32 = 6
+
+/// Column names a column with damage.
+@derive(Copy, Eq, Show)
+priv enum Column {
+    /// Farm is damage to troopers and neutral camps.
+    Farm,
+    /// Objective is damage to Guardians, Walkers, Base Guardians, Shrines and the Patron.
+    Objective,
+    /// MidBoss is damage to the Mid-Boss.
+    MidBoss,
+    /// TrooperTaken is damage that troopers deal to the hero.
+    TrooperTaken,
+    /// Neutral is damage to neutral camps. It also counts as Farm.
+    Neutral,
+}
+
+/// column_of returns the column for a target. The numbers are the game's own, compared with the classes of the entities: 5 is a
+/// Guardian, 8 the Mid-Boss, 28 a Shrine, 29 a Walker, 30 a Base Guardian and 31 the Patron. Others, such as 25 for a soul, have no
+/// column.
+priv fn column_of(target: u32) -> Option<Column> {
+    match target {
+        TROOPER_TARGET | NEUTRAL_TARGET => .Some(.Farm),
+        5 | 28 | 29 | 30 | 31 => .Some(.Objective),
+        8 => .Some(.MidBoss),
+        _ => .None,
+    }
+}
+
+/// add_damage adds a hit between enemies, or damage to or from the map.
+priv fn add_damage(mut t: Timeline, now: f64, m: s2replay.pb.event.ReplayDamage) {
+    // The game reports the full health of the victim with each hit.
+    let attacker = if m.attacker < 0 { NOBODY } else { lookup(t.pawns, m.attacker.to_u32()) }
+    let victim = if m.victim < 0 { NOBODY } else { lookup(t.pawns, m.victim.to_u32()) }
+    if victim != NOBODY && m.victim_health_max > 0 { t.players[victim.to_u64()].damaged_max_health = m.victim_health_max.to_f32() }
+    let amount = m.health_lost.wrapping_add(m.damage_absorbed.to_i32())
+
+    // Only the troopers matter among the attackers that are not heroes.
+    if attacker == NOBODY {
+        if victim != NOBODY && m.attacker_class == TROOPER_TARGET { count(mut t.players[victim.to_u64()], .TrooperTaken, now, amount) }
+    } else if victim != NOBODY {
+        if t.players[attacker.to_u64()].row.team == t.players[victim.to_u64()].row.team { return }
+        t.out.hits.push(s2replay.pb.analysis.TimelineHit { seconds: now, attacker, victim, amount, ability_id: m.ability_id })
+    } else {
+        if column_of(m.victim_class) is .Some(column) { count(mut t.players[attacker.to_u64()], column, now, m.damage) }
+        if m.victim_class == NEUTRAL_TARGET { count(mut t.players[attacker.to_u64()], .Neutral, now, m.damage) }
+    }
+}
+
+/// count adds damage to a column at a time.
+priv fn count(mut p: Player, column: Column, now: f64, amount: i32) {
+    let at = (now / STEP_SECONDS).to_u64()
+    match column {
+        .Farm => add_at(mut p.row.farm_damage, at, amount),
+        .Objective => add_at(mut p.row.objective_damage, at, amount),
+        .MidBoss => add_at(mut p.row.mid_boss_damage, at, amount),
+        .TrooperTaken => add_at(mut p.row.trooper_damage_taken, at, amount),
+        .Neutral => add_at(mut p.row.neutral_damage, at, amount),
+    }
+}
+
+/// add_at adds an amount to one place of a column.
+priv fn add_at(mut values: Vec<i32>, at: u64, amount: i32) {
+    if at >= values.len() { values.append_copy(Vec.filled(at + 1 - values.len(), 0)) }
+    values[at] = values[at].wrapping_add(amount)
+}
+
+/// align cuts a column to a length, or fills it with zeros.
+priv fn align(mut values: Vec<i32>, len: u64) {
+    if values.len() > len { values.truncate(len) } else { values.append_copy(Vec.filled(len - values.len(), 0)) }
+}

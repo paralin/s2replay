@@ -1,0 +1,88 @@
+namespace s2replay.analysis.evidence
+
+/// TEAMFIGHT_VERSION is the version of the JSON form of a teamfight.
+pub const TEAMFIGHT_VERSION: i32 = 1
+
+/// TEAMFIGHT_PLAYERS is the number of players that a teamfight must have.
+pub const TEAMFIGHT_PLAYERS: u64 = 12
+
+/// Teamfight is the evidence of a range for all players of a match, with a verdict on who they are and which ends the demo shows.
+pub struct Teamfight {
+    /// evidence is the evidence of the range. Its ambiguous slots leave out the players that only picked a hero.
+    pub evidence: SegmentEvidence
+    /// picked holds the players whose hero was zero until they picked one.
+    pub picked: Vec<i32>
+    /// unnamed holds the players without a hero or a team.
+    pub unnamed: Vec<i32>
+    /// absent holds the players without a row from the start on.
+    pub absent: Vec<i32>
+    /// missing_start holds the players without a row at the start.
+    pub missing_start: Vec<i32>
+    /// missing_end holds the players without a row at the end.
+    pub missing_end: Vec<i32>
+}
+
+/// check_teamfight refuses a request that names players. Pass a request that it accepts to Segment.new.
+pub fn check_teamfight(request: Request) fails { Error } {
+    if !request.slots.is_empty() { fail .AllPlayersOnly }
+}
+
+/// new reads the evidence of a range as a teamfight.
+pub fn Teamfight.new(move segment: SegmentEvidence) -> Teamfight fails { Error } {
+    // Two different rows of one player leave nothing to rely on.
+    check_teamfight(segment.request)?
+    if segment.quality.ambiguous != 0 { fail .AmbiguousRows }
+    if segment.participants.len() != TEAMFIGHT_PLAYERS { fail .PlayerCount(segment.participants.len()) }
+
+    // A pick is no conflict. Any other change of the hero or the team is.
+    let t = Teamfight { evidence: segment, picked: [], unnamed: [], absent: [], missing_start: [], missing_end: [] }
+    for p in t.evidence.participants {
+        if p.is_picked() { t.picked.push(p.slot) }
+        if (p.hero_id ?? 0) == 0 || p.team is .None { t.unnamed.push(p.slot) }
+    }
+    t.evidence.quality.ambiguous_slots.retain { slot => !t.picked.contains(slot) }
+    if !t.evidence.quality.ambiguous_slots.is_empty() {
+        t.evidence.eligibility = .Ineligible
+        t.evidence.reasons.push("ambiguous participant identity")
+    }
+
+    // The ends say whether the range is one that the demo shows.
+    let (start, end) = (t.evidence.request.start, t.evidence.request.end)
+    for p in t.evidence.participants {
+        if !t.evidence.rows.any({ r => r.slot == p.slot && r.tick >= start }) { t.absent.push(p.slot) }
+        if !t.evidence.rows.any({ r => r.slot == p.slot && r.tick == start }) { t.missing_start.push(p.slot) }
+        if !t.evidence.rows.any({ r => r.slot == p.slot && r.tick == end }) { t.missing_end.push(p.slot) }
+    }
+    t
+}
+
+/// identity returns the name of the verdict on the players and its reason.
+pub fn Teamfight.identity(t: Teamfight) -> (str, str) {
+    let conflicts: view Vec<i32> = t.evidence.quality.ambiguous_slots
+    if !conflicts.is_empty() { return ("ambiguous", "hero or team identity conflicts for participant slots ${slot_list(conflicts)}") }
+    if !t.unnamed.is_empty() { return ("incomplete", "hero or team identity is missing for participant slots ${slot_list(t.unnamed)}") }
+    ("resolved", "")
+}
+
+/// slot_list returns slots as a list in brackets.
+priv fn slot_list(slots: Vec<i32>) -> str {
+    let out = "["
+    for i in 0..slots.len() { out.push(if i == 0 { "${slots[i]}" } else { ",${slots[i]}" }) }
+    out.push("]")
+    out
+}
+
+/// boundary returns the name of the verdict on the ends and its reason.
+pub fn Teamfight.boundary(t: Teamfight) -> (str, str) {
+    // An end without any row is no tick of the match.
+    let (start, end) = (t.missing_start.len(), t.missing_end.len())
+    if start == TEAMFIGHT_PLAYERS && end == TEAMFIGHT_PLAYERS { return ("invalid_timestamp", "start and end ticks have no recorded rows") }
+    if start == TEAMFIGHT_PLAYERS { return ("invalid_timestamp", "start tick has no recorded rows") }
+    if end == TEAMFIGHT_PLAYERS { return ("invalid_timestamp", "end tick has no recorded rows") }
+
+    // The other ends lack some players at most.
+    if start > 0 && end > 0 { return ("incomplete", "start and end ticks do not cover every census participant") }
+    if start > 0 { return ("incomplete", "start tick does not cover every census participant") }
+    if end > 0 { return ("incomplete", "end tick does not cover every census participant") }
+    ("valid", "")
+}
