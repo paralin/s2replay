@@ -27,7 +27,7 @@ pub struct Timeline {
     priv track_samples: u64 = 0
     /// objects holds the objects that exist.
     priv objects: Vec<Tracked> = []
-    /// rules is the index of the game rules, once a scan has found them.
+    /// rules is the index at which the last scan found the game rules.
     priv rules: Option<u32> = .None
     /// watch follows melee attacks, parries and stuns.
     priv watch: Watch = Watch {}

@@ -38,7 +38,8 @@ pub fn Entities.len(e: Entities) -> u64 {
     e.items.len()
 }
 
-/// at returns the entity at an index, which must be below len. It can be absent.
+/// at returns the entity at an index, which must be below len. It can be absent. The game can also put another entity there without
+/// deleting the old one, so a caller that means one entity keeps its handle and asks index_of before each read.
 pub fn Entities.at(e: Entities, index: u32) -> view Entity {
     e.items[index.to_u64()]
 }

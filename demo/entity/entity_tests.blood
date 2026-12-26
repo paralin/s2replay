@@ -218,6 +218,25 @@ test "an index can be used again by another entity" {
     assert f.entities.at(3).u32(slot_of(f, "m_nCount")).is_none()
 }
 
+test "an entity that replaces another without a delete is the only one that its index names" {
+    let f = new_fixture()?
+    let first = EntityWriter {}
+    add_create(mut first, 5, 1, 20)
+    add_paths(mut first.data, [COUNT])
+    first.data.uvarint32(6)
+    assert apply(mut f, message_of(first, false), 1)? == "5 Change.Created;"
+
+    let second = EntityWriter {}
+    add_create(mut second, 5, 1, 21)
+    add_paths(mut second.data, [COUNT])
+    second.data.uvarint32(7)
+    assert apply(mut f, message_of(second, false), 2)? == "5 Change.Created;"
+    assert f.entities.index_of(5 | (20 << 14)).is_none()
+    assert f.entities.index_of(5 | (21 << 14)) == .Some(5)
+    assert f.entities.at(5).phase == .Active
+    assert f.entities.at(5).u32(slot_of(f, "m_nCount")) == .Some(7)
+}
+
 test "an index that goes to an unwanted class loses its values" {
     let f = new_fixture()?
     let e = EntityWriter {}

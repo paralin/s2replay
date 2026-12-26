@@ -98,8 +98,8 @@ impl s2replay.demo.Consumer for Moments {
 
     /// on_entity notes what the end of the command must look at.
     fn on_entity(mut m: Moments, world: s2replay.demo.World, index: u32, change: s2replay.demo.entity.Change) {
-        // An index can pass to another entity.
-        if change is .Deleted { let _ = m.caught.remove(index) }
+        // An index can pass to another entity, and the game does not always delete the old one first.
+        if change is .Created | .Deleted { let _ = m.caught.remove(index) }
         if change is .Left | .Deleted { return }
         let class = world.entities.at(index).class
         if !world.classes.at(class).is_wanted { return }

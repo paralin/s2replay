@@ -58,14 +58,14 @@ priv fn sample_objects(mut t: Timeline, world: s2replay.demo.World, fields: s2re
     t.objects = kept
 }
 
-/// find_objects starts to follow objects that appeared since the last search, and finds the game rules.
+/// find_objects starts to follow objects that appeared since the last search, and finds the game rules, which the game can replace.
 priv fn find_objects(mut t: Timeline, world: s2replay.demo.World, fields: s2replay.events.Fields, sample: u32) {
     for index in 0..world.entities.len().to_u32() {
         // Most entities are something else.
         let e: view s2replay.demo.entity.Entity = world.entities.at(index)
         if !(e.phase is .Active) || !world.classes.at(e.class).is_wanted { continue }
         let name: view str = world.classes.at(e.class).name
-        if t.rules is .None && name == s2replay.events.RULES_CLASS { t.rules = .Some(index) }
+        if name == s2replay.events.RULES_CLASS { t.rules = .Some(index) }
         let .Some(kind) = kind_of(name) else { continue }
         let is_known = false
         for object in t.objects { if object.entity == index { is_known = true } }

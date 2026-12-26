@@ -1,0 +1,48 @@
+namespace demomoments
+
+/// put creates or updates the parry ability at index 5 with the end of its last catch, and shows it to the moments.
+priv fn put(
+    mut m: Moments, mut world: s2replay.demo.World, serial: Option<u32>, until: f32,
+) fails { s2replay.demo.entity.Error, s2replay.wire.Error, proto.Error } {
+    // Only a new entity has a class and a serial number.
+    let w = s2replay.wire.Writer.new()
+    w.ubitvar(5)
+    w.bits(if serial is .Some(_) { 2 } else { 0 }, 2)
+    if serial is .Some(number) {
+        w.bits(1, 1)
+        w.bits(number, 17)
+        w.uvarint32(0)
+    }
+
+    // The path of the first field and the end of the paths come before the value.
+    w.bits(0, 1)
+    w.bits(1, 2)
+    w.bits(until.to_bits(), 32)
+    let message = s2replay.protocol.CSVCMsg_PacketEntities { updated_entries: .Some(1), entity_data: .Some(w.finish()) }
+    let bytes = s2replay.protocol.CSVCMsg_PacketEntities.encode(message)
+    let frame = s2replay.demo.entity.Frame.open(bytes[0..bytes.len()])?
+    while world.entities.next(mut world.classes, world.schema, mut frame, bytes[0..bytes.len()], 1)? is .Some((at, change)) {
+        s2replay.demo.Consumer.on_entity(mut m, world, at, change)
+    }
+}
+
+test "a parry ability that replaces another brings no catch" {
+    // The ability has one field.
+    let field = s2replay.protocol.ProtoFlattenedSerializerField_t { var_type_sym: .Some(0), var_name_sym: .Some(1) }
+    let parry = s2replay.protocol.ProtoFlattenedSerializer_t { serializer_name_sym: .Some(2), fields_index: [0] }
+    let tables = s2replay.protocol.CSVCMsg_FlattenedSerializer { serializers: [parry], fields: [field] }
+    for text in ["GameTime_t", CAUGHT_FIELD, "CCitadel_Ability_MeleeParry"] { tables.symbols.push(text.clone()) }
+    let world = s2replay.demo.World.new()
+    world.schema.add(tables)?
+    world.classes.name_class(1, "CCitadel_Ability_MeleeParry", true)?
+    world.classes.set_limit(1)
+    world.classes.bind(world.schema)
+
+    // The game creates the second ability without deleting the first. Its later end is no catch until it moves.
+    let m = moments_of("match.dem")
+    put(mut m, mut world, .Some(20), 10.0)?
+    put(mut m, mut world, .Some(21), 15.0)?
+    assert m.catches.is_empty()
+    put(mut m, mut world, .None, 18.0)?
+    assert m.catches == [5u32]
+}
