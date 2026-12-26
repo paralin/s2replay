@@ -153,6 +153,7 @@ test "a class has the first role that its name fits" {
     assert role_of("CItemXP") == .Ability
     assert role_of("CNPC_Trooper") == .Trooper
     assert role_of("CNPC_TrooperNeutral") == .Other
+    assert role_of(RULES_CLASS) == .Rules
     assert role_of("CProjectile_Bomb") == .Projectile
     assert role_of("CCitadelPlayerPawn") == .Hero
 }

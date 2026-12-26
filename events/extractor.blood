@@ -15,6 +15,8 @@ pub struct Extractor<S> {
     priv roster: Roster = Roster {}
     /// marks remembers what samples and abilities reported last.
     priv marks: Marks = Marks {}
+    /// rules is the index at which the game rules were seen last. The game can replace them, at the same index or at another.
+    priv rules: Option<u32> = .None
 }
 
 /// new returns an extractor of some kinds of events.
@@ -46,6 +48,7 @@ pub fn mask_for(kinds: Kinds) -> s2replay.demo.ConsumerMask {
         mask.class_prefixes.push("CItem")
         for part in ["Ability", "Item", "Upgrade"] { mask.class_parts.push(part.clone()) }
     }
+    if kinds.has(.AbilityCast) { mask.classes.push(RULES_CLASS.clone()) }
     if kinds.has(.JumpState) { mask.classes.push("CCitadel_Ability_Jump") }
     if kinds.has(.TrooperSample) { mask.classes.push("CNPC_Trooper") }
     if kinds.has(.ProjectileSample) {
@@ -82,13 +85,14 @@ impl<S: Sink> s2replay.demo.Consumer for Extractor<S> {
             .Jump | .Ability => {
                 if known.role is .Jump && c.kinds.has(.JumpState) { deliver(mut c, world, watch_jump(world, c.roster, mut c.marks, known, index)) }
                 if c.kinds.has(.AbilityCharges) { deliver(mut c, world, watch_charges(world, c.roster, mut c.marks, known, index)) }
-                if c.kinds.has(.AbilityCast) { deliver(mut c, world, watch_cast(world, c.roster, mut c.marks, known, index)) }
+                if c.kinds.has(.AbilityCast) { deliver(mut c, world, watch_cast(world, c.roster, mut c.marks, known, index, c.rules)) }
             },
             .Trooper => if c.kinds.has(.TrooperSample) { deliver(mut c, world, sample_mover(world, mut c.marks, known, index, TROOPER_TICKS, .TrooperSample)) },
             .Projectile => {
                 if c.kinds.has(.ProjectileSample) { deliver(mut c, world, sample_mover(world, mut c.marks, known, index, PROJECTILE_TICKS, .ProjectileSample)) }
             },
             .Hero => if c.kinds.has(.EntitySample) { deliver(mut c, world, sample_hero(world, c.roster, known, index)) },
+            .Rules => c.rules = .Some(index),
             .Other => {},
         }
     }

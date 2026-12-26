@@ -1,0 +1,104 @@
+namespace s2replay.events
+
+/// RULES is the number of the class of the game rules.
+priv const RULES: u32 = 1
+
+/// HOOK is the number of the class of an ability.
+priv const HOOK: u32 = 2
+
+/// SECOND is the number of ticks in a second.
+priv const SECOND: u32 = 64
+
+/// new_world returns a world with the two classes, each with the one field that casts read. The server has given its interval.
+priv fn new_world() -> s2replay.demo.World fails { s2replay.demo.entity.Error } {
+    // The names of the types, fields and classes are symbols.
+    let paused = s2replay.protocol.ProtoFlattenedSerializerField_t { var_type_sym: .Some(0), var_name_sym: .Some(1), send_node_sym: .Some(2) }
+    let start = s2replay.protocol.ProtoFlattenedSerializerField_t { var_type_sym: .Some(3), var_name_sym: .Some(4) }
+    let rules = s2replay.protocol.ProtoFlattenedSerializer_t { serializer_name_sym: .Some(5), fields_index: [0] }
+    let hook = s2replay.protocol.ProtoFlattenedSerializer_t { serializer_name_sym: .Some(6), fields_index: [1] }
+    let tables = s2replay.protocol.CSVCMsg_FlattenedSerializer { serializers: [rules, hook], fields: [paused, start] }
+    for text in ["uint32", "m_nTotalPausedTicks", "m_pGameRules", "GameTime_t", "m_flCooldownStart", RULES_CLASS, "CCitadel_Ability_Hook"] {
+        tables.symbols.push(text.clone())
+    }
+
+    // Three classes need two bits.
+    let world = s2replay.demo.World.new()
+    world.schema.add(tables)?
+    world.classes.name_class(RULES.to_i32(), RULES_CLASS, true)?
+    world.classes.name_class(HOOK.to_i32(), "CCitadel_Ability_Hook", true)?
+    world.classes.set_limit(3)
+    world.classes.bind(world.schema)
+    world.clock.is_exact = true
+    world
+}
+
+/// put creates an entity at an index with its one value, and shows it to the extractor. An index that is in use gets a new entity.
+priv fn put(
+    mut x: Extractor<Tape>, mut world: s2replay.demo.World, index: u32, class: u32, serial: u32, value: u32,
+) fails { s2replay.demo.entity.Error, s2replay.wire.Error, proto.Error } {
+    // The entry has the class, the serial number, a number that nothing reads and the path of the first field.
+    let w = s2replay.wire.Writer.new()
+    w.ubitvar(index)
+    w.bits(2, 2)
+    w.bits(class, 2)
+    w.bits(serial, 17)
+    w.uvarint32(0)
+    w.bits(0, 1)
+    w.bits(1, 2)
+
+    // The paused ticks are a varint, and the start of a cooldown is a float.
+    if class == RULES { w.uvarint32(value) } else { w.bits(value, 32) }
+    let message = s2replay.protocol.CSVCMsg_PacketEntities { updated_entries: .Some(1), entity_data: .Some(w.finish()) }
+    let bytes = s2replay.protocol.CSVCMsg_PacketEntities.encode(message)
+    let frame = s2replay.demo.entity.Frame.open(bytes[0..bytes.len()])?
+    while world.entities.next(mut world.classes, world.schema, mut frame, bytes[0..bytes.len()], 1)? is .Some((at, change)) {
+        x.on_entity(world, at, change)
+    }
+}
+
+/// casts returns the number of casts after the server reports a start of the hook's cooldown at a time of its own clock.
+priv fn casts(
+    mut x: Extractor<Tape>, mut world: s2replay.demo.World, server_seconds: u32, start: f32,
+) -> u64 fails { s2replay.demo.entity.Error, s2replay.wire.Error, proto.Error } {
+    let tick = server_seconds * SECOND
+    world.clock.server = .Some(s2replay.demo.ServerTick { tick, seen_at: tick })
+    put(mut x, mut world, 20, HOOK, 4, start.to_bits())?
+    std.text.split(x.sink.text, "ability_cast@").len() - 1
+}
+
+test "a cooldown whose start moves is no cast" {
+    // The match has been paused for 20 seconds, so the server's ticks run ahead of the cooldowns.
+    let world = new_world()?
+    let x = Extractor.new(Kinds.of([.AbilityCast]), Tape {})
+    put(mut x, mut world, 1, RULES, 1, 20 * SECOND)?
+
+    // Use the ability at 30 seconds, shorten its cooldown at 35, and use it again at 50.
+    assert casts(mut x, mut world, 50, 30.0)? == 1
+    assert casts(mut x, mut world, 55, 26.0)? == 1
+    assert casts(mut x, mut world, 70, 50.0)? == 2
+}
+
+test "a cast needs the start to be now" {
+    let world = new_world()?
+    let x = Extractor.new(Kinds.of([.AbilityCast]), Tape {})
+    assert casts(mut x, mut world, 30, 29.0)? == 0
+    assert casts(mut x, mut world, 31, 30.95)? == 1
+    assert casts(mut x, mut world, 40, 39.8)? == 1
+}
+
+test "a cast follows the game rules when the game replaces them" {
+    // The second rules take the index of the first, and the third have another.
+    let world = new_world()?
+    let x = Extractor.new(Kinds.of([.AbilityCast]), Tape {})
+    put(mut x, mut world, 1, RULES, 1, 0)?
+    assert casts(mut x, mut world, 10, 10.0)? == 1
+    put(mut x, mut world, 1, RULES, 2, 5 * SECOND)?
+    assert casts(mut x, mut world, 20, 15.0)? == 2
+    put(mut x, mut world, 3, RULES, 3, 8 * SECOND)?
+    assert casts(mut x, mut world, 30, 22.0)? == 3
+}
+
+test "casts ask for the game rules" {
+    assert mask_for(Kinds.of([.AbilityCast])).wants_class(RULES_CLASS)
+    assert !mask_for(Kinds.of([.Damage])).wants_class(RULES_CLASS)
+}

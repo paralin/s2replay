@@ -142,18 +142,18 @@ priv fn watch_charges(world: s2replay.demo.World, r: Roster, mut marks: Marks, c
     .Some(Event { tick, seconds, entity: index.to_i32(), player_slot, body: .AbilityCharges(body) })
 }
 
-/// watch_cast reports an ability whose cooldown starts, which is when its hero uses it.
-priv fn watch_cast(world: s2replay.demo.World, r: Roster, mut marks: Marks, c: ClassFields, index: u32) -> Option<Event> {
+/// watch_cast reports an ability whose cooldown starts, which is when its hero uses it. The game also moves the start of a running
+/// cooldown when an effect shortens it, so a start that is not now is no use. The rules are the index of the game rules.
+priv fn watch_cast(world: s2replay.demo.World, r: Roster, mut marks: Marks, c: ClassFields, index: u32, rules: Option<u32>) -> Option<Event> {
     // The same start twice is one use.
     let e: view s2replay.demo.entity.Entity = world.entities.at(index)
     let start = read_f32(e, c.cooldown_start).value
     if !(start > 0.0) { return .None }
-    let before = last(marks.casts, index, e.serial)
-    if before is .Some(old) { if old == start.to_bits() { return .None } }
+    if last(marks.casts, index, e.serial) is .Some(old) { if old == start.to_bits() { return .None } }
     note(mut marks.casts, index, e.serial, start.to_bits())
 
-    // An ability that comes into view can bring the start of a use long ago.
-    if before is .None && !is_recent(world.clock, start) { return .None }
+    // An ability that comes into view can also bring the start of a use long ago.
+    if !is_now(world, rules, start) { return .None }
     let (tick, seconds) = (world.clock.tick, world.clock.seconds())
     let (owner, player_slot) = owner_of(r, world, e, c)
     let (place, subclass) = (read_u32(e, c.ability_slot), read_u32(e, c.subclass_id))
@@ -165,11 +165,15 @@ priv fn watch_cast(world: s2replay.demo.World, r: Roster, mut marks: Marks, c: C
     .Some(Event { tick, seconds, entity: index.to_i32(), player_slot, body: .AbilityCast(body) })
 }
 
-/// RECENT_SECONDS is how far a cooldown may start from now to belong to a use that the demo shows.
-priv const RECENT_SECONDS: f64 = 2.0
+/// CAST_TOLERANCE_SECONDS is how far the start of a cooldown may be from now and still be a use. An update follows its use within a
+/// few ticks, and shortening a running cooldown moves its start by more.
+priv const CAST_TOLERANCE_SECONDS: f64 = 0.1
 
-/// is_recent says whether a server time is about now. It holds while the server has not told its tick.
-priv fn is_recent(clock: s2replay.demo.Clock, seconds: f32) -> bool {
-    let .Some(server) = clock.server else { return true }
-    !clock.is_exact || (server.tick.to_f64() * clock.interval - seconds.to_f64()).abs() <= RECENT_SECONDS
+/// is_now says whether the start of a cooldown is the current simulation time, which stops in a pause while the server's ticks go on.
+/// It holds while the server has not told its tick.
+priv fn is_now(world: s2replay.demo.World, rules: Option<u32>, start: f32) -> bool {
+    let .Some(server) = world.clock.server else { return true }
+    if !world.clock.is_exact { return true }
+    let ticks = server.tick.to_f64() - paused_ticks(world, rules).to_f64()
+    (ticks * world.clock.interval - start.to_f64()).abs() <= CAST_TOLERANCE_SECONDS
 }

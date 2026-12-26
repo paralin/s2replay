@@ -24,3 +24,17 @@ pub fn match_seconds(world: s2replay.demo.World, rules: u32) -> Option<f64> {
     if paused_ticks > tick { return .None }
     .Some((tick - paused_ticks).to_f64() * world.clock.interval - start.to_f64())
 }
+
+/// paused_ticks returns how many of the server's ticks the match has spent paused, or zero before the game rules exist. The rules
+/// are the index at which they were seen last.
+priv fn paused_ticks(world: s2replay.demo.World, rules: Option<u32>) -> u32 {
+    // Another entity can have taken the index.
+    let .Some(index) = rules else { return 0 }
+    if !world.entities.has(index) { return 0 }
+    let e: view s2replay.demo.entity.Entity = world.entities.at(index)
+    if !(e.phase is .Active) || world.classes.at(e.class).name != RULES_CLASS { return 0 }
+
+    // A class without the field has no pauses to report.
+    let .Some(slot) = world.classes.slot(world.schema, e.class, "m_pGameRules.m_nTotalPausedTicks") else { return 0 }
+    e.u32(slot) ?? 0
+}

@@ -17,6 +17,8 @@ pub enum Role {
     Projectile,
     /// Hero is a hero's pawn, or another class with Hero in its name.
     Hero,
+    /// Rules is the game rules, which count the pauses of the match.
+    Rules,
 }
 
 /// role_of returns the role of a class. The order matters, because the name of an ability can also name a projectile or a hero.
@@ -26,6 +28,7 @@ pub fn role_of(name: str) -> Role {
     if name == "CCitadel_Ability_Jump" { return .Jump }
     if name.contains("Ability") || name.starts_with("CItem") || name.contains("Item") || name.contains("Upgrade") { return .Ability }
     if name == "CNPC_Trooper" { return .Trooper }
+    if name == RULES_CLASS { return .Rules }
     if name == "CCitadelProjectile" || name == "CCitadelTrackedProjectile" || name.starts_with("CProjectile_") { return .Projectile }
     if name.contains("CitadelPlayerPawn") || name.contains("Hero") { .Hero } else { .Other }
 }
