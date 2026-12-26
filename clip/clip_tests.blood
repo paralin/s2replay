@@ -40,14 +40,14 @@ test "an entity keeps its serial number over a join" {
 }
 
 /// baselines returns a snapshot of the class baselines, each with one byte.
-priv fn baselines(items: [(str, u8)]) -> s2replay.pb.engine.CDemoStringTables {
-    let table = s2replay.pb.engine.CDemoStringTables_table_t { table_name: .Some(BASELINE_TABLE) }
-    for i in 0..items.len() { table.items.push(s2replay.pb.engine.CDemoStringTables_items_t { str: .Some(items[i].0.clone()), data: .Some([items[i].1]) }) }
-    s2replay.pb.engine.CDemoStringTables { tables: [table] }
+priv fn baselines(items: [(str, u8)]) -> s2replay.protocol.CDemoStringTables {
+    let table = s2replay.protocol.CDemoStringTables_table_t { table_name: .Some(BASELINE_TABLE) }
+    for i in 0..items.len() { table.items.push(s2replay.protocol.CDemoStringTables_items_t { str: .Some(items[i].0.clone()), data: .Some([items[i].1]) }) }
+    s2replay.protocol.CDemoStringTables { tables: [table] }
 }
 
 /// items_text returns the keys and values of a snapshot.
-priv fn items_text(snapshot: s2replay.pb.engine.CDemoStringTables) -> str {
+priv fn items_text(snapshot: s2replay.protocol.CDemoStringTables) -> str {
     let out = ""
     for item in snapshot.tables[0].items { out.push("${item.str ?? ""}=${item.data ?? []} ") }
     out
@@ -96,9 +96,9 @@ test "an update of the baselines names the places of the clip" {
 test "a clock without entities is no frame" {
     // The entity message has an older tick than the clock.
     let w = s2replay.wire.Writer.new()
-    let entities = s2replay.pb.engine.CSVCMsg_PacketEntities.encode(s2replay.pb.engine.CSVCMsg_PacketEntities { delta_from: .Some(36), server_tick: .Some(39) })
+    let entities = s2replay.protocol.CSVCMsg_PacketEntities.encode(s2replay.protocol.CSVCMsg_PacketEntities { delta_from: .Some(36), server_tick: .Some(39) })
     put_message(mut w, s2replay.demo.SVC_PACKET_ENTITIES, entities[0..entities.len()])?
-    let clock = s2replay.pb.engine.CNETMsg_Tick.encode(s2replay.pb.engine.CNETMsg_Tick { tick: .Some(42) })
+    let clock = s2replay.protocol.CNETMsg_Tick.encode(s2replay.protocol.CNETMsg_Tick { tick: .Some(42) })
     put_message(mut w, s2replay.demo.NET_TICK, clock[0..clock.len()])?
     let data = w.finish()
     let still = Carry { is_on: false, rewriter: s2replay.demo.entity.Rewriter.new() }

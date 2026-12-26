@@ -66,7 +66,7 @@ priv fn lanes(c: Codec) -> u32 {
 }
 
 /// codec_of returns the codec of a type name with the settings of its field.
-priv fn codec_of(mut encodings: Vec<s2replay.wire.Quantized>, base: str, encoder: str, field: s2replay.pb.engine.ProtoFlattenedSerializerField_t) -> Codec {
+priv fn codec_of(mut encodings: Vec<s2replay.wire.Quantized>, base: str, encoder: str, field: s2replay.protocol.ProtoFlattenedSerializerField_t) -> Codec {
     // One encoder overrides the type.
     let is_signed = base is "int8" | "int16" | "int32" | "int64"
     if encoder == "fixed8" { return if is_signed { .SignedByte } else { .Byte } }
@@ -92,7 +92,7 @@ priv fn codec_of(mut encodings: Vec<s2replay.wire.Quantized>, base: str, encoder
 }
 
 /// float_codec returns the codec of a float, or of one part of a vector.
-priv fn float_codec(mut encodings: Vec<s2replay.wire.Quantized>, encoder: str, field: s2replay.pb.engine.ProtoFlattenedSerializerField_t) -> FloatCodec {
+priv fn float_codec(mut encodings: Vec<s2replay.wire.Quantized>, encoder: str, field: s2replay.protocol.ProtoFlattenedSerializerField_t) -> FloatCodec {
     match encoder {
         "coord" => .Coord,
         "simtime" => .SimTime,
@@ -102,7 +102,7 @@ priv fn float_codec(mut encodings: Vec<s2replay.wire.Quantized>, encoder: str, f
 }
 
 /// quantized_codec returns the codec of a float with a width. A width of zero, or of 32 and more, means a plain float.
-priv fn quantized_codec(mut encodings: Vec<s2replay.wire.Quantized>, field: s2replay.pb.engine.ProtoFlattenedSerializerField_t) -> FloatCodec {
+priv fn quantized_codec(mut encodings: Vec<s2replay.wire.Quantized>, field: s2replay.protocol.ProtoFlattenedSerializerField_t) -> FloatCodec {
     // Fields share nothing, so each one gets an encoding of its own.
     let bits = field.bit_count ?? 0
     if bits <= 0 || bits >= 32 { return .Plain }
@@ -112,7 +112,7 @@ priv fn quantized_codec(mut encodings: Vec<s2replay.wire.Quantized>, field: s2re
 }
 
 /// angle_codec returns the codec of three angles.
-priv fn angle_codec(encoder: str, field: s2replay.pb.engine.ProtoFlattenedSerializerField_t) -> Codec {
+priv fn angle_codec(encoder: str, field: s2replay.protocol.ProtoFlattenedSerializerField_t) -> Codec {
     let bits = std.num.max(field.bit_count ?? 0, 0).to_u32()
     match encoder {
         "qangle_pitch_yaw" => .PitchYaw(bits),

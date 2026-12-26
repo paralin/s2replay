@@ -9,13 +9,13 @@ pub const SCHEMA_VERSION: u32 = 3
 /// Take the records behind each piece of the demo, call finish at its end, and take the rest.
 pub struct Analyzer {
     /// records holds the records that are ready, in the order in which they closed. The caller empties it.
-    pub records: Vec<s2replay.pb.analysis.AnalysisRecord>
+    pub records: Vec<s2replay.analysis.AnalysisRecord>
     /// summary counts the events.
-    priv summary: s2replay.pb.analysis.AnalysisSummary = s2replay.pb.analysis.AnalysisSummary {}
+    priv summary: s2replay.analysis.AnalysisSummary = s2replay.analysis.AnalysisSummary {}
     /// inventories holds the open interval of each player with items.
-    priv inventories: Vec<s2replay.pb.analysis.AnalysisInventory> = []
+    priv inventories: Vec<s2replay.analysis.AnalysisInventory> = []
     /// modifiers holds the open interval of each index in the table of modifiers.
-    priv modifiers: Vec<Option<s2replay.pb.analysis.AnalysisModifier>> = []
+    priv modifiers: Vec<Option<s2replay.analysis.AnalysisModifier>> = []
     /// grouper collects combat windows. Without windows it takes no kind of event.
     priv grouper: Grouper
     /// last is the time of the last event.
@@ -33,13 +33,13 @@ priv struct Moment {
 
 /// new returns an analyzer whose header is ready. Windows asks for combat windows.
 pub fn Analyzer.new(windows: Option<WindowOptions>) -> Analyzer {
-    let header = record(.Header(s2replay.pb.analysis.AnalysisHeader { schema_version: SCHEMA_VERSION }))
+    let header = record(.Header(s2replay.analysis.AnalysisHeader { schema_version: SCHEMA_VERSION }))
     Analyzer { records: [header], grouper: Grouper { options: windows ?? WindowOptions { max_gap: 0.0, kinds: s2replay.events.Kinds.none() } } }
 }
 
 /// record wraps a part in a record.
-priv fn record(move part: s2replay.pb.analysis.AnalysisRecord_Record) -> s2replay.pb.analysis.AnalysisRecord {
-    s2replay.pb.analysis.AnalysisRecord { record: .Some(part) }
+priv fn record(move part: s2replay.analysis.AnalysisRecord_Record) -> s2replay.analysis.AnalysisRecord {
+    s2replay.analysis.AnalysisRecord { record: .Some(part) }
 }
 
 impl s2replay.events.Sink for Analyzer {

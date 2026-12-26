@@ -3,7 +3,7 @@ namespace s2replay.clip
 /// packet_with returns the stream of a packet with a server tick and an empty effect.
 priv fn packet_with(tick: u32) -> Vec<u8> fails { s2replay.wire.Error } {
     let w = s2replay.wire.Writer.new()
-    let clock = s2replay.pb.engine.CNETMsg_Tick.encode(s2replay.pb.engine.CNETMsg_Tick { tick: .Some(tick) })
+    let clock = s2replay.protocol.CNETMsg_Tick.encode(s2replay.protocol.CNETMsg_Tick { tick: .Some(tick) })
     put_message(mut w, s2replay.demo.NET_TICK, clock[0..clock.len()])?
     put_message(mut w, 300, [1, 2])?
     w.finish()
@@ -14,13 +14,13 @@ priv fn demo_with(send_tables: [u8]) -> std.bytes.Bytes fails { s2replay.wire.Er
     // The signon ends with a command of its own.
     let out = std.bytes.Bytes.new()
     push_magic(mut out)
-    let header = s2replay.pb.engine.CDemoFileHeader.encode(s2replay.pb.engine.CDemoFileHeader { demo_file_stamp: .Some("x"), server_start_tick: .Some(100) })
+    let header = s2replay.protocol.CDemoFileHeader.encode(s2replay.protocol.CDemoFileHeader { demo_file_stamp: .Some("x"), server_start_tick: .Some(100) })
     push_stored(mut out, s2replay.demo.DEM_FILE_HEADER, false, s2replay.demo.PRE_GAME_TICK, header[0..header.len()])
     push_stored(mut out, s2replay.demo.DEM_SEND_TABLES, false, s2replay.demo.PRE_GAME_TICK, send_tables)
     push_stored(mut out, s2replay.demo.DEM_SYNC_TICK, false, s2replay.demo.PRE_GAME_TICK, [])
 
     // The server counts from 101 at tick zero.
-    let full = s2replay.pb.engine.CDemoFullPacket { packet: .Some(s2replay.pb.engine.CDemoPacket { data: .Some(packet_with(101)?) }) }
+    let full = s2replay.protocol.CDemoFullPacket { packet: .Some(s2replay.protocol.CDemoPacket { data: .Some(packet_with(101)?) }) }
     push_full(mut out, 0, full)
     for tick in 1u32..6 { push_packet(mut out, tick, packet_with(101 + tick)?) }
     push_stored(mut out, s2replay.demo.DEM_STOP, false, 5, [])
@@ -36,9 +36,9 @@ priv fn outline(clip: [u8]) -> str fails { s2replay.demo.Error, s2replay.demo.en
         out.push("${c.kind}@${if c.tick == s2replay.demo.PRE_GAME_TICK { "-" } else { "${c.tick}" }}")
         let payload = copy_of(commands.payload(c)?)
         let data: Vec<u8> = match c.kind {
-            s2replay.demo.DEM_PACKET => s2replay.pb.engine.CDemoPacket.decode(payload[0..payload.len()], proto.Options {})?.data ?? [],
+            s2replay.demo.DEM_PACKET => s2replay.protocol.CDemoPacket.decode(payload[0..payload.len()], proto.Options {})?.data ?? [],
             s2replay.demo.DEM_FULL_PACKET => {
-                let full = s2replay.pb.engine.CDemoFullPacket.decode(payload[0..payload.len()], proto.Options {})?
+                let full = s2replay.protocol.CDemoFullPacket.decode(payload[0..payload.len()], proto.Options {})?
                 if full.packet is .Some(p) { p.data.clone() ?? [] } else { [] }
             },
             _ => [],

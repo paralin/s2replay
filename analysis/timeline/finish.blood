@@ -1,7 +1,7 @@
 namespace s2replay.analysis.timeline
 
 /// finish ends the timeline and returns it. It lists the players who controlled a hero.
-pub fn Timeline.finish(move t: Timeline) -> s2replay.pb.analysis.MatchTimeline {
+pub fn Timeline.finish(move t: Timeline) -> s2replay.analysis.MatchTimeline {
     if t.out.track_step_seconds > 0.0 {
         t.track_samples = (t.out.duration_seconds / t.out.track_step_seconds).to_u64() + 1
         fill_tracks(mut t)
@@ -11,7 +11,7 @@ pub fn Timeline.finish(move t: Timeline) -> s2replay.pb.analysis.MatchTimeline {
 }
 
 /// snapshot returns the timeline up to now, and leaves the original as it is.
-pub fn Timeline.snapshot(t: Timeline) -> s2replay.pb.analysis.MatchTimeline {
+pub fn Timeline.snapshot(t: Timeline) -> s2replay.analysis.MatchTimeline {
     let players: Vec<Player> = []
     for p in t.players {
         players.push(Player { row: p.row.clone(), board: p.board, frame: p.frame, is_seen: p.is_seen, damaged_max_health: p.damaged_max_health })
@@ -21,8 +21,8 @@ pub fn Timeline.snapshot(t: Timeline) -> s2replay.pb.analysis.MatchTimeline {
 
 /// publish keeps the players who controlled a hero, brings their columns to one length and gives them new numbers.
 priv fn publish(
-    move out: s2replay.pb.analysis.MatchTimeline, move players: Vec<Player>, samples: u64,
-) -> s2replay.pb.analysis.MatchTimeline {
+    move out: s2replay.analysis.MatchTimeline, move players: Vec<Player>, samples: u64,
+) -> s2replay.analysis.MatchTimeline {
     // The new number is the place in the output.
     let numbers: Vec<u32> = []
     for p in move players {

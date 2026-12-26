@@ -1,4 +1,4 @@
-/// protogen writes the Blood codecs of the schemas under proto.
+/// protogen writes the Blood codecs of the schemas in protocol and analysis, which the Go library shares.
 Package {
     name: "protogen"
     entry: "protogen.main"

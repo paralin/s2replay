@@ -129,7 +129,7 @@ pub fn Eligibility.name(e: Eligibility) -> str {
 }
 
 /// read_header keeps the first file header among the commands of a demo.
-pub fn read_header(mut header: Option<s2replay.pb.engine.CDemoFileHeader>, command: s2replay.demo.Command, payload: [u8]) {
+pub fn read_header(mut header: Option<s2replay.protocol.CDemoFileHeader>, command: s2replay.demo.Command, payload: [u8]) {
     if command.kind != s2replay.demo.DEM_FILE_HEADER || header is .Some(_) { return }
-    header = (try s2replay.pb.engine.CDemoFileHeader.decode(payload, proto.Options {})).ok()
+    header = (try s2replay.protocol.CDemoFileHeader.decode(payload, proto.Options {})).ok()
 }

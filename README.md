@@ -169,11 +169,11 @@ read, to use less memory and allocate less for each tick:
 
 | Layer | Responsibility |
 | --- | --- |
-| `proto/**` | Reflect-free Blood Protobuf codecs for Source 2 demo/net/user messages, `ReplayEvent`, `Analysis`, and `MatchTimeline`. |
+| `protocol/` | Reflect-free Blood Protobuf codecs for Source 2 demo/net/user messages and `ReplayEvent` (`caps: []`). |
 | `wire/` | Bit reader, Snappy block decompressor, Huffman field-path decoder, and Source 2 quantized float codecs (`caps: []`). |
 | `demo/` | Streaming `PBDEMS2` container reader, string tables, sendtable compiler, flat-slot entity store, and selective class, message, and table masks (`caps: []`). `demo/names` has the schema's names, and `demo/file` is the `.Fs` adapter. |
 | `events/` | Deadlock event attribution (damage, neutral camp damage, kills, abilities, purchases, modifiers, troopers, projectiles, match clock), with JSON Lines in `events/jsonl` (`caps: []`). |
-| `analysis/` | Streaming interval analyzer, fixed-step `MatchTimeline` builder (`timeline`), exact-tick runback facts (`runback`), and world census and segment/teamfight evidence (`evidence`) (`caps: []`). |
+| `analysis/` | Codecs of the analysis records and `MatchTimeline`, streaming interval analyzer, fixed-step `MatchTimeline` builder (`timeline`), exact-tick runback facts (`runback`), and world census and segment/teamfight evidence (`evidence`) (`caps: []`). |
 | `clip/` | `PBDEMS2` tick-range cutter, demo joiner, fingerprint, and camera-stripper (`caps: []` core + thin `.Fs` adapter in `clip/file`). |
 | `json/`, `digest/` | JSON writer, and a SHA-256 that names demo files. Nobody has reviewed the digest for security, so use it for no secret and no signature (`caps: []`). |
 | `cmd/**` | Command-line tools (`s2replay`, `democlip`, `demolayout`, `demomoments`, `runback-facts`) on `blood-cli`. |
@@ -224,9 +224,7 @@ demomoments match.dem
   then their subclass.
 - **Clips**: `democlip` refuses a range without commands, and it writes the
   output file only when the whole clip succeeds.
-- **Moments**: `demomoments` measures the distance of a parry at its own tick,
-  and it reports every game state even when the game replaces the entity that
-  holds it.
+- **Moments**: `demomoments` measures the distance of a parry at its own tick.
 - **Flags**: Long flags take two dashes.
 
 ## Why s2replay
@@ -247,16 +245,19 @@ demomoments match.dem
 ## Development
 
 ```sh
-make test    # Run the Go test suite
-make lint    # Run golangci-lint
-make verify  # Check parser source digest, tests, and go vet
-make gen     # Regenerate protocol/ and dispatch_generated.go
+make test      # Run the Go test suite
+make lint      # Run golangci-lint
+make verify    # Check parser source digest, tests, and go vet
+make gen       # Regenerate the Go code in protocol/ and dispatch_generated.go
+make genblood  # Regenerate the Blood codecs from the same schemas
 ```
 
-The Deadlock protocol bindings under [`protocol`](protocol) are generated from
-the pinned `generator/Protobufs` submodule via `make gen` and are never
-hand-edited. See [CONTRIBUTING.md](CONTRIBUTING.md) for commit conventions and
-digest update instructions.
+The `.proto` files in [`protocol`](protocol) and [`analysis`](analysis) are the
+only copies, and both the Go and the Blood codecs beside them come from there.
+`make gen` takes the Deadlock schemas from the pinned `generator/Protobufs`
+submodule. Never edit a generated file by hand. See
+[CONTRIBUTING.md](CONTRIBUTING.md) for commit conventions and digest update
+instructions.
 
 ## License
 

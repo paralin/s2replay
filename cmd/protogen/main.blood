@@ -9,8 +9,8 @@ pub const EXIT_STALE: u8 = 1
 /// EXIT_FAILED is the status of a run that could not generate the codecs.
 pub const EXIT_FAILED: u8 = 2
 
-/// SCHEMA_ROOT is the directory that holds every schema, relative to the repository.
-priv const SCHEMA_ROOT: str = "proto"
+/// SCHEMA_DIRS holds the directories with the schemas, relative to the repository. The Go codecs come from the same files.
+priv const SCHEMA_DIRS: [str; 2] = ["analysis", "protocol"]
 
 /// main generates the codecs of the repository in the working directory and returns the exit status.
 pub fn main() -> u8 {
@@ -43,7 +43,7 @@ pub fn run(args: Vec<str>) -> u8 needs { std.Log, std.sys.Fs, std.sys.Stdio } {
 priv fn generate(check: bool) -> u8 needs { std.Log, std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     // Read the schemas in the form that proto.gen accepts.
     let paths: Vec<str> = []
-    find_schemas(SCHEMA_ROOT, mut paths)?
+    for dir in SCHEMA_DIRS { find_schemas(dir, mut paths)? }
     let proto2: Set<str> = Set.new()
     let sources: Vec<proto.gen.SourceFile> = []
     let defaults: Vec<DeclaredDefault> = []

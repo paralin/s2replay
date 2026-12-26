@@ -95,7 +95,7 @@ priv fn watch_jump(world: s2replay.demo.World, r: Roster, mut marks: Marks, c: C
     // The first report has no changes.
     let (tick, seconds) = (world.clock.tick, world.clock.seconds())
     let was = before ?? now
-    let body = s2replay.pb.event.ReplayJumpState {
+    let body = s2replay.protocol.ReplayJumpState {
         tick, game_time: seconds, class_name: world.classes.at(e.class).name.clone(), initial_observation: before is .None,
         jumped: now.jumped ?? false, has_jumped: now.jumped is .Some(_), changed_jumped: was.jumped != now.jumped,
         desired_air_jump_count: now.desired_air_jump_count ?? 0, has_desired_air_jump_count: now.desired_air_jump_count is .Some(_),
@@ -138,7 +138,7 @@ priv fn watch_charges(world: s2replay.demo.World, r: Roster, mut marks: Marks, c
     let (tick, seconds) = (world.clock.tick, world.clock.seconds())
     let (_, player_slot) = owner_of(r, world, e, c)
     let name = world.classes.at(e.class).name.clone()
-    let body = s2replay.pb.event.ReplayAbilityCharges { tick, game_time: seconds, class_name: name, remaining_charges: charges.value }
+    let body = s2replay.protocol.ReplayAbilityCharges { tick, game_time: seconds, class_name: name, remaining_charges: charges.value }
     .Some(Event { tick, seconds, entity: index.to_i32(), player_slot, body: .AbilityCharges(body) })
 }
 
@@ -157,7 +157,7 @@ priv fn watch_cast(world: s2replay.demo.World, r: Roster, mut marks: Marks, c: C
     let (tick, seconds) = (world.clock.tick, world.clock.seconds())
     let (owner, player_slot) = owner_of(r, world, e, c)
     let (place, subclass) = (read_u32(e, c.ability_slot), read_u32(e, c.subclass_id))
-    let body = s2replay.pb.event.ReplayAbilityCast {
+    let body = s2replay.protocol.ReplayAbilityCast {
         tick, game_time: seconds, class_name: world.classes.at(e.class).name.clone(), owner_entity: owner, cooldown_start: start,
         cooldown_end: read_f32(e, c.cooldown_end).value, cast_completed_time: read_f32(e, c.cast_completed_time).value, ability_slot: place.value,
         has_ability_slot: place.is_set, subclass_id: subclass.value, has_subclass_id: subclass.is_set,

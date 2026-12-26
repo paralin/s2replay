@@ -116,7 +116,7 @@ priv fn put_owned(mut p: Page, e: s2replay.analysis.evidence.EntityState, is_ite
 }
 
 /// put_modifier writes a modifier that is on a hero.
-priv fn put_modifier(mut p: Page, m: s2replay.pb.analysis.AnalysisModifier) {
+priv fn put_modifier(mut p: Page, m: s2replay.analysis.AnalysisModifier) {
     // The payload keeps what the other members leave out.
     p.w.open()
     if !m.payload_proto.is_empty() {

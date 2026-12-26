@@ -10,7 +10,7 @@ priv const CLOCK_DRIFT_SECONDS: f64 = 0.25
 priv const PATH_UNITS: f32 = 100.0
 
 /// OBJECT_CLASSES holds the classes of the objects on the map.
-priv const OBJECT_CLASSES: [(str, s2replay.pb.analysis.TimelineObjectKind); 9] = [
+priv const OBJECT_CLASSES: [(str, s2replay.analysis.TimelineObjectKind); 9] = [
     ("CNPC_TrooperBoss", .Guardian),
     ("CNPC_Boss_Tier2", .Walker),
     ("CNPC_BarrackBoss", .BaseGuardian),
@@ -34,7 +34,7 @@ priv struct Tracked {
 }
 
 /// kind_of returns the kind of an object by its class.
-priv fn kind_of(name: str) -> Option<s2replay.pb.analysis.TimelineObjectKind> {
+priv fn kind_of(name: str) -> Option<s2replay.analysis.TimelineObjectKind> {
     for (class, kind) in OBJECT_CLASSES { if class == name { return .Some(kind) } }
     .None
 }
@@ -75,7 +75,7 @@ priv fn find_objects(mut t: Timeline, world: s2replay.demo.World, fields: s2repl
         let s = fields.sample(world, index)
         if s.life_state.value != 0 { continue }
         t.objects.push(Tracked { entity: index, serial: e.serial, place: t.out.objects.len() })
-        t.out.objects.push(s2replay.pb.analysis.TimelineObject {
+        t.out.objects.push(s2replay.analysis.TimelineObject {
             kind, team: s.team.value, x: s.position.values[0], y: s.position.values[1], z: s.position.values[2], max_health: s.max_health.value,
             first_sample: sample,
         })
@@ -84,7 +84,7 @@ priv fn find_objects(mut t: Timeline, world: s2replay.demo.World, fields: s2repl
 
 /// sample_object adds what changed about an object, and says whether it still exists.
 priv fn sample_object(
-    mut row: s2replay.pb.analysis.TimelineObject, world: s2replay.demo.World, fields: s2replay.events.Fields, object: Tracked, sample: u32,
+    mut row: s2replay.analysis.TimelineObject, world: s2replay.demo.World, fields: s2replay.events.Fields, object: Tracked, sample: u32,
 ) -> bool {
     // Another entity can have taken its index.
     if !world.entities.has(object.entity) { return false }
@@ -118,9 +118,9 @@ priv fn sample_clock(mut t: Timeline, world: s2replay.demo.World, sample: u32) {
     let .Some(rules) = t.rules else { return }
     let .Some(now) = s2replay.events.match_seconds(world, rules) else { return }
     if t.out.clock.len() > 0 {
-        let last: view s2replay.pb.analysis.TimelineClock = t.out.clock[t.out.clock.len() - 1]
+        let last: view s2replay.analysis.TimelineClock = t.out.clock[t.out.clock.len() - 1]
         let expected = last.match_seconds + (sample - last.sample).to_f64() * STEP_SECONDS
         if (expected - now).abs() <= CLOCK_DRIFT_SECONDS { return }
     }
-    t.out.clock.push(s2replay.pb.analysis.TimelineClock { sample, match_seconds: now })
+    t.out.clock.push(s2replay.analysis.TimelineClock { sample, match_seconds: now })
 }

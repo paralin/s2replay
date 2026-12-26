@@ -3,7 +3,7 @@ namespace s2replay.demo
 /// put_server_info applies an encoded CSVCMsg_ServerInfo.
 priv fn put_server_info(mut w: World, message: [u8]) fails { proto.Error } {
     // Take the tick interval and the map.
-    let info = s2replay.pb.engine.CSVCMsg_ServerInfo.decode(message, wide(message))?
+    let info = s2replay.protocol.CSVCMsg_ServerInfo.decode(message, wide(message))?
     set_interval(mut w.clock, info.tick_interval ?? 0.0)
     w.game_dir = info.game_dir.clone() ?? ""
     w.boot_map = info.map_name.clone() ?? ""
@@ -16,7 +16,7 @@ priv fn put_server_info(mut w: World, message: [u8]) fails { proto.Error } {
 
 /// put_class_info applies an encoded CSVCMsg_ClassInfo.
 priv fn put_class_info(mut w: World, mask: ConsumerMask, message: [u8]) fails { proto.Error, s2replay.demo.entity.Error } {
-    let info = s2replay.pb.engine.CSVCMsg_ClassInfo.decode(message, wide(message))?
+    let info = s2replay.protocol.CSVCMsg_ClassInfo.decode(message, wide(message))?
     let last: i32 = 0
     for class in info.classes { last = std.num.max(last, put_class(mut w, mask, class.class_id ?? 0, class.class_name.clone() ?? "")?) }
     end_classes(mut w, last)
@@ -24,7 +24,7 @@ priv fn put_class_info(mut w: World, mask: ConsumerMask, message: [u8]) fails { 
 
 /// put_demo_classes applies an encoded CDemoClassInfo.
 priv fn put_demo_classes(mut w: World, mask: ConsumerMask, payload: [u8]) fails { proto.Error, s2replay.demo.entity.Error } {
-    let info = s2replay.pb.engine.CDemoClassInfo.decode(payload, wide(payload))?
+    let info = s2replay.protocol.CDemoClassInfo.decode(payload, wide(payload))?
     let last: i32 = 0
     for class in info.classes { last = std.num.max(last, put_class(mut w, mask, class.class_id ?? 0, class.network_name.clone() ?? "")?) }
     end_classes(mut w, last)
@@ -45,7 +45,7 @@ priv fn end_classes(mut w: World, last: i32) {
 /// put_send_tables applies an encoded CDemoSendTables.
 priv fn put_send_tables(mut w: World, payload: [u8]) fails { proto.Error, s2replay.demo.entity.Error } {
     // Its data is a CSVCMsg_FlattenedSerializer behind its own length.
-    let tables = s2replay.pb.engine.CDemoSendTables.decode(payload, wide(payload))?
+    let tables = s2replay.protocol.CDemoSendTables.decode(payload, wide(payload))?
     let .Some(data) = tables.data else { return }
     let bytes = data[0..data.len()]
     let at: u64 = 0
@@ -53,13 +53,13 @@ priv fn put_send_tables(mut w: World, payload: [u8]) fails { proto.Error, s2repl
     if size is .Some(length) && length <= bytes.len() - at { bytes = bytes[at..at + length] }
 
     // The classes can come before or behind their layouts.
-    w.schema.add(s2replay.pb.engine.CSVCMsg_FlattenedSerializer.decode(bytes, wide(bytes))?)?
+    w.schema.add(s2replay.protocol.CSVCMsg_FlattenedSerializer.decode(bytes, wide(bytes))?)?
     w.classes.bind(w.schema)
 }
 
 /// put_spawn_group applies an encoded CNETMsg_SpawnGroup_Load.
 priv fn put_spawn_group(mut w: World, message: [u8]) fails { proto.Error } {
-    let load = s2replay.pb.engine.CNETMsg_SpawnGroup_Load.decode(message, wide(message))?
+    let load = s2replay.protocol.CNETMsg_SpawnGroup_Load.decode(message, wide(message))?
     let name = load.worldname.clone() ?? ""
     if !name.is_empty() && (load.spawngroupownerhandle ?? 0) == 0 { load_root(mut w, load.spawngrouphandle ?? 0, name) }
 }

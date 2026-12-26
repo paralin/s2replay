@@ -1,7 +1,7 @@
 namespace s2replay.events.jsonl
 
 /// put_modifier writes the members of a modifier's change.
-priv fn put_modifier(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayModifier) {
+priv fn put_modifier(mut w: s2replay.json.Writer, m: s2replay.protocol.ReplayModifier) {
     // The payload comes first, with everything that the other members leave out.
     if !m.payload_proto.is_empty() {
         w.key("payload_proto")
@@ -28,7 +28,7 @@ priv fn put_list(mut w: s2replay.json.Writer, name: str, count: u64) -> bool {
 }
 
 /// put_summary writes the members of a damage summary.
-priv fn put_summary(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayDamageSummary) {
+priv fn put_summary(mut w: s2replay.json.Writer, m: s2replay.protocol.ReplayDamageSummary) {
     // The header comes before the lists.
     w.members([
         ("tick", .Unsigned(m.tick.to_u64())), ("game_time", .Double(m.game_time)), ("player_slot", .Signed(m.player_slot.to_i64())),
@@ -65,7 +65,7 @@ priv fn put_summary(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayDama
 }
 
 /// put_post_match writes the members of the record of a match.
-priv fn put_post_match(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayPostMatch) {
+priv fn put_post_match(mut w: s2replay.json.Writer, m: s2replay.protocol.ReplayPostMatch) {
     // The header comes before the lists.
     w.members([
         ("match_id", .Unsigned(m.match_id)), ("duration_s", .Unsigned(m.duration_s.to_u64())), ("match_outcome", .Signed(m.match_outcome.to_i64())),
@@ -94,7 +94,7 @@ priv fn put_post_match(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayP
 }
 
 /// put_player writes one player of the record of a match.
-priv fn put_player(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayPostMatchPlayer) {
+priv fn put_player(mut w: s2replay.json.Writer, m: s2replay.protocol.ReplayPostMatchPlayer) {
     // The totals come before the lists.
     w.open()
     w.members([

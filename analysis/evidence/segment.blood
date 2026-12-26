@@ -73,7 +73,7 @@ pub struct Segment {
     /// extractor finds the samples.
     priv extractor: s2replay.events.Extractor<Rows>
     /// header is the file header.
-    priv header: Option<s2replay.pb.engine.CDemoFileHeader> = .None
+    priv header: Option<s2replay.protocol.CDemoFileHeader> = .None
 }
 
 /// new returns a consumer for a request.

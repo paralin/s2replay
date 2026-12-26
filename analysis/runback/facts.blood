@@ -30,7 +30,7 @@ pub struct Hero {
     /// abilities holds the abilities that the hero owns.
     pub abilities: Vec<u64>
     /// modifiers holds the modifiers that are on the hero.
-    pub modifiers: Vec<s2replay.pb.analysis.AnalysisModifier>
+    pub modifiers: Vec<s2replay.analysis.AnalysisModifier>
 }
 
 /// Facts is the world at one tick, sorted into heroes with what they own, objectives and the rest. The lists hold places in the
@@ -154,7 +154,7 @@ priv fn find_heroes(mut f: Facts, mut links: Links) fails { s2replay.analysis.ev
 }
 
 /// share_out gives every other entity and every modifier its place in the facts.
-priv fn share_out(mut f: Facts, links: Links, modifiers: Vec<s2replay.pb.analysis.AnalysisModifier>) {
+priv fn share_out(mut f: Facts, links: Links, modifiers: Vec<s2replay.analysis.AnalysisModifier>) {
     // An ability or an item belongs to its owner. The rest of the world has no owner here.
     for i in 0..f.snapshot.entities.len() {
         let name = f.snapshot.entities[i].class_name.clone()

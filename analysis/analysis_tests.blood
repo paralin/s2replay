@@ -3,19 +3,19 @@ namespace s2replay.analysis
 /// purchase returns a change of the items of a player.
 priv fn purchase(tick: u32, slot: i32, items: Vec<u32>) -> s2replay.events.Event {
     s2replay.events.Event {
-        tick, seconds: tick.to_f64(), player_slot: slot, owned_items: items.clone(), body: .Purchase(s2replay.pb.event.ReplayPurchase {}),
+        tick, seconds: tick.to_f64(), player_slot: slot, owned_items: items.clone(), body: .Purchase(s2replay.protocol.ReplayPurchase {}),
     }
 }
 
 /// modifier returns a change of the modifier at an index.
 priv fn modifier(tick: u32, index: i32, transition: str) -> s2replay.events.Event {
-    let body = s2replay.pb.event.ReplayModifier { table_index: index, transition: transition.clone(), stack_count: tick.to_i32() }
+    let body = s2replay.protocol.ReplayModifier { table_index: index, transition: transition.clone(), stack_count: tick.to_i32() }
     s2replay.events.Event { tick, seconds: tick.to_f64(), body: .Modifier(body) }
 }
 
 /// damage returns a hit.
 priv fn damage(seconds: f64, attacker: i32, victim: i32) -> s2replay.events.Event {
-    let body = s2replay.pb.event.ReplayDamage { attacker, victim }
+    let body = s2replay.protocol.ReplayDamage { attacker, victim }
     s2replay.events.Event { tick: 1, seconds, entity: attacker, body: .Damage(body) }
 }
 

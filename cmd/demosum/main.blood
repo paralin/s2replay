@@ -46,7 +46,7 @@ impl s2replay.demo.Consumer for Summary {
         }
         c.modifiers[at] += 1
         if c.is_hashing && world.modifiers.at(index) is .Some(entry) {
-            let bytes = s2replay.pb.citadel.CModifierTableEntry.encode(entry)
+            let bytes = s2replay.protocol.CModifierTableEntry.encode(entry)
             c.modifier_sum = c.modifier_sum.wrapping_add(mix_bytes(mix(mix(SEED, index.to_u64()), at), bytes[0..bytes.len()]))
         }
     }

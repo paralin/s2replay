@@ -38,10 +38,10 @@ priv fn add_packet(mut file: Vec<u8>, tick: u32, messages: Vec<(u32, Vec<u8>)>) 
         w.uvarint32(payload.len().to_u32())
         for byte in payload { w.bits(byte.to_u32(), 8) }
     }
-    let packet = s2replay.pb.engine.CDemoPacket {}
+    let packet = s2replay.protocol.CDemoPacket {}
     packet.data = .Some(w.finish())
 
-    add_command(mut file, 7, tick, s2replay.pb.engine.CDemoPacket.encode(packet))
+    add_command(mut file, 7, tick, s2replay.protocol.CDemoPacket.encode(packet))
 }
 
 /// add_command appends a command.
@@ -55,22 +55,22 @@ priv fn add_command(mut file: Vec<u8>, kind: u64, tick: u32, payload: Vec<u8>) {
 /// add_modifier appends a full packet whose only entry adds, changes or ends the modifier at index zero.
 priv fn add_modifier(mut file: Vec<u8>, tick: u32, is_removal: bool) {
     // The entry names the modifier by its serial number.
-    let entry = s2replay.pb.citadel.CModifierTableEntry {}
+    let entry = s2replay.protocol.CModifierTableEntry {}
     entry.entry_type = .Some(if is_removal { .Removed } else { .Active })
     entry.serial_number = .Some(5)
-    let item = s2replay.pb.engine.CDemoStringTables_items_t {}
+    let item = s2replay.protocol.CDemoStringTables_items_t {}
     item.str = .Some("0")
-    item.data = .Some(s2replay.pb.citadel.CModifierTableEntry.encode(entry))
+    item.data = .Some(s2replay.protocol.CModifierTableEntry.encode(entry))
 
     // A full packet repeats the string tables.
-    let table = s2replay.pb.engine.CDemoStringTables_table_t {}
+    let table = s2replay.protocol.CDemoStringTables_table_t {}
     table.table_name = .Some("ActiveModifiers")
     table.items.push(item)
-    let tables = s2replay.pb.engine.CDemoStringTables {}
+    let tables = s2replay.protocol.CDemoStringTables {}
     tables.tables.push(table)
-    let full = s2replay.pb.engine.CDemoFullPacket {}
+    let full = s2replay.protocol.CDemoFullPacket {}
     full.string_table = .Some(tables)
-    add_command(mut file, 13, tick, s2replay.pb.engine.CDemoFullPacket.encode(full))
+    add_command(mut file, 13, tick, s2replay.protocol.CDemoFullPacket.encode(full))
 }
 
 /// record plays some packets and returns what a sink got.
@@ -87,12 +87,12 @@ priv fn record(kinds: Kinds, packets: Vec<u8>) -> (str, u64) fails { s2replay.de
 }
 
 /// change_of returns a message about a change of what a player owns.
-priv fn change_of(slot: i32, item: u32, change: s2replay.pb.citadel.CCitadelUserMsg_AbilitiesChanged_Change) -> (u32, Vec<u8>) {
-    let m = s2replay.pb.citadel.CCitadelUserMsg_AbilitiesChanged {}
+priv fn change_of(slot: i32, item: u32, change: s2replay.protocol.CCitadelUserMsg_AbilitiesChanged_Change) -> (u32, Vec<u8>) {
+    let m = s2replay.protocol.CCitadelUserMsg_AbilitiesChanged {}
     m.purchaser_player_slot = .Some(slot)
     m.ability_id = .Some(item)
     m.change = .Some(change)
-    (ABILITIES_CHANGED, s2replay.pb.citadel.CCitadelUserMsg_AbilitiesChanged.encode(m))
+    (ABILITIES_CHANGED, s2replay.protocol.CCitadelUserMsg_AbilitiesChanged.encode(m))
 }
 
 test "trades keep the items of each player in order" {

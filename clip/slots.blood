@@ -53,7 +53,7 @@ priv fn update_of(t: TableFormat, changes: Vec<Change>) -> Vec<u8> fails { s2rep
         if c.value is .Some(value) { put_value(mut w, t.format, value[0..value.len()])? }
     }
     let count = changes.len().to_i32()
-    s2replay.pb.engine.CSVCMsg_UpdateStringTable.encode(s2replay.pb.engine.CSVCMsg_UpdateStringTable {
+    s2replay.protocol.CSVCMsg_UpdateStringTable.encode(s2replay.protocol.CSVCMsg_UpdateStringTable {
         table_id: .Some(t.id.to_i32()), num_changed_entries: .Some(count), string_data: .Some(w.finish()),
     })
 }
@@ -80,7 +80,7 @@ priv fn put_value(mut w: s2replay.wire.Writer, format: s2replay.demo.table.Forma
 
 /// tables_update returns a stream of messages that set every entry of some string tables, and its length in bits. A demo can create a
 /// table only once, so a clip brings the tables of the game to the state of a segment by updates. They cannot remove an entry.
-priv fn tables_update(snapshot: s2replay.pb.engine.CDemoStringTables, base: s2replay.demo.World) -> (Vec<u8>, u64) fails { s2replay.wire.Error } {
+priv fn tables_update(snapshot: s2replay.protocol.CDemoStringTables, base: s2replay.demo.World) -> (Vec<u8>, u64) fails { s2replay.wire.Error } {
     let w = s2replay.wire.Writer.new()
     for table in snapshot.tables {
         // The game numbers the tables as the first demo creates them.
@@ -88,7 +88,7 @@ priv fn tables_update(snapshot: s2replay.pb.engine.CDemoStringTables, base: s2re
         if table.items.is_empty() { continue }
         let changes: Vec<Change> = []
         for i in 0..table.items.len() {
-            let item: view s2replay.pb.engine.CDemoStringTables_items_t = table.items[i]
+            let item: view s2replay.protocol.CDemoStringTables_items_t = table.items[i]
             let has_value = if item.data is .Some(data) { data.len() > 0 } else { false }
             changes.push(Change { index: i.to_u32(), key: item.str.clone() ?? "", value: if has_value { item.data.clone() } else { .None } })
         }
@@ -119,7 +119,7 @@ priv fn place_of(mut s: Slots, key: str) -> u32 {
 
 /// align puts the class baselines of a snapshot in the order of the clip, and takes the order of the snapshot as that of the source. A key
 /// that the snapshot lacks gets no value, which leaves the one that the game has.
-priv fn align(mut s: Slots, mut snapshot: s2replay.pb.engine.CDemoStringTables) {
+priv fn align(mut s: Slots, mut snapshot: s2replay.protocol.CDemoStringTables) {
     for t in 0..snapshot.tables.len() {
         if (snapshot.tables[t].table_name.clone() ?? "") != BASELINE_TABLE { continue }
 
@@ -132,7 +132,7 @@ priv fn align(mut s: Slots, mut snapshot: s2replay.pb.engine.CDemoStringTables) 
             places.push(place_of(mut s, key))
             s.source.push(key)
         }
-        for key in s.keys { snapshot.tables[t].items.push(s2replay.pb.engine.CDemoStringTables_items_t { str: .Some(key.clone()) }) }
+        for key in s.keys { snapshot.tables[t].items.push(s2replay.protocol.CDemoStringTables_items_t { str: .Some(key.clone()) }) }
         let at: u64 = 0
         for item in move items {
             snapshot.tables[t].items[places[at].to_u64()] = item
@@ -143,7 +143,7 @@ priv fn align(mut s: Slots, mut snapshot: s2replay.pb.engine.CDemoStringTables) 
 }
 
 /// carry_snapshot gives the class baselines of a snapshot the serial numbers of the clip.
-priv fn carry_snapshot(mut snapshot: s2replay.pb.engine.CDemoStringTables, mut carry: Carry, base: s2replay.demo.World) {
+priv fn carry_snapshot(mut snapshot: s2replay.protocol.CDemoStringTables, mut carry: Carry, base: s2replay.demo.World) {
     for t in 0..snapshot.tables.len() {
         if (snapshot.tables[t].table_name.clone() ?? "") != BASELINE_TABLE { continue }
         for i in 0..snapshot.tables[t].items.len() {
@@ -173,7 +173,7 @@ priv fn remap(
         }
         body.clear()
         r.copy_into(data, bits, mut body)?
-        let update = s2replay.pb.engine.CSVCMsg_UpdateStringTable.decode(body.view_of(), proto.Options { max_message_bytes: body.len() })?
+        let update = s2replay.protocol.CSVCMsg_UpdateStringTable.decode(body.view_of(), proto.Options { max_message_bytes: body.len() })?
         if (update.table_id ?? 0) != from.id.to_i32() { continue }
 
         // Copy the messages before it, and write it again.
@@ -194,7 +194,7 @@ priv fn remap(
 /// remap_update returns an update of the class baselines for the clip. Every entry has its whole key, so an entry that takes a new place
 /// creates the key there.
 priv fn remap_update(
-    mut s: Slots, update: s2replay.pb.engine.CSVCMsg_UpdateStringTable, format: s2replay.demo.table.Format, to: TableFormat, mut carry: Carry,
+    mut s: Slots, update: s2replay.protocol.CSVCMsg_UpdateStringTable, format: s2replay.demo.table.Format, to: TableFormat, mut carry: Carry,
     base: s2replay.demo.World,
 ) -> Vec<u8> fails { s2replay.wire.Error, s2replay.demo.table.Error, Error } {
     // An update leaves out a key that the demo already gave.

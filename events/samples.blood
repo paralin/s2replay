@@ -39,7 +39,7 @@ priv fn sample_controller(world: s2replay.demo.World, mut marks: Marks, c: Class
     for i in 0..c.board.len() { n[i] = read_i32(e, c.board[i]).value }
 
     // Follow the order of BOARD_NAMES.
-    let body = s2replay.pb.event.ReplayControllerSample {
+    let body = s2replay.protocol.ReplayControllerSample {
         tick, game_time: seconds, entity: index.to_i32(), class_id: e.class.to_i32(), class_name: world.classes.at(e.class).name.clone(), steam_id,
         player_name: name, net_worth: n[0], hero_damage: n[1], hero_healing: n[2], creep_gold: n[3], creep_gold_kill: n[4],
         creep_gold_neutral: n[5], creep_gold_air_orb: n[6], creep_gold_ground_orb: n[7], creep_gold_deny: n[8], creep_gold_solo_bonus: n[9],

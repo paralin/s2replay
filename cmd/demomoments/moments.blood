@@ -137,27 +137,27 @@ priv fn write_message(mut m: Moments, message: s2replay.demo.Message, payload: [
     // Read the message before the line begins, so that a malformed one leaves none.
     match message.kind {
         CHAT => {
-            let chat = s2replay.pb.citadel.CCitadelUserMsg_ChatMsg.decode(payload, proto.Options {})?
+            let chat = s2replay.protocol.CCitadelUserMsg_ChatMsg.decode(payload, proto.Options {})?
             start(mut m.lines, m.name, message.tick, "chat")
             number(mut m.lines, "slot", chat.player_slot ?? -1)
             if chat.text is .Some(text) && text != "" { m.lines.text("text", text) }
             if chat.all_chat ?? false { m.lines.members([("all_chat", .Flag(true))]) }
         },
         HERO_KILLED => {
-            let kill = s2replay.pb.citadel.CCitadelUserMsg_HeroKilled.decode(payload, proto.Options {})?
+            let kill = s2replay.protocol.CCitadelUserMsg_HeroKilled.decode(payload, proto.Options {})?
             start(mut m.lines, m.name, message.tick, "kill")
             number(mut m.lines, "victim", kill.entindex_victim ?? -1)
             number(mut m.lines, "attacker", kill.entindex_attacker ?? -1)
             number(mut m.lines, "team", kill.victim_team_number ?? 0)
         },
         KILL_STREAK => {
-            let streak = s2replay.pb.citadel.CCitadelUserMsg_KillStreak.decode(payload, proto.Options {})?
+            let streak = s2replay.protocol.CCitadelUserMsg_KillStreak.decode(payload, proto.Options {})?
             start(mut m.lines, m.name, message.tick, "streak")
             number(mut m.lines, "kills", streak.num_kills ?? 0)
             m.lines.members([("shooter", .Unsigned((streak.player_pawn ?? 0xff_ffff).to_u64()))])
         },
         FIRE_BULLETS => {
-            let shot = s2replay.pb.citadel.CMsgFireBullets.decode(payload, proto.Options {})?
+            let shot = s2replay.protocol.CMsgFireBullets.decode(payload, proto.Options {})?
             start(mut m.lines, m.name, message.tick, "shot")
             number(mut m.lines, "shooter", shot.shooter_entity ?? -1)
         },

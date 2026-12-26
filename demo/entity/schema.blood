@@ -68,7 +68,7 @@ pub fn Schema.layout_named(s: Schema, name: str) -> Option<u32> {
 }
 
 /// add compiles the serializers of a message, which may use the ones that came before.
-pub fn Schema.add(mut s: Schema, tables: s2replay.pb.engine.CSVCMsg_FlattenedSerializer) fails { Error } {
+pub fn Schema.add(mut s: Schema, tables: s2replay.protocol.CSVCMsg_FlattenedSerializer) fails { Error } {
     for serializer in tables.serializers {
         // A serializer lists its fields by their number in the message.
         let layout = Layout { name: symbol(tables, serializer.serializer_name_sym) }
@@ -86,7 +86,7 @@ pub fn Schema.add(mut s: Schema, tables: s2replay.pb.engine.CSVCMsg_FlattenedSer
 }
 
 /// symbol returns the text that a number stands for, or no text.
-priv fn symbol(tables: s2replay.pb.engine.CSVCMsg_FlattenedSerializer, number: Option<i32>) -> str {
+priv fn symbol(tables: s2replay.protocol.CSVCMsg_FlattenedSerializer, number: Option<i32>) -> str {
     let at = number ?? -1
     if at < 0 || at.to_u64() >= tables.symbols.len() { "" } else { tables.symbols[at.to_u64()].clone() }
 }
@@ -98,7 +98,7 @@ priv fn version_key(name: str, version: Option<i32>) -> str {
 
 /// place_field appends a field to a layout and gives it cells and lists.
 priv fn place_field(
-    mut s: Schema, mut layout: Layout, tables: s2replay.pb.engine.CSVCMsg_FlattenedSerializer, raw: s2replay.pb.engine.ProtoFlattenedSerializerField_t,
+    mut s: Schema, mut layout: Layout, tables: s2replay.protocol.CSVCMsg_FlattenedSerializer, raw: s2replay.protocol.ProtoFlattenedSerializerField_t,
 ) fails { Error } {
     // The engine picks the encoding of these times by name.
     let name = symbol(tables, raw.var_name_sym)

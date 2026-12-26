@@ -12,7 +12,7 @@ priv const NOBODY: u32 = 0xffff_ffff
 /// Use it with kinds and mask. Call snapshot between two pieces of the demo to show what there is, and finish at the end.
 pub struct Timeline {
     /// out holds everything but the players.
-    priv out: s2replay.pb.analysis.MatchTimeline
+    priv out: s2replay.analysis.MatchTimeline
     /// players holds every controller, in the order in which they appeared.
     priv players: Vec<Player> = []
     /// controllers holds the number of the player by the index of the controller.
@@ -49,7 +49,7 @@ priv struct Flight {
 /// new returns an empty timeline. Track_step is the time in seconds between two samples of the tracks of the heroes, or zero for no
 /// tracks.
 pub fn Timeline.new(track_step: f64) -> Timeline {
-    Timeline { out: s2replay.pb.analysis.MatchTimeline { step_seconds: STEP_SECONDS, track_step_seconds: std.num.max(track_step, 0.0) } }
+    Timeline { out: s2replay.analysis.MatchTimeline { step_seconds: STEP_SECONDS, track_step_seconds: std.num.max(track_step, 0.0) } }
 }
 
 /// kinds returns the kinds of events that a timeline reads. A sample is due at the first event behind its time, so it needs all of them.
@@ -123,13 +123,13 @@ priv fn add_event(mut t: Timeline, world: s2replay.demo.World, fields: s2replay.
         .Damage(m) => add_damage(mut t, now, m),
         .ImportantAbilityUsed(m) => {
             let player = lookup(t.pawns, s2replay.demo.entity.handle_index(m.caster))
-            if player != NOBODY { t.out.casts.push(s2replay.pb.analysis.TimelineCast { seconds: now, player, ability: m.ability_name.clone() }) }
+            if player != NOBODY { t.out.casts.push(s2replay.analysis.TimelineCast { seconds: now, player, ability: m.ability_name.clone() }) }
         },
         .AbilityCast(m) => add_cast(mut t, world, now, event.entity.to_u32(), m),
         .TrooperSample => {
             let index = event.entity.to_u32()
             if fields.position(world, index) is .Some(at) {
-                t.out.troopers.push(s2replay.pb.analysis.TimelineTrooper {
+                t.out.troopers.push(s2replay.analysis.TimelineTrooper {
                     seconds: now, entity: index, serial: event.serial.to_i32(), team: fields.team(world, index), x: at.x, y: at.y,
                 })
             }
@@ -138,13 +138,13 @@ priv fn add_event(mut t: Timeline, world: s2replay.demo.World, fields: s2replay.
         .Purchase(m) => add_trade(mut t, now, m),
         .Objective(m) => {
             // The health of an object already shows the damage to it.
-            let kind: s2replay.pb.analysis.TimelineObjectiveKind = match m.kind {
+            let kind: s2replay.analysis.TimelineObjectiveKind = match m.kind {
                 "boss_killed" => .BossKilled,
                 "mid_boss_spawned" => .MidBossSpawned,
                 "rejuv_status" => .Rejuvenator,
                 _ => return,
             }
-            t.out.objectives.push(s2replay.pb.analysis.TimelineObjective { seconds: now, kind, team: m.objective_team, detail: m.objective_id })
+            t.out.objectives.push(s2replay.analysis.TimelineObjective { seconds: now, kind, team: m.objective_team, detail: m.objective_id })
         },
         .PostMatch(m) => t.out.winning_team = m.winning_team.wrapping_add(ENTITY_TEAM_OFFSET),
         _ => {},
@@ -168,12 +168,12 @@ priv fn store(mut numbers: Vec<u32>, index: u32, number: u32) {
 
 /// add_trade adds an item that a player buys or sells. The game reports a trade twice, and only the change of abilities counts. Its
 /// other changes are no trades. It names the player by the slot in the engine, which is one below the index of the controller.
-priv fn add_trade(mut t: Timeline, now: f64, m: s2replay.pb.event.ReplayPurchase) {
+priv fn add_trade(mut t: Timeline, now: f64, m: s2replay.protocol.ReplayPurchase) {
     // Upgrades and swaps of abilities arrive in the same way.
     let sell = m.change == "ESold"
     if m.source != "abilities_changed" || !(sell || m.change == "EPurchased") || m.player_slot < 0 { return }
     let player = lookup(t.controllers, m.player_slot.to_u32() + 1)
-    if player != NOBODY { t.out.purchases.push(s2replay.pb.analysis.TimelinePurchase { seconds: now, player, item_id: m.ability_id, sell }) }
+    if player != NOBODY { t.out.purchases.push(s2replay.analysis.TimelinePurchase { seconds: now, player, item_id: m.ability_id, sell }) }
 }
 
 /// add_projectile adds the place of a projectile. One that no hero owns, such as a trooper's, is left out.
@@ -187,7 +187,7 @@ priv fn add_projectile(mut t: Timeline, world: s2replay.demo.World, fields: s2re
         let player = if fields.owner(world, index) is .Some(owner) { lookup(t.pawns, owner) } else { NOBODY }
         if player == NOBODY { return }
         let class_name = world.classes.at(world.entities.at(index).class).name.clone()
-        t.out.projectiles.push(s2replay.pb.analysis.TimelineProjectile { player, class_name })
+        t.out.projectiles.push(s2replay.analysis.TimelineProjectile { player, class_name })
 
         // The next projectile at an index ends the one before.
         let flights = std.mem.replace(mut t.flights, [])

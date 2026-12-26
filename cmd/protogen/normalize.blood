@@ -9,10 +9,14 @@ priv const UNKNOWN_ZERO: str = "_UNKNOWN = 0;"
 /// UNSPECIFIED_ZERO replaces UNKNOWN_ZERO. The names of enum values never reach the wire.
 priv const UNSPECIFIED_ZERO: str = "_UNSPECIFIED = 0;"
 
+/// GO_IMPORT starts an import of a schema here by its path in the Go module.
+priv const GO_IMPORT: str = "import \"github.com/paralin/s2replay/"
+
 /// is_proto2 reports whether the schema text is proto2.
 pub fn is_proto2(source: str) -> bool { source.contains(PROTO2_SYNTAX) }
 
-/// normalize_source returns a schema in the subset of proto3 that proto.gen accepts, with the same wire format.
+/// normalize_source returns a schema in the subset of proto3 that proto.gen accepts, with the same wire format. The Go library reads
+/// the same files, so the packages and the imports in them are those of Go, and it gives them the names that Blood uses.
 /// It expects one declaration on each line, as every schema here is written, and it keeps each line's number.
 pub fn normalize_source(source: str) -> str {
     // A proto2 schema needs more than the renamed zero values.
@@ -23,7 +27,7 @@ pub fn normalize_source(source: str) -> str {
     let out: str = ""
     for i in 0..lines.len() {
         let line = if proto2 && !is_comment(lines[i]) { proto3_line(lines, i) } else { lines[i].clone() }
-        out.push(if is_comment(line) { line } else { line.replace(UNKNOWN_ZERO, UNSPECIFIED_ZERO) })
+        out.push(if is_comment(line) { line } else { blood_line(line.replace(UNKNOWN_ZERO, UNSPECIFIED_ZERO)) })
         out.push("\n")
     }
     out
@@ -31,6 +35,13 @@ pub fn normalize_source(source: str) -> str {
 
 /// is_comment reports whether the line holds only a comment.
 priv fn is_comment(line: str) -> bool { line.trim().starts_with("//") }
+
+/// blood_line returns a declaration with its package below s2replay, and with an import from the root of the repository.
+priv fn blood_line(line: str) -> str {
+    if line.starts_with("package ") { return line.replace("package ", "package s2replay.") }
+    if line.starts_with(GO_IMPORT) { return line.replace(GO_IMPORT, "import \"") }
+    line.clone()
+}
 
 /// proto3_line returns the proto3 form of the proto2 declaration at an index.
 priv fn proto3_line(lines: Vec<str>, at: u64) -> str {

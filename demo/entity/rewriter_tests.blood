@@ -76,10 +76,10 @@ test "a message with nothing to change keeps its bytes" {
     add_create(mut e, 1, 1, 1)
     add_owner_and_count(mut e, 9, 9)
     let message = message_of(e, true)
-    let before = s2replay.pb.engine.CSVCMsg_PacketEntities.encode(message)
+    let before = s2replay.protocol.CSVCMsg_PacketEntities.encode(message)
     let (rewriter, swap) = (Rewriter.new(), Swap {})
     rewriter.rewrite(f.schema, f.classes, mut message, mut swap)?
-    assert s2replay.pb.engine.CSVCMsg_PacketEntities.encode(message) == before
+    assert s2replay.protocol.CSVCMsg_PacketEntities.encode(message) == before
 }
 
 test "a list of lengths that does not fit stops a change" {
@@ -89,11 +89,11 @@ test "a list of lengths that does not fit stops a change" {
     add_owner_and_count(mut e, FROM, 9)
     let message = message_of(e, true)
     message.serialized_entities = .Some([1])
-    let before = s2replay.pb.engine.CSVCMsg_PacketEntities.encode(message)
+    let before = s2replay.protocol.CSVCMsg_PacketEntities.encode(message)
     let (rewriter, swap) = (Rewriter.new(), Swap {})
     let result: Option<()> = try rewriter.rewrite(f.schema, f.classes, mut message, mut swap)
     assert result.is_none()
-    assert s2replay.pb.engine.CSVCMsg_PacketEntities.encode(message) == before
+    assert s2replay.protocol.CSVCMsg_PacketEntities.encode(message) == before
 }
 
 test "a baseline has its handles changed" {

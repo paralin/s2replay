@@ -54,21 +54,21 @@ impl s2replay.events.Sink for Tracker {
 }
 
 /// is_open says whether a record is a modifier whose end the demo does not show.
-priv fn is_open(record: s2replay.pb.analysis.AnalysisRecord) -> bool {
+priv fn is_open(record: s2replay.analysis.AnalysisRecord) -> bool {
     if record.record is .Some(.Modifier(m)) { m.open } else { false }
 }
 
 /// open_modifiers returns the modifiers that last beyond the end, by their start and their subclass.
-priv fn open_modifiers(mut t: Tracker) -> Vec<s2replay.pb.analysis.AnalysisModifier> {
+priv fn open_modifiers(mut t: Tracker) -> Vec<s2replay.analysis.AnalysisModifier> {
     // The end of the analysis closes them all.
     t.analyzer.finish()
-    let out: Vec<s2replay.pb.analysis.AnalysisModifier> = []
+    let out: Vec<s2replay.analysis.AnalysisModifier> = []
     for r in t.analyzer.records { if r.record is .Some(.Modifier(m)) && m.open { out.push(m.clone()) } }
     out.sort_by { a, b => order_of(a).cmp(order_of(b)) }
     out
 }
 
 /// order_of returns one number for the start and the subclass of a modifier.
-priv fn order_of(m: s2replay.pb.analysis.AnalysisModifier) -> u64 {
+priv fn order_of(m: s2replay.analysis.AnalysisModifier) -> u64 {
     m.start_tick.to_u64() << 32 | m.modifier_subclass.to_u64()
 }

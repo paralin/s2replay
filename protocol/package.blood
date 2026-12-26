@@ -1,0 +1,9 @@
+/// s2replay.protocol holds the messages of a demo: the ones that every Source 2 game shares, the ones that only Deadlock sends, and
+/// the ReplayEvent stream that tools downstream read.
+Package {
+    name: "s2replay.protocol"
+    deps: [
+        Dep { name: "proto", source: .Blood, caps: [] }
+    ]
+    caps: []
+}

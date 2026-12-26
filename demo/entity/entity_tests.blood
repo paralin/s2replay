@@ -272,7 +272,7 @@ test "an unwanted class is passed over with lengths and without" {
 }
 
 /// is_refused says whether a message fails to play.
-priv fn is_refused(mut f: Fixture, message: s2replay.pb.engine.CSVCMsg_PacketEntities) -> bool {
+priv fn is_refused(mut f: Fixture, message: s2replay.protocol.CSVCMsg_PacketEntities) -> bool {
     let changes: Option<str> = try apply(mut f, message, 1)
     changes.is_none()
 }
@@ -309,7 +309,7 @@ test "an update allocates nothing once its lists have their size" {
     e.data.uvarint32(5)
     add_text(mut e.data, "a name that does not fit inline text")
     for value in [2u32, 1, 2] { e.data.uvarint32(value) }
-    let bytes = s2replay.pb.engine.CSVCMsg_PacketEntities.encode(message_of(e, false))
+    let bytes = s2replay.protocol.CSVCMsg_PacketEntities.encode(message_of(e, false))
     apply_warm_up(mut f, bytes[0..bytes.len()])?
     apply_warm(mut f, bytes[0..bytes.len()], 2)?
     assert f.entities.at(0).tick(slot_of(f, "m_vecList.0001")) == .Some(2)

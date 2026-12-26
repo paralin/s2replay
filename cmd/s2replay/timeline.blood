@@ -7,6 +7,6 @@ priv fn timeline(path: str, track_step: f64) needs { std.sys.Fs, std.sys.Stdio }
     let sink = s2replay.analysis.timeline.Timeline.new(track_step)
     let extractor = s2replay.events.Extractor.new(s2replay.analysis.timeline.Timeline.kinds(), sink)
     s2replay.demo.file.play(path, mut demo, mut extractor) { mut _ => .Ok(()) }?
-    let bytes = s2replay.pb.analysis.MatchTimeline.encode(extractor.into_sink().finish())
+    let bytes = s2replay.analysis.MatchTimeline.encode(extractor.into_sink().finish())
     print(bytes[0..bytes.len()])?
 }

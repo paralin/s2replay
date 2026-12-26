@@ -21,7 +21,7 @@ priv const PARTS: str = "5"
 /// TableBuilder builds the message with the send tables.
 priv struct TableBuilder {
     /// tables is the message.
-    priv tables: s2replay.pb.engine.CSVCMsg_FlattenedSerializer = s2replay.pb.engine.CSVCMsg_FlattenedSerializer {}
+    priv tables: s2replay.protocol.CSVCMsg_FlattenedSerializer = s2replay.protocol.CSVCMsg_FlattenedSerializer {}
     /// open holds the numbers of the fields that no serializer has yet.
     priv open: Vec<i32> = []
 }
@@ -35,7 +35,7 @@ priv fn symbol_number(mut b: TableBuilder, text: str) -> i32 {
 
 /// add_field adds a field to the next serializer. Encoder and serializer can be empty.
 priv fn add_field(mut b: TableBuilder, typ: str, name: str, encoder: str, serializer: str) {
-    let field = s2replay.pb.engine.ProtoFlattenedSerializerField_t {}
+    let field = s2replay.protocol.ProtoFlattenedSerializerField_t {}
     field.var_type_sym = .Some(symbol_number(mut b, typ))
     field.var_name_sym = .Some(symbol_number(mut b, name))
     if !encoder.is_empty() { field.var_encoder_sym = .Some(symbol_number(mut b, encoder)) }
@@ -46,7 +46,7 @@ priv fn add_field(mut b: TableBuilder, typ: str, name: str, encoder: str, serial
 
 /// add_serializer adds a serializer with the open fields.
 priv fn add_serializer(mut b: TableBuilder, name: str, version: i32) {
-    let serializer = s2replay.pb.engine.ProtoFlattenedSerializer_t {}
+    let serializer = s2replay.protocol.ProtoFlattenedSerializer_t {}
     serializer.serializer_name_sym = .Some(symbol_number(mut b, name))
     serializer.serializer_version = .Some(version)
     serializer.fields_index = std.mem.replace(mut b.open, [])
@@ -54,7 +54,7 @@ priv fn add_serializer(mut b: TableBuilder, name: str, version: i32) {
 }
 
 /// fixture_tables returns the send tables of CTarget and COther.
-priv fn fixture_tables() -> s2replay.pb.engine.CSVCMsg_FlattenedSerializer {
+priv fn fixture_tables() -> s2replay.protocol.CSVCMsg_FlattenedSerializer {
     // Two parts come first, since a serializer can only use earlier ones.
     let b = TableBuilder {}
     add_field(mut b, "uint16", "m_cellX", "", "")
@@ -154,9 +154,9 @@ priv fn add_text(mut w: s2replay.wire.Writer, text: str) {
 }
 
 /// message_of returns the message, with the list of lengths or without.
-priv fn message_of(move e: EntityWriter, has_lengths: bool) -> s2replay.pb.engine.CSVCMsg_PacketEntities {
+priv fn message_of(move e: EntityWriter, has_lengths: bool) -> s2replay.protocol.CSVCMsg_PacketEntities {
     let EntityWriter { data, lengths, count, .. } = e
-    let out = s2replay.pb.engine.CSVCMsg_PacketEntities {}
+    let out = s2replay.protocol.CSVCMsg_PacketEntities {}
     out.updated_entries = .Some(count)
     out.entity_data = .Some(data.finish())
     if has_lengths { out.serialized_entities = .Some(lengths.finish()) }
@@ -164,8 +164,8 @@ priv fn message_of(move e: EntityWriter, has_lengths: bool) -> s2replay.pb.engin
 }
 
 /// apply plays a message and returns the changes as text.
-priv fn apply(mut f: Fixture, message: s2replay.pb.engine.CSVCMsg_PacketEntities, tick: u32) -> str fails { s2replay.wire.Error, proto.Error, Error } {
-    let bytes = s2replay.pb.engine.CSVCMsg_PacketEntities.encode(message)
+priv fn apply(mut f: Fixture, message: s2replay.protocol.CSVCMsg_PacketEntities, tick: u32) -> str fails { s2replay.wire.Error, proto.Error, Error } {
+    let bytes = s2replay.protocol.CSVCMsg_PacketEntities.encode(message)
     let frame = Frame.open(bytes[0..bytes.len()])?
     let out = ""
     while f.entities.next(mut f.classes, f.schema, mut frame, bytes[0..bytes.len()], tick)? is .Some((index, change)) { out.push("$index ${change};") }

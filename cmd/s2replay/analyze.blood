@@ -22,8 +22,8 @@ priv fn print_records(mut a: s2replay.analysis.Analyzer, is_binary: bool) needs 
     if is_binary {
         let frames = proto.Writer.new()
         for record in a.records {
-            frames.raw_varint(s2replay.pb.analysis.AnalysisRecord.encoded_len(record))
-            s2replay.pb.analysis.AnalysisRecord.write(record, mut frames)
+            frames.raw_varint(s2replay.analysis.AnalysisRecord.encoded_len(record))
+            s2replay.analysis.AnalysisRecord.write(record, mut frames)
         }
         print(frames.view_of())?
     } else {

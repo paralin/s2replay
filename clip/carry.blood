@@ -87,7 +87,7 @@ priv fn open(mut s: Serials) {
 
 /// carry_message changes the entities of one message.
 priv fn carry_message(
-    mut c: Carry, base: s2replay.demo.World, pass: Pass, mut m: s2replay.pb.engine.CSVCMsg_PacketEntities,
+    mut c: Carry, base: s2replay.demo.World, pass: Pass, mut m: s2replay.protocol.CSVCMsg_PacketEntities,
 ) fails { s2replay.wire.Error, s2replay.demo.entity.Error } {
     // Handles can name entities that the frame creates later, so the whole frame is compared first.
     if !c.is_on || pass is .Copy { return }

@@ -1,7 +1,7 @@
 namespace s2replay.analysis.jsonl
 
 /// write_record writes a record as one line. As in every Protobuf message, a member with the zero of its type is left out.
-pub fn write_record(record: s2replay.pb.analysis.AnalysisRecord, mut w: s2replay.json.Writer) {
+pub fn write_record(record: s2replay.analysis.AnalysisRecord, mut w: s2replay.json.Writer) {
     w.open()
     match record.record {
         .Some(.Header(m)) => {
@@ -67,7 +67,7 @@ priv fn put_u32s(mut w: s2replay.json.Writer, name: str, values: Vec<u32>) {
 }
 
 /// put_inventory writes the items that a player owned for a time.
-priv fn put_inventory(mut w: s2replay.json.Writer, m: s2replay.pb.analysis.AnalysisInventory) {
+priv fn put_inventory(mut w: s2replay.json.Writer, m: s2replay.analysis.AnalysisInventory) {
     // The interval comes before what it holds.
     begin(mut w, "inventory")
     put_i32(mut w, "playerSlot", m.player_slot)
@@ -80,7 +80,7 @@ priv fn put_inventory(mut w: s2replay.json.Writer, m: s2replay.pb.analysis.Analy
 }
 
 /// put_modifier writes the life of a modifier.
-priv fn put_modifier(mut w: s2replay.json.Writer, m: s2replay.pb.analysis.AnalysisModifier) {
+priv fn put_modifier(mut w: s2replay.json.Writer, m: s2replay.analysis.AnalysisModifier) {
     // The times come first.
     begin(mut w, "modifier")
     put_u32(mut w, "startTick", m.start_tick)
@@ -126,7 +126,7 @@ priv fn put_modifier(mut w: s2replay.json.Writer, m: s2replay.pb.analysis.Analys
 }
 
 /// put_window writes a combat window.
-priv fn put_window(mut w: s2replay.json.Writer, m: s2replay.pb.analysis.AnalysisCombatWindow) {
+priv fn put_window(mut w: s2replay.json.Writer, m: s2replay.analysis.AnalysisCombatWindow) {
     // The times come first.
     begin(mut w, "combatWindow")
     put_u32(mut w, "startTick", m.start_tick)
@@ -153,7 +153,7 @@ priv fn put_window(mut w: s2replay.json.Writer, m: s2replay.pb.analysis.Analysis
 }
 
 /// put_summary writes the counts of the whole demo.
-priv fn put_summary(mut w: s2replay.json.Writer, m: s2replay.pb.analysis.AnalysisSummary) {
+priv fn put_summary(mut w: s2replay.json.Writer, m: s2replay.analysis.AnalysisSummary) {
     // The first counts cover every event.
     begin(mut w, "summary")
     put_u32(mut w, "events", m.events)

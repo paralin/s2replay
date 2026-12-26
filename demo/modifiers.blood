@@ -16,7 +16,7 @@ pub struct Modifiers {
     /// places maps an index to its item, counted from one, or to zero.
     priv places: Vec<u32> = []
     /// items holds the modifiers and the free items between them.
-    priv items: Vec<s2replay.pb.citadel.CModifierTableEntry> = []
+    priv items: Vec<s2replay.protocol.CModifierTableEntry> = []
     /// free holds the numbers of the free items.
     priv free: Vec<u32> = []
 }
@@ -27,7 +27,7 @@ pub fn Modifiers.new() -> Modifiers {
 }
 
 /// at returns the modifier at an index, or nothing. Every update since it was added is merged into it.
-pub fn Modifiers.at(m: Modifiers, index: u32) -> Option<view s2replay.pb.citadel.CModifierTableEntry> {
+pub fn Modifiers.at(m: Modifiers, index: u32) -> Option<view s2replay.protocol.CModifierTableEntry> {
     if index.to_u64() >= m.places.len() || m.places[index.to_u64()] == 0 { return .None }
     .Some(m.items[m.places[index.to_u64()].to_u64() - 1])
 }
@@ -69,7 +69,7 @@ priv fn merge(mut m: Modifiers, index: u32, data: [u8]) fails { proto.Error } {
         if m.free.try_pop() is .Some(item) {
             m.places[at] = item + 1
         } else {
-            m.items.push(s2replay.pb.citadel.CModifierTableEntry {})
+            m.items.push(s2replay.protocol.CModifierTableEntry {})
             m.places[at] = m.items.len().to_u32()
         }
     }
@@ -77,14 +77,14 @@ priv fn merge(mut m: Modifiers, index: u32, data: [u8]) fails { proto.Error } {
     // A failure leaves an empty modifier, since the decoder consumes the old one.
     let item = m.places[at].to_u64() - 1
     let r = proto.Reader.new(data, proto.Options {})?
-    let old = std.mem.replace(mut m.items[item], s2replay.pb.citadel.CModifierTableEntry {})
-    m.items[item] = s2replay.pb.citadel.CModifierTableEntry.merge_reader(move old, mut r, data)?
+    let old = std.mem.replace(mut m.items[item], s2replay.protocol.CModifierTableEntry {})
+    m.items[item] = s2replay.protocol.CModifierTableEntry.merge_reader(move old, mut r, data)?
 }
 
 /// remove frees the item of the modifier at an index.
 priv fn remove(mut m: Modifiers, index: u32) {
     let item = m.places[index.to_u64()] - 1
-    m.items[item.to_u64()] = s2replay.pb.citadel.CModifierTableEntry {}
+    m.items[item.to_u64()] = s2replay.protocol.CModifierTableEntry {}
     m.places[index.to_u64()] = 0
     m.free.push(item)
 }

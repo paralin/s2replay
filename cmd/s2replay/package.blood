@@ -15,9 +15,7 @@ Package {
         Dep { name: "s2replay.events", caps: [] }
         Dep { name: "s2replay.events.jsonl", caps: [] }
         Dep { name: "s2replay.json", caps: [] }
-        Dep { name: "s2replay.pb.analysis", caps: [] }
-        Dep { name: "s2replay.pb.engine", caps: [] }
-        Dep { name: "s2replay.pb.event", caps: [] }
+        Dep { name: "s2replay.protocol", caps: [] }
     ]
     caps: [.Env, .Fs, .Stdio]
 }

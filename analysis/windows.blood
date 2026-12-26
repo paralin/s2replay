@@ -12,7 +12,7 @@ pub struct WindowOptions {
 /// Window is the combat window that is open.
 priv struct Window {
     /// message holds the times and the counts.
-    priv message: s2replay.pb.analysis.AnalysisCombatWindow
+    priv message: s2replay.analysis.AnalysisCombatWindow
     /// players holds the slots of the players in it.
     priv players: Set<i32> = Set.new()
     /// entities holds the indexes of the entities in it.
@@ -42,7 +42,7 @@ priv fn player_of(g: Grouper, entity: i32) -> Option<i32> {
 }
 
 /// group adds an event to the open window. It returns the old window when the event comes too late for it.
-priv fn group(mut g: Grouper, event: s2replay.events.Event, number: u32) -> Option<s2replay.pb.analysis.AnalysisCombatWindow> {
+priv fn group(mut g: Grouper, event: s2replay.events.Event, number: u32) -> Option<s2replay.analysis.AnalysisCombatWindow> {
     // Every sample says whose hero is where, even when samples do not count.
     if event.body is .EntitySample && event.player_slot >= 0 && event.entity >= 0 {
         let at = event.entity.to_u64()
@@ -53,9 +53,9 @@ priv fn group(mut g: Grouper, event: s2replay.events.Event, number: u32) -> Opti
 
     // The gap counts from the last event of the window.
     let is_late = if g.open is .Some(w) { event.seconds - w.message.end_time > g.options.max_gap } else { false }
-    let old: Option<s2replay.pb.analysis.AnalysisCombatWindow> = if is_late { close(mut g) } else { .None }
+    let old: Option<s2replay.analysis.AnalysisCombatWindow> = if is_late { close(mut g) } else { .None }
     let window = if move std.mem.replace(mut g.open, .None) is .Some(w) { w } else {
-        Window { message: s2replay.pb.analysis.AnalysisCombatWindow { start_tick: event.tick, start_time: event.seconds, first_event_index: number } }
+        Window { message: s2replay.analysis.AnalysisCombatWindow { start_tick: event.tick, start_time: event.seconds, first_event_index: number } }
     }
     extend(g, mut window, event, number)
     g.open = .Some(window)
@@ -95,7 +95,7 @@ priv fn extend(g: Grouper, mut w: Window, event: s2replay.events.Event, number: 
 }
 
 /// close ends the open window and returns it.
-priv fn close(mut g: Grouper) -> Option<s2replay.pb.analysis.AnalysisCombatWindow> {
+priv fn close(mut g: Grouper) -> Option<s2replay.analysis.AnalysisCombatWindow> {
     // The lists have a fixed order, which the sets do not.
     let Window { message, players, entities, attackers, victims, parents } = move std.mem.replace(mut g.open, .None)?
     message.player_slots = sorted(players)

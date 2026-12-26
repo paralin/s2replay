@@ -51,7 +51,7 @@ impl s2replay.demo.Consumer for Report {
 /// header_lines returns the lines about the header of the file.
 priv fn header_lines(payload: [u8]) -> str {
     // A file without a readable header can still be played.
-    let .Ok(h) = try s2replay.pb.engine.CDemoFileHeader.decode(payload, proto.Options {}) else { return "demo file header: malformed\n" }
+    let .Ok(h) = try s2replay.protocol.CDemoFileHeader.decode(payload, proto.Options {}) else { return "demo file header: malformed\n" }
 
     // The magic ends with a zero, which is no text.
     let stamp = (h.demo_file_stamp ?? "").replace("\0", "")

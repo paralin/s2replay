@@ -9,7 +9,7 @@ priv const STEAM_ID_BASE: u64 = 76561197960265728
 /// Player is a controller with the last state of its hero.
 priv struct Player {
     /// row holds the columns.
-    priv row: s2replay.pb.analysis.TimelinePlayer
+    priv row: s2replay.analysis.TimelinePlayer
     /// board is the scoreboard.
     priv board: Board = Board {}
     /// frame is the state of the hero.
@@ -68,13 +68,13 @@ priv fn player_at(mut t: Timeline, controller: u32) -> u32 {
     let known = lookup(t.controllers, controller)
     if known != NOBODY { return known }
     let number = t.players.len().to_u32()
-    t.players.push(Player { row: s2replay.pb.analysis.TimelinePlayer { slot: -1 } })
+    t.players.push(Player { row: s2replay.analysis.TimelinePlayer { slot: -1 } })
     store(mut t.controllers, controller, number)
     number
 }
 
 /// add_controller takes the identity and the scoreboard of a player.
-priv fn add_controller(mut t: Timeline, event: s2replay.events.Event, m: s2replay.pb.event.ReplayControllerSample) {
+priv fn add_controller(mut t: Timeline, event: s2replay.events.Event, m: s2replay.protocol.ReplayControllerSample) {
     // An identity stays when a later sample lacks it.
     let at = player_at(mut t, event.entity.to_u32()).to_u64()
     if m.steam_id != 0 { t.players[at].row.account_id = (m.steam_id.wrapping_sub(STEAM_ID_BASE) & 0xffff_ffff).to_u32() }
@@ -167,7 +167,7 @@ priv fn fill_tracks(mut t: Timeline) {
         // Take the track while it grows.
         if !t.players[i].is_seen { continue }
         let f = t.players[i].frame
-        let track = std.mem.replace(mut t.players[i].row.track, .None) ?? s2replay.pb.analysis.TimelineTrack {}
+        let track = std.mem.replace(mut t.players[i].row.track, .None) ?? s2replay.analysis.TimelineTrack {}
         while track.x.len() < t.track_samples {
             track.x.push(f.position[0])
             track.y.push(f.position[1])

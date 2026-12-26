@@ -7,39 +7,39 @@ pub const SCHEMA_VERSION: i32 = 1
 /// reads the parts that it needs from the entity with Fields.
 pub enum Body {
     /// Damage holds the message of a damage event.
-    Damage(s2replay.pb.event.ReplayDamage),
+    Damage(s2replay.protocol.ReplayDamage),
     /// Modifier holds the message of a modifier event.
-    Modifier(s2replay.pb.event.ReplayModifier),
+    Modifier(s2replay.protocol.ReplayModifier),
     /// Purchase holds the message of a purchase event.
-    Purchase(s2replay.pb.event.ReplayPurchase),
+    Purchase(s2replay.protocol.ReplayPurchase),
     /// EntitySample stands for the current values of the event's entity.
     EntitySample,
     /// DamageSummary holds the message of a damage_summary event.
-    DamageSummary(s2replay.pb.event.ReplayDamageSummary),
+    DamageSummary(s2replay.protocol.ReplayDamageSummary),
     /// PostMatch holds the message of a post_match event.
-    PostMatch(s2replay.pb.event.ReplayPostMatch),
+    PostMatch(s2replay.protocol.ReplayPostMatch),
     /// ControllerSample holds the message of a controller_sample event.
-    ControllerSample(s2replay.pb.event.ReplayControllerSample),
+    ControllerSample(s2replay.protocol.ReplayControllerSample),
     /// KillStreak holds the message of a kill_streak event.
-    KillStreak(s2replay.pb.event.ReplayKillStreak),
+    KillStreak(s2replay.protocol.ReplayKillStreak),
     /// StaminaConsumed holds the message of a stamina_consumed event.
-    StaminaConsumed(s2replay.pb.event.ReplayStaminaConsumed),
+    StaminaConsumed(s2replay.protocol.ReplayStaminaConsumed),
     /// ImportantAbilityUsed holds the message of a important_ability_used event.
-    ImportantAbilityUsed(s2replay.pb.event.ReplayImportantAbilityUsed),
+    ImportantAbilityUsed(s2replay.protocol.ReplayImportantAbilityUsed),
     /// AbilityNotify holds the message of a ability_notify event.
-    AbilityNotify(s2replay.pb.event.ReplayAbilityNotify),
+    AbilityNotify(s2replay.protocol.ReplayAbilityNotify),
     /// JumpState holds the message of a jump_state event.
-    JumpState(s2replay.pb.event.ReplayJumpState),
+    JumpState(s2replay.protocol.ReplayJumpState),
     /// AbilityCharges holds the message of a ability_charges event.
-    AbilityCharges(s2replay.pb.event.ReplayAbilityCharges),
+    AbilityCharges(s2replay.protocol.ReplayAbilityCharges),
     /// TrooperSample stands for the current values of the event's entity.
     TrooperSample,
     /// ProjectileSample stands for the current values of the event's entity.
     ProjectileSample,
     /// AbilityCast holds the message of a ability_cast event.
-    AbilityCast(s2replay.pb.event.ReplayAbilityCast),
+    AbilityCast(s2replay.protocol.ReplayAbilityCast),
     /// Objective holds the message of a objective_event event.
-    Objective(s2replay.pb.event.ReplayObjective),
+    Objective(s2replay.protocol.ReplayObjective),
 }
 
 /// kind returns the kind of a body.
@@ -92,10 +92,10 @@ pub trait Sink {
 }
 
 /// to_proto turns an event into the message of the wire format. World and fields must be the ones that came with the event.
-pub fn Event.to_proto(move e: Event, world: s2replay.demo.World, fields: Fields) -> s2replay.pb.event.ReplayEvent {
+pub fn Event.to_proto(move e: Event, world: s2replay.demo.World, fields: Fields) -> s2replay.protocol.ReplayEvent {
     // Every event has the same header.
     let index = std.num.max(e.entity, 0).to_u32()
-    let out = s2replay.pb.event.ReplayEvent {
+    let out = s2replay.protocol.ReplayEvent {
         schema_version: SCHEMA_VERSION, r#type: e.body.kind().name(), tick: e.tick, game_time: e.seconds, entity: e.entity, player_slot: e.player_slot,
     }
     let Event { owned_items, body, tick, seconds, .. } = move e
@@ -125,9 +125,9 @@ pub fn Event.to_proto(move e: Event, world: s2replay.demo.World, fields: Fields)
 }
 
 /// sample_message returns the part of a sample that the wire format has.
-priv fn sample_message(world: s2replay.demo.World, fields: Fields, index: u32, tick: u32, seconds: f64) -> s2replay.pb.event.ReplayEntitySample {
+priv fn sample_message(world: s2replay.demo.World, fields: Fields, index: u32, tick: u32, seconds: f64) -> s2replay.protocol.ReplayEntitySample {
     let s = fields.sample(world, index)
-    s2replay.pb.event.ReplayEntitySample {
+    s2replay.protocol.ReplayEntitySample {
         tick, game_time: seconds, entity: index.to_i32(), class_id: s.class.to_i32(), class_name: world.classes.at(s.class).name.clone(),
         health: s.health.value, max_health: s.max_health.value, shield: s.shield.value, max_shield: s.max_shield.value,
         position_x: s.position.values[0], position_y: s.position.values[1], position_z: s.position.values[2], hero_id: s.hero_id.value, team: s.team.value,

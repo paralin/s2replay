@@ -71,7 +71,7 @@ priv struct Rewritten {
 /// rewrite applies an edit to the entity data of a message, and leaves the message alone when nothing differs or on a failure.
 /// It also writes the list of field lengths beside the data again, because the game finds the fields of each entity by it.
 pub fn Rewriter.rewrite<E: EntityEdit>(
-    mut w: Rewriter, schema: Schema, classes: Classes, mut message: s2replay.pb.engine.CSVCMsg_PacketEntities, mut edit: E,
+    mut w: Rewriter, schema: Schema, classes: Classes, mut message: s2replay.protocol.CSVCMsg_PacketEntities, mut edit: E,
 ) fails { s2replay.wire.Error, Error } {
     // Without entity_data, serialized_entities holds the entities themselves, and there is no list.
     if classes.bits == 0 { fail .UnknownClass }

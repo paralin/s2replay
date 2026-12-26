@@ -15,8 +15,8 @@ impl s2replay.events.Sink for Emitter {
     fn on_event(mut s: Emitter, world: s2replay.demo.World, fields: s2replay.events.Fields, move event: s2replay.events.Event) {
         if !s.is_binary { return s2replay.events.jsonl.write_event(event, world, fields, mut s.lines) }
         let message = event.to_proto(world, fields)
-        s.frames.raw_varint(s2replay.pb.event.ReplayEvent.encoded_len(message))
-        s2replay.pb.event.ReplayEvent.write(message, mut s.frames)
+        s.frames.raw_varint(s2replay.protocol.ReplayEvent.encoded_len(message))
+        s2replay.protocol.ReplayEvent.write(message, mut s.frames)
     }
 
     /// on_settled goes on.

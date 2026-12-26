@@ -61,7 +61,7 @@ priv fn put_command(mut l: Layout, command: s2replay.demo.Command, payload: [u8]
     let options = proto.Options { max_message_bytes: payload.len(), max_unknown_bytes: payload.len() }
     match command.kind {
         s2replay.demo.DEM_PACKET | s2replay.demo.DEM_SIGNON_PACKET => {
-            let packet = s2replay.pb.engine.CDemoPacket.decode(payload, options)?
+            let packet = s2replay.protocol.CDemoPacket.decode(payload, options)?
             let data = packet.data ?? []
             let found = tally(mut l.text, data[0..data.len()], l.range is .Some(_) && (seen <= FIRST_PACKETS || is_in_range))?
             if l.range is .Some(_) && (seen <= FIRST_PACKETS || is_in_range) { l.text.push("$place first=${counts_text(found)}\n") }
@@ -72,7 +72,7 @@ priv fn put_command(mut l: Layout, command: s2replay.demo.Command, payload: [u8]
             if command.kind == s2replay.demo.DEM_SIGNON_PACKET || l.range is .Some(_) { l.text.push("$place\n") }
         },
         s2replay.demo.DEM_FULL_PACKET => {
-            let full = s2replay.pb.engine.CDemoFullPacket.decode(payload, options)?
+            let full = s2replay.protocol.CDemoFullPacket.decode(payload, options)?
             l.full_ticks.push(command.tick)
             let tables: Vec<str> = []
             if full.string_table is .Some(t) { for table in t.tables { tables.push("${table.table_name ?? ""}:${table.items.len()}") } }
@@ -81,7 +81,7 @@ priv fn put_command(mut l: Layout, command: s2replay.demo.Command, payload: [u8]
             l.text.push("$place tables=[${std.text.join(tables, " ")}] packet=${counts_text(found)}\n")
         },
         s2replay.demo.DEM_STRING_TABLES => {
-            let tables = s2replay.pb.engine.CDemoStringTables.decode(payload, options)?
+            let tables = s2replay.protocol.CDemoStringTables.decode(payload, options)?
             for table in tables.tables { l.text.push("  signon table ${table.table_name ?? ""}:${table.items.len()}\n") }
             l.text.push("$place comp=${command.is_packed}\n")
         },
@@ -114,12 +114,12 @@ priv fn describe(kind: u32, body: [u8]) -> str fails { proto.Error } {
     // A tick has one number.
     let options = proto.Options { max_message_bytes: body.len(), max_unknown_bytes: body.len() }
     if kind == s2replay.demo.NET_TICK {
-        let net = s2replay.pb.engine.CNETMsg_Tick.decode(body, options)?
+        let net = s2replay.protocol.CNETMsg_Tick.decode(body, options)?
         return "    net_Tick ${net.tick ?? 0}\n"
     }
 
     // An entity message says what it builds on.
-    let m = s2replay.pb.engine.CSVCMsg_PacketEntities.decode(body, options)?
+    let m = s2replay.protocol.CSVCMsg_PacketEntities.decode(body, options)?
     let out = "    PE max=${m.max_entries ?? 0} upd=${m.updated_entries ?? 0}"
     out.push(" delta=${if m.delta_from is .Some(from) { "$from" } else { "none" }} legacy_delta=${m.legacy_is_delta ?? false}")
     out.push(" baseline=${m.baseline ?? 0} upd_base=${m.update_baseline ?? false} tick=${m.server_tick ?? 0}")

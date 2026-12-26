@@ -1,8 +1,7 @@
-// goldens writes the golden wire tests of every message under proto, as the Go codecs of s2replay encode them.
+// Command goldens writes the golden wire tests of the Blood codecs, with every
+// message as the Go codecs encode it. Run it from the root of the repository:
 //
-// Copy this file to cmd/goldens of an s2replay checkout and run it with the root of this repository:
-//
-//	go run ./cmd/goldens <s2replay-blood>
+//	go run ./scripts/goldens
 package main
 
 import (
@@ -136,7 +135,7 @@ func main() {
 				seen[name]++
 			}
 		}
-		path := filepath.Join(os.Args[1], s.dir, "golden_tests.blood")
+		path := filepath.Join(s.dir, "golden_tests.blood")
 		if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
 			panic(err)
 		}
@@ -146,7 +145,7 @@ func main() {
 // suites lists every top level message. The samples reach the messages declared inside them.
 func suites() []suite {
 	return []suite{
-		{"proto/engine", "s2replay.pb.engine", []codec{
+		{"protocol", "s2replay.protocol", []codec{
 			&protocol.CDemoFileHeader{},
 			&protocol.CGameInfo{},
 			&protocol.CDemoFileInfo{},
@@ -331,8 +330,6 @@ func suites() []suite {
 			&protocol.CUserMessage_ExtraUserData{},
 			&protocol.CUserMessage_NotifyResponseFound{},
 			&protocol.CUserMessage_PlayResponseConditional{},
-		}},
-		{"proto/citadel", "s2replay.pb.citadel", []codec{
 			&protocol.CModifierTableEntry{},
 			&protocol.CMsgFireBullets{},
 			&protocol.CMsgBulletImpact{},
@@ -416,8 +413,11 @@ func suites() []suite {
 			&protocol.CCitadelUserMsg_HudGameAnnouncement{},
 			&protocol.CCitadelUserMessage_ImportantAbilityUsed{},
 			&protocol.CCitadelUserMsg_BannedHeroes{},
-		}},
-		{"proto/event", "s2replay.pb.event", []codec{
+			&protocol.NetMessageSplitscreenUserChanged{},
+			&protocol.NetMessageConnectionClosed{},
+			&protocol.NetMessageConnectionCrashed{},
+			&protocol.NetMessagePacketStart{},
+			&protocol.NetMessagePacketEnd{},
 			&protocol.ReplayEvent{},
 			&protocol.ReplayDamage{},
 			&protocol.ReplayModifier{},
@@ -441,7 +441,7 @@ func suites() []suite {
 			&protocol.ReplayPostMatch{},
 			&protocol.ReplayAbilityCast{},
 		}},
-		{"proto/analysis", "s2replay.pb.analysis", []codec{
+		{"analysis", "s2replay.analysis", []codec{
 			&analysis.AnalysisRecord{Record: &analysis.AnalysisRecord_Header{Header: &analysis.AnalysisHeader{}}},
 			&analysis.AnalysisRecord{Record: &analysis.AnalysisRecord_Inventory{Inventory: &analysis.AnalysisInventory{}}},
 			&analysis.AnalysisRecord{Record: &analysis.AnalysisRecord_Modifier{Modifier: &analysis.AnalysisModifier{}}},

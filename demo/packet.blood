@@ -91,12 +91,12 @@ priv fn apply_message<C: Consumer>(
     match kind {
         NET_TICK => {
             // The signon repeats an old tick.
-            let net = s2replay.pb.engine.CNETMsg_Tick.decode(message, proto.Options {})?
+            let net = s2replay.protocol.CNETMsg_Tick.decode(message, proto.Options {})?
             if tick != PRE_GAME_TICK && net.tick is .Some(server) { w.clock.server = .Some(ServerTick { tick: server, seen_at: tick }) }
         },
         NET_SPAWN_GROUP_LOAD => put_spawn_group(mut w, message)?,
         NET_SPAWN_GROUP_UNLOAD => {
-            let unload = s2replay.pb.engine.CNETMsg_SpawnGroup_Unload.decode(message, proto.Options {})?
+            let unload = s2replay.protocol.CNETMsg_SpawnGroup_Unload.decode(message, proto.Options {})?
             unload_root(mut w, unload.spawngrouphandle ?? 0)
         },
         SVC_SERVER_INFO => put_server_info(mut w, message)?,

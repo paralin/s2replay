@@ -6,9 +6,7 @@ Package {
         Dep { name: "s2replay.demo", caps: [] }
         Dep { name: "s2replay.demo.entity", caps: [] }
         Dep { name: "s2replay.json", caps: [] }
-        Dep { name: "s2replay.pb.citadel", caps: [] }
-        Dep { name: "s2replay.pb.engine", caps: [] }
-        Dep { name: "s2replay.pb.event", caps: [] }
+        Dep { name: "s2replay.protocol", caps: [] }
         Dep { name: "s2replay.wire", caps: [] }
     ]
     caps: []

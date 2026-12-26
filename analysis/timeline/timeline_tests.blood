@@ -22,14 +22,14 @@ priv fn send(mut t: Timeline, seconds: f64, move body: s2replay.events.Body) {
 
 /// hit returns damage from one entity to another.
 priv fn hit(attacker: i32, victim: i32, victim_class: u32, amount: i32) -> s2replay.events.Body {
-    .Damage(s2replay.pb.event.ReplayDamage { attacker, victim, victim_class, damage: amount, health_lost: amount, damage_absorbed: 2.5 })
+    .Damage(s2replay.protocol.ReplayDamage { attacker, victim, victim_class, damage: amount, health_lost: amount, damage_absorbed: 2.5 })
 }
 
 test "a sample is due every half second" {
     let t = with_players([2, 3])
-    send(mut t, 0.0, .Objective(s2replay.pb.event.ReplayObjective {}))
+    send(mut t, 0.0, .Objective(s2replay.protocol.ReplayObjective {}))
     assert t.samples == 1
-    send(mut t, 1.2, .Objective(s2replay.pb.event.ReplayObjective {}))
+    send(mut t, 1.2, .Objective(s2replay.protocol.ReplayObjective {}))
     let out = t.finish()
     assert out.duration_seconds == 1.2
     assert out.players.len() == 2
@@ -94,9 +94,9 @@ test "a player without a hero is left out and the others move up" {
 
 test "a trade counts once and names the player by the engine's slot" {
     let t = with_players([2, 3])
-    let trade = s2replay.pb.event.ReplayPurchase { player_slot: 1, ability_id: 9, change: "ESold", source: "abilities_changed" }
-    let notice = s2replay.pb.event.ReplayPurchase { player_slot: 1, ability_id: 9, change: "notification", source: "item_purchase_notification" }
-    let upgrade = s2replay.pb.event.ReplayPurchase { player_slot: 1, ability_id: 9, change: "EUpgraded", source: "abilities_changed" }
+    let trade = s2replay.protocol.ReplayPurchase { player_slot: 1, ability_id: 9, change: "ESold", source: "abilities_changed" }
+    let notice = s2replay.protocol.ReplayPurchase { player_slot: 1, ability_id: 9, change: "notification", source: "item_purchase_notification" }
+    let upgrade = s2replay.protocol.ReplayPurchase { player_slot: 1, ability_id: 9, change: "EUpgraded", source: "abilities_changed" }
     for body in [trade, notice, upgrade] { send(mut t, 0.1, .Purchase(body.clone())) }
     let out = t.finish()
     assert out.purchases.len() == 1
@@ -105,7 +105,7 @@ test "a trade counts once and names the player by the engine's slot" {
 }
 
 test "a hero that appears late fills the time before" {
-    let p = Player { row: s2replay.pb.analysis.TimelinePlayer {} }
+    let p = Player { row: s2replay.analysis.TimelinePlayer {} }
     p.frame.health = 5.0
     fill(mut p, 3)
     p.frame.health = 6.0
@@ -115,6 +115,6 @@ test "a hero that appears late fills the time before" {
 
 test "the winner has the number of the entities' team" {
     let t = with_players([2])
-    send(mut t, 0.1, .PostMatch(s2replay.pb.event.ReplayPostMatch { winning_team: 1 }))
+    send(mut t, 0.1, .PostMatch(s2replay.protocol.ReplayPostMatch { winning_team: 1 }))
     assert t.finish().winning_team == 3
 }

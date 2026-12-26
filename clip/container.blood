@@ -39,7 +39,7 @@ priv fn push_payload(mut out: std.bytes.Bytes, kind: u32, tick: u32, payload: [u
 
 /// push_packet appends a packet command with a stream of messages.
 priv fn push_packet(mut out: std.bytes.Bytes, tick: u32, move data: Vec<u8>) {
-    let payload = s2replay.pb.engine.CDemoPacket.encode(s2replay.pb.engine.CDemoPacket { data: .Some(data) })
+    let payload = s2replay.protocol.CDemoPacket.encode(s2replay.protocol.CDemoPacket { data: .Some(data) })
     push_payload(mut out, s2replay.demo.DEM_PACKET, tick, payload[0..payload.len()])
 }
 

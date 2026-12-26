@@ -46,7 +46,7 @@ pub fn write_event(e: s2replay.events.Event, world: s2replay.demo.World, fields:
 }
 
 /// put_streak writes the members of a kill streak.
-priv fn put_streak(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayKillStreak) {
+priv fn put_streak(mut w: s2replay.json.Writer, m: s2replay.protocol.ReplayKillStreak) {
     w.members([
         ("tick", .Unsigned(m.tick.to_u64())), ("game_time", .Double(m.game_time)), ("player_pawn", .Unsigned(m.player_pawn.to_u64())),
         ("num_kills", .Signed(m.num_kills.to_i64())), ("is_first_blood", .Flag(m.is_first_blood)), ("streak_ended", .Flag(m.streak_ended)),
@@ -55,7 +55,7 @@ priv fn put_streak(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayKillS
 }
 
 /// put_stamina writes the members of a use of stamina.
-priv fn put_stamina(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayStaminaConsumed) {
+priv fn put_stamina(mut w: s2replay.json.Writer, m: s2replay.protocol.ReplayStaminaConsumed) {
     w.members([
         ("tick", .Unsigned(m.tick.to_u64())), ("game_time", .Double(m.game_time)), ("entindex_target", .Signed(m.entindex_target.to_i64())),
         ("stamina_before", .Float(m.stamina_before)), ("stamina_after", .Float(m.stamina_after)), ("drained", .Flag(m.drained)),
@@ -66,7 +66,7 @@ priv fn put_stamina(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayStam
 }
 
 /// put_important writes the members of an announced ability use.
-priv fn put_important(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayImportantAbilityUsed) {
+priv fn put_important(mut w: s2replay.json.Writer, m: s2replay.protocol.ReplayImportantAbilityUsed) {
     w.members([
         ("tick", .Unsigned(m.tick.to_u64())), ("game_time", .Double(m.game_time)), ("player", .Unsigned(m.player.to_u64())),
         ("caster", .Unsigned(m.caster.to_u64())),
@@ -78,7 +78,7 @@ priv fn put_important(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayIm
 }
 
 /// put_notify writes the members of the touch of an ability.
-priv fn put_notify(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayAbilityNotify) {
+priv fn put_notify(mut w: s2replay.json.Writer, m: s2replay.protocol.ReplayAbilityNotify) {
     w.members([
         ("tick", .Unsigned(m.tick.to_u64())), ("game_time", .Double(m.game_time)), ("entindex_victim", .Signed(m.entindex_victim.to_i64())),
         ("entindex_attacker", .Signed(m.entindex_attacker.to_i64())), ("ability_id", .Unsigned(m.ability_id.to_u64())),
@@ -88,7 +88,7 @@ priv fn put_notify(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayAbili
 }
 
 /// put_jumps writes the members of the state of a hero's jumps.
-priv fn put_jumps(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayJumpState) {
+priv fn put_jumps(mut w: s2replay.json.Writer, m: s2replay.protocol.ReplayJumpState) {
     w.members([("tick", .Unsigned(m.tick.to_u64())), ("game_time", .Double(m.game_time))])
     w.text("class_name", m.class_name)
     w.members([
@@ -106,14 +106,14 @@ priv fn put_jumps(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayJumpSt
 }
 
 /// put_charges writes the members of the charges of an ability.
-priv fn put_charges(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayAbilityCharges) {
+priv fn put_charges(mut w: s2replay.json.Writer, m: s2replay.protocol.ReplayAbilityCharges) {
     w.members([("tick", .Unsigned(m.tick.to_u64())), ("game_time", .Double(m.game_time))])
     w.text("class_name", m.class_name)
     w.members([("remaining_charges", .Signed(m.remaining_charges.to_i64()))])
 }
 
 /// put_cast writes the members of an ability use.
-priv fn put_cast(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayAbilityCast) {
+priv fn put_cast(mut w: s2replay.json.Writer, m: s2replay.protocol.ReplayAbilityCast) {
     // The order is that of the event stream.
     w.members([("tick", .Unsigned(m.tick.to_u64())), ("game_time", .Double(m.game_time))])
     w.text("class_name", m.class_name)
@@ -128,7 +128,7 @@ priv fn put_cast(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayAbility
 }
 
 /// put_objective writes the members of what happens to an objective.
-priv fn put_objective(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayObjective) {
+priv fn put_objective(mut w: s2replay.json.Writer, m: s2replay.protocol.ReplayObjective) {
     w.text("kind", m.kind)
     w.members([
         ("objective_team", .Signed(m.objective_team.to_i64())), ("objective_id", .Signed(m.objective_id.to_i64())),
@@ -138,7 +138,7 @@ priv fn put_objective(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayOb
 }
 
 /// put_damage writes the members of a hit.
-priv fn put_damage(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayDamage) {
+priv fn put_damage(mut w: s2replay.json.Writer, m: s2replay.protocol.ReplayDamage) {
     w.members([
         ("tick", .Unsigned(m.tick.to_u64())), ("game_time", .Double(m.game_time)), ("damage", .Signed(m.damage.to_i64())), ("pre_damage", .Float(m.pre_damage)),
         ("victim_health_new", .Signed(m.victim_health_new.to_i64())), ("victim_health_max", .Signed(m.victim_health_max.to_i64())),
@@ -157,7 +157,7 @@ priv fn put_damage(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayDamag
 }
 
 /// put_purchase writes the members of a trade.
-priv fn put_purchase(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayPurchase) {
+priv fn put_purchase(mut w: s2replay.json.Writer, m: s2replay.protocol.ReplayPurchase) {
     w.members([
         ("tick", .Unsigned(m.tick.to_u64())), ("game_time", .Double(m.game_time)), ("player_slot", .Signed(m.player_slot.to_i64())),
         ("user_id", .Signed(m.user_id.to_i64())), ("ability_id", .Unsigned(m.ability_id.to_u64())),
@@ -168,7 +168,7 @@ priv fn put_purchase(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayPur
 }
 
 /// put_controller writes the members of a scoreboard.
-priv fn put_controller(mut w: s2replay.json.Writer, m: s2replay.pb.event.ReplayControllerSample) {
+priv fn put_controller(mut w: s2replay.json.Writer, m: s2replay.protocol.ReplayControllerSample) {
     // The order is that of the event stream.
     w.members([
         ("tick", .Unsigned(m.tick.to_u64())), ("game_time", .Double(m.game_time)), ("entity", .Signed(m.entity.to_i64())),

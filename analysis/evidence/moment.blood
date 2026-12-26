@@ -37,7 +37,7 @@ pub struct Moment<S> {
     /// extractor finds the events and knows the players.
     priv extractor: s2replay.events.Extractor<S>
     /// header is the file header.
-    priv header: Option<s2replay.pb.engine.CDemoFileHeader> = .None
+    priv header: Option<s2replay.protocol.CDemoFileHeader> = .None
     /// snapshot is the world at the tick, once the demo has shown it.
     priv snapshot: Option<Snapshot> = .None
     /// tick is the requested tick.
@@ -50,7 +50,7 @@ pub fn Moment.new<S: s2replay.events.Sink>(tick: u32, kinds: s2replay.events.Kin
 }
 
 /// into_parts ends the moment and returns its sink, the file header and the snapshot.
-pub fn Moment.into_parts<S: s2replay.events.Sink>(move m: Moment<S>) -> (S, Option<s2replay.pb.engine.CDemoFileHeader>, Option<Snapshot>) {
+pub fn Moment.into_parts<S: s2replay.events.Sink>(move m: Moment<S>) -> (S, Option<s2replay.protocol.CDemoFileHeader>, Option<Snapshot>) {
     let Moment { extractor, header, snapshot, .. } = move m
     (extractor.into_sink(), header, snapshot)
 }

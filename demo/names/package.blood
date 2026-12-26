@@ -2,8 +2,7 @@
 Package {
     name: "s2replay.demo.names"
     deps: [
-        Dep { name: "s2replay.pb.citadel", caps: [] }
-        Dep { name: "s2replay.pb.engine", caps: [] }
+        Dep { name: "s2replay.protocol", caps: [] }
     ]
     caps: []
 }

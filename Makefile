@@ -52,6 +52,11 @@ genproto:
 	[ -d .tools ] || go run -v github.com/aperturerobotics/common@$(APTRE_VERSION) .tools
 	go run -mod=mod github.com/aperturerobotics/common/cmd/aptre@$(APTRE_VERSION) generate --language go
 
+# genblood generates the Blood codecs from the same .proto files. It needs blood on the PATH.
+.PHONY: genblood
+genblood:
+	blood run cmd/protogen
+
 .PHONY: gendispatch
 gendispatch:
 	go run ./generator/dispatchgen

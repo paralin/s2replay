@@ -113,18 +113,18 @@ priv fn rewrite(
         copy.copy_into(data, bits, mut body)?
         let options = proto.Options { max_message_bytes: body.len(), max_unknown_bytes: body.len() }
         if kind == s2replay.demo.NET_TICK {
-            let m = s2replay.pb.engine.CNETMsg_Tick.decode(body.view_of(), options)?
+            let m = s2replay.protocol.CNETMsg_Tick.decode(body.view_of(), options)?
             m.tick = .Some(shifted(mut out, m.tick ?? 0, offset))
-            let bytes = s2replay.pb.engine.CNETMsg_Tick.encode(m)
+            let bytes = s2replay.protocol.CNETMsg_Tick.encode(m)
             put_message(mut w, kind, bytes[0..bytes.len()])?
         } else {
-            let m = s2replay.pb.engine.CSVCMsg_PacketEntities.decode(body.view_of(), options)?
+            let m = s2replay.protocol.CSVCMsg_PacketEntities.decode(body.view_of(), options)?
             let frame = shifted(mut out, m.server_tick ?? 0, offset)
             m.server_tick = .Some(frame)
             out.frame = std.num.max(out.frame, frame)
             if m.delta_from is .Some(from_tick) { m.delta_from = .Some(signed(shifted(mut out, low_bits(from_tick.to_i64()), offset))) }
             carry_message(mut carry, base, pass, mut m)?
-            let bytes = s2replay.pb.engine.CSVCMsg_PacketEntities.encode(m)
+            let bytes = s2replay.protocol.CSVCMsg_PacketEntities.encode(m)
             put_message(mut w, kind, bytes[0..bytes.len()])?
         }
     }

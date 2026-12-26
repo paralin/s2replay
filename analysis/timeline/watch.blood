@@ -108,7 +108,7 @@ priv fn follow_pawn(mut w: Watch, entity: u32, player: u32) {
 
 /// add_cast adds the use of an ability or item by the hero that owns it. The first use of a melee or parry ability also starts to follow
 /// that ability.
-priv fn add_cast(mut t: Timeline, world: s2replay.demo.World, now: f64, entity: u32, m: s2replay.pb.event.ReplayAbilityCast) {
+priv fn add_cast(mut t: Timeline, world: s2replay.demo.World, now: f64, entity: u32, m: s2replay.protocol.ReplayAbilityCast) {
     // Nobody controls the other owners.
     let player = if m.owner_entity < 0 { NOBODY } else { lookup(t.pawns, m.owner_entity.to_u32()) }
     if player == NOBODY { return }
@@ -117,14 +117,14 @@ priv fn add_cast(mut t: Timeline, world: s2replay.demo.World, now: f64, entity: 
         follow_fist(mut t.watch, world, entity, player)
         if t.watch.due is .None { t.watch.due = .Some(now) }
     } else if m.class_name == PARRY_CLASS {
-        t.out.parries.push(s2replay.pb.analysis.TimelineParry { seconds: now, player })
+        t.out.parries.push(s2replay.analysis.TimelineParry { seconds: now, player })
         follow_guard(mut t.watch, mut t.out, world, entity, m.cooldown_start, now)
     }
     for part in QUIET_PARTS { if m.class_name.contains(part) { return } }
 
     // The timers run on the clock of the server. Their distance is the cooldown.
     let cooldown = (m.cooldown_end - m.cooldown_start).to_f64()
-    t.out.ability_casts.push(s2replay.pb.analysis.TimelineAbilityCast {
+    t.out.ability_casts.push(s2replay.analysis.TimelineAbilityCast {
         seconds: now, player, class_name: m.class_name.clone(), ability_id: m.subclass_id, cooldown_end: if cooldown > 0.0 { now + cooldown } else { 0.0 },
     })
 }
@@ -141,7 +141,7 @@ priv fn follow_fist(mut w: Watch, world: s2replay.demo.World, entity: u32, playe
 
 /// follow_guard opens a parry. The one before it ends here, with what the ability shows now.
 priv fn follow_guard(
-    mut w: Watch, mut out: s2replay.pb.analysis.MatchTimeline, world: s2replay.demo.World, entity: u32, started: f32, now: f64,
+    mut w: Watch, mut out: s2replay.analysis.MatchTimeline, world: s2replay.demo.World, entity: u32, started: f32, now: f64,
 ) {
     // Find the ability, or start to follow it.
     let class = world.entities.at(entity).class
@@ -158,7 +158,7 @@ priv fn follow_guard(
 }
 
 /// settle closes a parry that succeeded or that ran out of time.
-priv fn settle(mut g: Guard, mut out: s2replay.pb.analysis.MatchTimeline, world: s2replay.demo.World, now: f64) {
+priv fn settle(mut g: Guard, mut out: s2replay.analysis.MatchTimeline, world: s2replay.demo.World, now: f64) {
     // The ability can be gone.
     let .Some(place) = g.open else { return }
     if !world.entities.has(g.entity) || world.entities.at(g.entity).class != g.class { return }
@@ -172,7 +172,7 @@ priv fn settle(mut g: Guard, mut out: s2replay.pb.analysis.MatchTimeline, world:
 }
 
 /// look reads the entities, if an event asked for it.
-priv fn look(mut w: Watch, mut out: s2replay.pb.analysis.MatchTimeline, world: s2replay.demo.World) {
+priv fn look(mut w: Watch, mut out: s2replay.analysis.MatchTimeline, world: s2replay.demo.World) {
     // One look serves the whole command.
     let .Some(now) = w.due else { return }
     w.due = .None
@@ -183,8 +183,8 @@ priv fn look(mut w: Watch, mut out: s2replay.pb.analysis.MatchTimeline, world: s
         if !(triggered > fist.triggered) { continue }
         fist.triggered = triggered
         let kind = if fist.kind_slot is .Some(slot) { e.i32(slot) ?? 0 } else { 0 }
-        out.melees.push(s2replay.pb.analysis.TimelineMelee {
-            seconds: now, player: fist.player, kind: s2replay.pb.analysis.TimelineMeleeKind.from_i32(kind),
+        out.melees.push(s2replay.analysis.TimelineMelee {
+            seconds: now, player: fist.player, kind: s2replay.analysis.TimelineMeleeKind.from_i32(kind),
         })
     }
     for guard in mut w.guards { settle(mut guard, mut out, world, now) }
@@ -197,7 +197,7 @@ priv fn look(mut w: Watch, mut out: s2replay.pb.analysis.MatchTimeline, world: s
             if !is_stunned { w.pawns[i].stun = .None }
         } else if is_stunned {
             w.pawns[i].stun = .Some(out.stuns.len())
-            out.stuns.push(s2replay.pb.analysis.TimelineStun { player: w.pawns[i].player, seconds: now, end_seconds: now })
+            out.stuns.push(s2replay.analysis.TimelineStun { player: w.pawns[i].player, seconds: now, end_seconds: now })
         }
     }
 }

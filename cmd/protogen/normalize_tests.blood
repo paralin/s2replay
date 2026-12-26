@@ -25,6 +25,11 @@ test "a proto3 schema stays as it is" {
     assert normalize_source(source) == source
 }
 
+test "a schema shared with Go gets its Blood package and imports" {
+    let source = "syntax = \"proto3\";\npackage protocol;\nimport \"github.com/paralin/s2replay/protocol/demo.proto\";\n"
+    assert normalize_source(source) == "syntax = \"proto3\";\npackage s2replay.protocol;\nimport \"protocol/demo.proto\";\n"
+}
+
 test "a proto2 repeated number is unpacked unless it says otherwise" {
     // Resolve the same fields under both rules.
     let source = "syntax = \"proto3\";\nmessage M {\n  repeated uint32 b = 2;\n  repeated uint32 a = 1 [packed = true];\n}\n"
