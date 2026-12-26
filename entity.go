@@ -285,7 +285,9 @@ func newEntity(index, serial int32, class *entityClass) *Entity {
 // Index returns the networked entity index.
 func (e *Entity) Index() int32 { return e.index }
 
-// Active reports whether the entity belongs to the parser's current frame.
+// Active reports whether the entity belongs to the parser's current frame. It
+// turns false when the entity is deleted, leaves the frame, or is replaced by
+// another at its index. A caller that keeps an entity checks it before each read.
 func (e *Entity) Active() bool { return e.active }
 
 // ClassID returns the entity class id.
@@ -868,6 +870,11 @@ func (p *Parser) applyPacketEntities(tick uint32, msg *protocol.CSVCMsg_PacketEn
 				class := p.classesByID[int32(classID)]
 				if class == nil {
 					return errUnknownEntityClass
+				}
+				// The game can replace an entity without deleting it first, so
+				// tell a caller that still holds the old one.
+				if old := p.entities[index]; old != nil {
+					old.active = false
 				}
 				delete(p.entityPlayerSlots, index)
 				e := newEntity(index, int32(serial), class)
