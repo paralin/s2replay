@@ -9,7 +9,7 @@ import (
 //go:generate go run ./scripts/parserdigest -write
 
 // ParserSourceDigest identifies the canonical parser source and module inputs.
-const ParserSourceDigest = "e50198c83e4ccad9c4e27340970c554e4a0ec64bb6705a038fbb1b12457ae90c"
+const ParserSourceDigest = "88f00f0f706f66ee07d68eb3ac260c292729a08bce60050c2ce3d4650f26652a"
 
 // BuildRevision identifies the parser source in the running binary. Standalone
 // builds require clean VCS metadata; dependencies require a checksummed module

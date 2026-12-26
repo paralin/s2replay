@@ -1348,21 +1348,21 @@ func (p *Parser) appendAbilityChargeEvent(tick uint32, e *Entity) {
 
 // appendAbilityCastEvent emits one event each time an ability or item entity
 // starts a new cooldown, which is when its owner used it. Cooldown start is the
-// game time of the use, so a stale value on the entity's first observation is
-// ignored and a repeat of the same value is not a second cast.
+// server time of the use. The game also moves the start of a cooldown that is
+// already running when an effect shortens it, so a start that is not now is
+// not a cast, and neither is a repeat of the same value.
 func (p *Parser) appendAbilityCastEvent(tick uint32, e *Entity) {
 	start, ok := asFloat32(e.keyed(cooldownStartField))
 	if !ok || start <= 0 {
 		return
 	}
 	epoch := entityEpoch{index: e.index, serial: e.serial}
-	last, seen := p.castLastSeen[epoch]
-	if seen && last == start {
+	if last, seen := p.castLastSeen[epoch]; seen && last == start {
 		return
 	}
 	p.castLastSeen[epoch] = start
 	now := p.clock.GameTime()
-	if !seen && !p.cooldownStartIsRecent(start) {
+	if !p.cooldownStartIsNow(start) {
 		return
 	}
 
@@ -1396,15 +1396,38 @@ func (p *Parser) appendAbilityCastEvent(tick uint32, e *Entity) {
 	})
 }
 
-// cooldownStartIsRecent reports whether a cooldown start, which is in server
-// time, falls within two seconds of the latest observed server tick. Without an
-// observed network tick it accepts the value.
-func (p *Parser) cooldownStartIsRecent(start float32) bool {
+// castStartTolerance is how far, in seconds, a cooldown's start may stand from
+// the server tick that reports it and still be a use. An update follows its
+// use within a few ticks, and shortening a running cooldown moves its start by
+// more.
+const castStartTolerance = 0.1
+
+// cooldownStartIsNow reports whether a cooldown start falls within
+// castStartTolerance of the latest observed server tick. The game keeps
+// cooldowns in simulation time, which stops while the match is paused and the
+// server's ticks go on. Without an observed network tick it accepts the value.
+func (p *Parser) cooldownStartIsNow(start float32) bool {
 	serverTick, _, known := p.clock.ServerTick()
 	if !known || !p.clock.TickIntervalKnown() {
 		return true
 	}
-	return math.Abs(float64(serverTick)*p.clock.TickInterval()-float64(start)) <= 2
+	simulated := float64(serverTick) - float64(p.pausedTicks())
+	return math.Abs(simulated*p.clock.TickInterval()-float64(start)) <= castStartTolerance
+}
+
+// pausedTicks returns how many server ticks the match has spent paused, or
+// zero before the game rules exist.
+func (p *Parser) pausedTicks() uint32 {
+	// A full update replaces the rules, so look for them again once they go.
+	rules := p.FindEntity(p.rulesIndex)
+	if rules == nil || !rules.active || rules.class == nil || rules.class.name != "CCitadelGameRulesProxy" {
+		if rules = p.GameRules(); rules == nil {
+			return 0
+		}
+		p.rulesIndex = rules.index
+	}
+	paused, _ := rules.UInt32("m_pGameRules.m_nTotalPausedTicks")
+	return paused
 }
 
 // updateEntityPlayerSlot maps an entity index to a player slot when the entity carries slot fields.

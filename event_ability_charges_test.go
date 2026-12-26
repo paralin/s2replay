@@ -102,3 +102,33 @@ func TestAppendEntitySampleCastsAnItemsActive(t *testing.T) {
 		t.Fatalf("want one cast per item, got %+v", p.pendingEvents)
 	}
 }
+
+// TestAppendAbilityCastEventIgnoresAMovedCooldown checks that a cooldown whose
+// start the game moves while it runs is not a cast, and that a cast after a
+// pause, when server ticks run ahead of cooldown time, still is.
+func TestAppendAbilityCastEventIgnoresAMovedCooldown(t *testing.T) {
+	// Put the parser 20 paused seconds past the simulation time.
+	const second = 64
+	rules := jumpTestEntity(1, 1, map[string]any{"m_pGameRules.m_nTotalPausedTicks": uint32(20 * second)})
+	rules.class.name = "CCitadelGameRulesProxy"
+	rules.active = true
+	p := &Parser{
+		clock: newClock(), entities: map[int32]*Entity{rules.index: rules},
+		entityPlayerSlots: make(map[int32]int32), castLastSeen: make(map[entityEpoch]float32),
+	}
+	p.clock.SetInterval(1.0 / second)
+
+	// Use the ability at 30 s, shorten its cooldown at 35 s, and use it again
+	// at 50 s, each as the server's tick reports it.
+	for _, update := range []struct {
+		at, start float32
+		casts     int
+	}{{30, 30, 1}, {35, 26, 1}, {50, 50, 2}} {
+		tick := uint32((update.at + 20) * second)
+		p.clock.observeServerTick(tick, tick)
+		p.appendAbilityCastEvent(tick, jumpTestEntity(20, 4, map[string]any{"m_flCooldownStart": update.start}))
+		if len(p.pendingEvents) != update.casts {
+			t.Errorf("at %v s: %d casts, want %d", update.at, len(p.pendingEvents), update.casts)
+		}
+	}
+}
