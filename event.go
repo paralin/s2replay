@@ -58,6 +58,9 @@ const (
 	EventAbilityCast EventType = "ability_cast"
 	// EventObjective identifies a map objective lifecycle observation.
 	EventObjective EventType = "objective_event"
+	// EventCurrency identifies a change to a player's souls or other currency
+	// from the user message stream, with where it came from.
+	EventCurrency EventType = "currency"
 )
 
 // PurchaseEvent is an item/ability ownership transition observed in the user
@@ -101,6 +104,9 @@ type Event struct {
 	AbilityCharges       *AbilityChargesEvent       `json:"ability_charges,omitempty"`
 	AbilityCast          *AbilityCastEvent          `json:"ability_cast,omitempty"`
 	Objective            *ObjectiveEvent            `json:"objective_event,omitempty"`
+	// Currency is the game's own message, whose types and sources its
+	// ECurrencyType and ECurrencySource number.
+	Currency *protocol.CCitadelUserMessage_CurrencyChanged `json:"currency,omitempty"`
 }
 
 // DamageSummaryRecord is one engine-attributed damage entry in a

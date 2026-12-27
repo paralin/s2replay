@@ -207,6 +207,10 @@ func (p *Parser) applyDecodedMessage(tick uint32, msg decodedProto) error {
 		p.appendObjectiveEvent(tick, "boss_damaged", int32(m.GetObjectiveTeam()), int32(m.GetObjectiveId()), -1, -1, 0)
 	case *protocol.CCitadelUserMsg_MidBossSpawned:
 		p.appendObjectiveEvent(tick, "mid_boss_spawned", -1, -1, -1, -1, 0)
+	case *protocol.CCitadelUserMessage_CurrencyChanged:
+		p.pendingEvents = append(p.pendingEvents, Event{
+			Type: EventCurrency, Tick: normalizedTick(tick), GameTime: p.clock.GameTime(), PlayerSlot: -1, Currency: m,
+		})
 	case *protocol.CCitadelUserMsg_RejuvStatus:
 		p.appendObjectiveEvent(tick, "rejuv_status", int32(m.GetKillingTeam()), int32(m.GetEventType()), int32(m.GetUserTeam()), -1, 0)
 	}

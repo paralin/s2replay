@@ -17,6 +17,91 @@ import (
 	json "github.com/aperturerobotics/protobuf-go-lite/json"
 )
 
+// TimelineDashKind is the kind of a dash.
+type TimelineDashKind int32
+
+const (
+	// TIMELINE_DASH_KIND_UNKNOWN is never written.
+	TimelineDashKind_TIMELINE_DASH_KIND_UNKNOWN TimelineDashKind = 0
+	// TIMELINE_DASH_KIND_GROUND is a dash on the ground.
+	TimelineDashKind_TIMELINE_DASH_KIND_GROUND TimelineDashKind = 1
+	// TIMELINE_DASH_KIND_AIR is a dash in the air.
+	TimelineDashKind_TIMELINE_DASH_KIND_AIR TimelineDashKind = 2
+)
+
+// Enum value maps for TimelineDashKind.
+var (
+	TimelineDashKind_name = map[int32]string{
+		0: "TIMELINE_DASH_KIND_UNKNOWN",
+		1: "TIMELINE_DASH_KIND_GROUND",
+		2: "TIMELINE_DASH_KIND_AIR",
+	}
+	TimelineDashKind_value = map[string]int32{
+		"TIMELINE_DASH_KIND_UNKNOWN": 0,
+		"TIMELINE_DASH_KIND_GROUND":  1,
+		"TIMELINE_DASH_KIND_AIR":     2,
+	}
+)
+
+func (x TimelineDashKind) Enum() *TimelineDashKind {
+	p := new(TimelineDashKind)
+	*p = x
+	return p
+}
+
+func (x TimelineDashKind) String() string {
+	name, valid := TimelineDashKind_name[int32(x)]
+	if valid {
+		return name
+	}
+	return strconv.Itoa(int(x))
+}
+
+// TimelineMove is how a hero moves at a sample, apart from dashes.
+type TimelineMove int32
+
+const (
+	// TIMELINE_MOVE_NORMAL is on foot, in the air or on a rope.
+	TimelineMove_TIMELINE_MOVE_NORMAL TimelineMove = 0
+	// TIMELINE_MOVE_ABILITY is while an ability or item other than the jump,
+	// dash and slide controls the movement.
+	TimelineMove_TIMELINE_MOVE_ABILITY TimelineMove = 1
+	// TIMELINE_MOVE_SLIDE is sliding.
+	TimelineMove_TIMELINE_MOVE_SLIDE TimelineMove = 2
+	// TIMELINE_MOVE_ZIPLINE is riding a zipline.
+	TimelineMove_TIMELINE_MOVE_ZIPLINE TimelineMove = 3
+)
+
+// Enum value maps for TimelineMove.
+var (
+	TimelineMove_name = map[int32]string{
+		0: "TIMELINE_MOVE_NORMAL",
+		1: "TIMELINE_MOVE_ABILITY",
+		2: "TIMELINE_MOVE_SLIDE",
+		3: "TIMELINE_MOVE_ZIPLINE",
+	}
+	TimelineMove_value = map[string]int32{
+		"TIMELINE_MOVE_NORMAL":  0,
+		"TIMELINE_MOVE_ABILITY": 1,
+		"TIMELINE_MOVE_SLIDE":   2,
+		"TIMELINE_MOVE_ZIPLINE": 3,
+	}
+)
+
+func (x TimelineMove) Enum() *TimelineMove {
+	p := new(TimelineMove)
+	*p = x
+	return p
+}
+
+func (x TimelineMove) String() string {
+	name, valid := TimelineMove_name[int32(x)]
+	if valid {
+		return name
+	}
+	return strconv.Itoa(int(x))
+}
+
 // TimelineMeleeKind is the kind of a melee attack, as the game's melee
 // ability names it when the attack starts.
 type TimelineMeleeKind int32
@@ -229,6 +314,14 @@ type MatchTimeline struct {
 	// Projectiles lists every thrown or fired ability's projectile a hero
 	// launched, in order of first sight, with its path.
 	Projectiles []*TimelineProjectile `protobuf:"bytes,18,rep,name=projectiles,proto3" json:"projectiles,omitempty"`
+	// Incomes lists every change to a player's souls that names its source, in
+	// time order: each kill, orb, camp, objective, box and purchase.
+	Incomes []*TimelineIncome `protobuf:"bytes,19,rep,name=incomes,proto3" json:"incomes,omitempty"`
+	// Dashes lists every dash the heroes made, in time order.
+	Dashes []*TimelineDash `protobuf:"bytes,20,rep,name=dashes,proto3" json:"dashes,omitempty"`
+	// AbilityLevels lists every change to a hero's own abilities as the player
+	// unlocks and upgrades them, in time order.
+	AbilityLevels []*TimelineAbilityLevel `protobuf:"bytes,21,rep,name=ability_levels,json=abilityLevels,proto3" json:"abilityLevels,omitempty"`
 }
 
 func (x *MatchTimeline) Reset() {
@@ -361,6 +454,162 @@ func (x *MatchTimeline) GetProjectiles() []*TimelineProjectile {
 		return x.Projectiles
 	}
 	return nil
+}
+
+func (x *MatchTimeline) GetIncomes() []*TimelineIncome {
+	if x != nil {
+		return x.Incomes
+	}
+	return nil
+}
+
+func (x *MatchTimeline) GetDashes() []*TimelineDash {
+	if x != nil {
+		return x.Dashes
+	}
+	return nil
+}
+
+func (x *MatchTimeline) GetAbilityLevels() []*TimelineAbilityLevel {
+	if x != nil {
+		return x.AbilityLevels
+	}
+	return nil
+}
+
+// TimelineIncome is one change to a player's souls.
+type TimelineIncome struct {
+	unknownFields []byte
+	// Seconds is the game time of the change.
+	Seconds float64 `protobuf:"fixed64,1,opt,name=seconds,proto3" json:"seconds,omitempty"`
+	// Player is the player's index.
+	Player uint32 `protobuf:"varint,2,opt,name=player,proto3" json:"player,omitempty"`
+	// Source is the game's own number for where the souls came from or went, as
+	// its ECurrencySource names them.
+	Source int32 `protobuf:"varint,3,opt,name=source,proto3" json:"source,omitempty"`
+	// Amount is the souls gained, negative when spent or lost.
+	Amount int32 `protobuf:"varint,4,opt,name=amount,proto3" json:"amount,omitempty"`
+}
+
+func (x *TimelineIncome) Reset() {
+	*x = TimelineIncome{}
+}
+
+func (*TimelineIncome) ProtoMessage() {}
+
+func (x *TimelineIncome) GetSeconds() float64 {
+	if x != nil {
+		return x.Seconds
+	}
+	return 0
+}
+
+func (x *TimelineIncome) GetPlayer() uint32 {
+	if x != nil {
+		return x.Player
+	}
+	return 0
+}
+
+func (x *TimelineIncome) GetSource() int32 {
+	if x != nil {
+		return x.Source
+	}
+	return 0
+}
+
+func (x *TimelineIncome) GetAmount() int32 {
+	if x != nil {
+		return x.Amount
+	}
+	return 0
+}
+
+// TimelineDash is one dash a hero made.
+type TimelineDash struct {
+	unknownFields []byte
+	// Seconds is the game time the dash started.
+	Seconds float64 `protobuf:"fixed64,1,opt,name=seconds,proto3" json:"seconds,omitempty"`
+	// Player is the dashing player's index.
+	Player uint32 `protobuf:"varint,2,opt,name=player,proto3" json:"player,omitempty"`
+	// Kind is the dash's kind.
+	Kind TimelineDashKind `protobuf:"varint,3,opt,name=kind,proto3" json:"kind,omitempty"`
+}
+
+func (x *TimelineDash) Reset() {
+	*x = TimelineDash{}
+}
+
+func (*TimelineDash) ProtoMessage() {}
+
+func (x *TimelineDash) GetSeconds() float64 {
+	if x != nil {
+		return x.Seconds
+	}
+	return 0
+}
+
+func (x *TimelineDash) GetPlayer() uint32 {
+	if x != nil {
+		return x.Player
+	}
+	return 0
+}
+
+func (x *TimelineDash) GetKind() TimelineDashKind {
+	if x != nil {
+		return x.Kind
+	}
+	return TimelineDashKind_TIMELINE_DASH_KIND_UNKNOWN
+}
+
+// TimelineAbilityLevel is one change to how far a hero's ability is trained.
+type TimelineAbilityLevel struct {
+	unknownFields []byte
+	// Seconds is the game time of the change.
+	Seconds float64 `protobuf:"fixed64,1,opt,name=seconds,proto3" json:"seconds,omitempty"`
+	// Player is the player's index.
+	Player uint32 `protobuf:"varint,2,opt,name=player,proto3" json:"player,omitempty"`
+	// AbilityId is the ability's subclass ID.
+	AbilityId uint32 `protobuf:"varint,3,opt,name=ability_id,json=abilityId,proto3" json:"abilityId,omitempty"`
+	// UpgradeInfo is the game's packed record of the steps trained, as match
+	// metadata carries it: above the low half, one bit for the unlock and one
+	// for each upgrade.
+	UpgradeInfo uint32 `protobuf:"varint,4,opt,name=upgrade_info,json=upgradeInfo,proto3" json:"upgradeInfo,omitempty"`
+}
+
+func (x *TimelineAbilityLevel) Reset() {
+	*x = TimelineAbilityLevel{}
+}
+
+func (*TimelineAbilityLevel) ProtoMessage() {}
+
+func (x *TimelineAbilityLevel) GetSeconds() float64 {
+	if x != nil {
+		return x.Seconds
+	}
+	return 0
+}
+
+func (x *TimelineAbilityLevel) GetPlayer() uint32 {
+	if x != nil {
+		return x.Player
+	}
+	return 0
+}
+
+func (x *TimelineAbilityLevel) GetAbilityId() uint32 {
+	if x != nil {
+		return x.AbilityId
+	}
+	return 0
+}
+
+func (x *TimelineAbilityLevel) GetUpgradeInfo() uint32 {
+	if x != nil {
+		return x.UpgradeInfo
+	}
+	return 0
 }
 
 // TimelineProjectile is one projectile a hero launched, from first sight to
@@ -643,6 +892,23 @@ type TimelinePlayer struct {
 	// NeutralDamage is the part of FarmDamage the hero dealt to neutral camps
 	// during each sample's step; the rest went to lane troopers.
 	NeutralDamage []int32 `protobuf:"varint,28,rep,packed,name=neutral_damage,json=neutralDamage,proto3" json:"neutralDamage,omitempty"`
+	// HeroDamageTotal, HeroHealing, SelfHealing and ObjectiveDamageTotal are the
+	// game's own running totals of the player at each sample. HeroHealing counts
+	// the healing the player gave every hero, themselves included, and
+	// SelfHealing the part of it on themselves.
+	HeroDamageTotal      []int32 `protobuf:"varint,29,rep,packed,name=hero_damage_total,json=heroDamageTotal,proto3" json:"heroDamageTotal,omitempty"`
+	HeroHealing          []int32 `protobuf:"varint,30,rep,packed,name=hero_healing,json=heroHealing,proto3" json:"heroHealing,omitempty"`
+	SelfHealing          []int32 `protobuf:"varint,31,rep,packed,name=self_healing,json=selfHealing,proto3" json:"selfHealing,omitempty"`
+	ObjectiveDamageTotal []int32 `protobuf:"varint,32,rep,packed,name=objective_damage_total,json=objectiveDamageTotal,proto3" json:"objectiveDamageTotal,omitempty"`
+	// Shots is the times the hero's gun fired during each sample's step.
+	Shots []int32 `protobuf:"varint,33,rep,packed,name=shots,proto3" json:"shots,omitempty"`
+	// BulletHits is the hits of the hero's gun on enemies of any kind during
+	// each sample's step.
+	BulletHits []int32 `protobuf:"varint,34,rep,packed,name=bullet_hits,json=bulletHits,proto3" json:"bulletHits,omitempty"`
+	// InCombat is whether the game counts the hero as in combat at each sample.
+	InCombat []bool `protobuf:"varint,35,rep,packed,name=in_combat,json=inCombat,proto3" json:"inCombat,omitempty"`
+	// Move is how the hero moves at each sample.
+	Move []TimelineMove `protobuf:"varint,36,rep,packed,name=move,proto3" json:"move,omitempty"`
 }
 
 func (x *TimelinePlayer) Reset() {
@@ -847,6 +1113,62 @@ func (x *TimelinePlayer) GetNeutralDamage() []int32 {
 	return nil
 }
 
+func (x *TimelinePlayer) GetHeroDamageTotal() []int32 {
+	if x != nil {
+		return x.HeroDamageTotal
+	}
+	return nil
+}
+
+func (x *TimelinePlayer) GetHeroHealing() []int32 {
+	if x != nil {
+		return x.HeroHealing
+	}
+	return nil
+}
+
+func (x *TimelinePlayer) GetSelfHealing() []int32 {
+	if x != nil {
+		return x.SelfHealing
+	}
+	return nil
+}
+
+func (x *TimelinePlayer) GetObjectiveDamageTotal() []int32 {
+	if x != nil {
+		return x.ObjectiveDamageTotal
+	}
+	return nil
+}
+
+func (x *TimelinePlayer) GetShots() []int32 {
+	if x != nil {
+		return x.Shots
+	}
+	return nil
+}
+
+func (x *TimelinePlayer) GetBulletHits() []int32 {
+	if x != nil {
+		return x.BulletHits
+	}
+	return nil
+}
+
+func (x *TimelinePlayer) GetInCombat() []bool {
+	if x != nil {
+		return x.InCombat
+	}
+	return nil
+}
+
+func (x *TimelinePlayer) GetMove() []TimelineMove {
+	if x != nil {
+		return x.Move
+	}
+	return nil
+}
+
 // TimelineTrack is one hero's movement, sampled often enough to redraw it: the
 // hero's last observed state at or before each track sample. Before the hero
 // first appears, the columns repeat its first observed state.
@@ -919,6 +1241,17 @@ type TimelineHit struct {
 	Amount int32 `protobuf:"varint,4,opt,name=amount,proto3" json:"amount,omitempty"`
 	// AbilityId is the ability that dealt the damage, or 0 for none.
 	AbilityId uint32 `protobuf:"varint,5,opt,name=ability_id,json=abilityId,proto3" json:"abilityId,omitempty"`
+	// CritDamage is the part of the damage a critical hit added, such as one on
+	// the head, or 0 when the hit was not critical.
+	CritDamage float32 `protobuf:"fixed32,6,opt,name=crit_damage,json=critDamage,proto3" json:"critDamage,omitempty"`
+	// HitGroup is the game's number for the body part hit, or 0 for none.
+	HitGroup int32 `protobuf:"varint,7,opt,name=hit_group,json=hitGroup,proto3" json:"hitGroup,omitempty"`
+	// Gun is whether the attacker's gun dealt it, rather than an ability, an item
+	// or a melee attack.
+	Gun bool `protobuf:"varint,8,opt,name=gun,proto3" json:"gun,omitempty"`
+	// DamageType is the game's number for the kind of damage, as its
+	// ECitadelDamageType names them: 1 bullet, 2 ability and 3 melee.
+	DamageType int32 `protobuf:"varint,9,opt,name=damage_type,json=damageType,proto3" json:"damageType,omitempty"`
 }
 
 func (x *TimelineHit) Reset() {
@@ -958,6 +1291,34 @@ func (x *TimelineHit) GetAmount() int32 {
 func (x *TimelineHit) GetAbilityId() uint32 {
 	if x != nil {
 		return x.AbilityId
+	}
+	return 0
+}
+
+func (x *TimelineHit) GetCritDamage() float32 {
+	if x != nil {
+		return x.CritDamage
+	}
+	return 0
+}
+
+func (x *TimelineHit) GetHitGroup() int32 {
+	if x != nil {
+		return x.HitGroup
+	}
+	return 0
+}
+
+func (x *TimelineHit) GetGun() bool {
+	if x != nil {
+		return x.Gun
+	}
+	return false
+}
+
+func (x *TimelineHit) GetDamageType() int32 {
+	if x != nil {
+		return x.DamageType
 	}
 	return 0
 }
@@ -1437,6 +1798,24 @@ func (m *MatchTimeline) CloneVT() *MatchTimeline {
 			r.Projectiles[k] = v.CloneVT()
 		}
 	}
+	if rhs := m.Incomes; rhs != nil {
+		r.Incomes = make([]*TimelineIncome, len(rhs))
+		for k, v := range rhs {
+			r.Incomes[k] = v.CloneVT()
+		}
+	}
+	if rhs := m.Dashes; rhs != nil {
+		r.Dashes = make([]*TimelineDash, len(rhs))
+		for k, v := range rhs {
+			r.Dashes[k] = v.CloneVT()
+		}
+	}
+	if rhs := m.AbilityLevels; rhs != nil {
+		r.AbilityLevels = make([]*TimelineAbilityLevel, len(rhs))
+		for k, v := range rhs {
+			r.AbilityLevels[k] = v.CloneVT()
+		}
+	}
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = slices.Clone(m.unknownFields)
 	}
@@ -1444,6 +1823,62 @@ func (m *MatchTimeline) CloneVT() *MatchTimeline {
 }
 
 func (m *MatchTimeline) CloneMessageVT() protobuf_go_lite.CloneMessage {
+	return m.CloneVT()
+}
+
+func (m *TimelineIncome) CloneVT() *TimelineIncome {
+	if m == nil {
+		return (*TimelineIncome)(nil)
+	}
+	r := new(TimelineIncome)
+	r.Seconds = m.Seconds
+	r.Player = m.Player
+	r.Source = m.Source
+	r.Amount = m.Amount
+	if len(m.unknownFields) > 0 {
+		r.unknownFields = slices.Clone(m.unknownFields)
+	}
+	return r
+}
+
+func (m *TimelineIncome) CloneMessageVT() protobuf_go_lite.CloneMessage {
+	return m.CloneVT()
+}
+
+func (m *TimelineDash) CloneVT() *TimelineDash {
+	if m == nil {
+		return (*TimelineDash)(nil)
+	}
+	r := new(TimelineDash)
+	r.Seconds = m.Seconds
+	r.Player = m.Player
+	r.Kind = m.Kind
+	if len(m.unknownFields) > 0 {
+		r.unknownFields = slices.Clone(m.unknownFields)
+	}
+	return r
+}
+
+func (m *TimelineDash) CloneMessageVT() protobuf_go_lite.CloneMessage {
+	return m.CloneVT()
+}
+
+func (m *TimelineAbilityLevel) CloneVT() *TimelineAbilityLevel {
+	if m == nil {
+		return (*TimelineAbilityLevel)(nil)
+	}
+	r := new(TimelineAbilityLevel)
+	r.Seconds = m.Seconds
+	r.Player = m.Player
+	r.AbilityId = m.AbilityId
+	r.UpgradeInfo = m.UpgradeInfo
+	if len(m.unknownFields) > 0 {
+		r.unknownFields = slices.Clone(m.unknownFields)
+	}
+	return r
+}
+
+func (m *TimelineAbilityLevel) CloneMessageVT() protobuf_go_lite.CloneMessage {
 	return m.CloneVT()
 }
 
@@ -1622,6 +2057,30 @@ func (m *TimelinePlayer) CloneVT() *TimelinePlayer {
 	if rhs := m.NeutralDamage; rhs != nil {
 		r.NeutralDamage = slices.Clone(rhs)
 	}
+	if rhs := m.HeroDamageTotal; rhs != nil {
+		r.HeroDamageTotal = slices.Clone(rhs)
+	}
+	if rhs := m.HeroHealing; rhs != nil {
+		r.HeroHealing = slices.Clone(rhs)
+	}
+	if rhs := m.SelfHealing; rhs != nil {
+		r.SelfHealing = slices.Clone(rhs)
+	}
+	if rhs := m.ObjectiveDamageTotal; rhs != nil {
+		r.ObjectiveDamageTotal = slices.Clone(rhs)
+	}
+	if rhs := m.Shots; rhs != nil {
+		r.Shots = slices.Clone(rhs)
+	}
+	if rhs := m.BulletHits; rhs != nil {
+		r.BulletHits = slices.Clone(rhs)
+	}
+	if rhs := m.InCombat; rhs != nil {
+		r.InCombat = slices.Clone(rhs)
+	}
+	if rhs := m.Move; rhs != nil {
+		r.Move = slices.Clone(rhs)
+	}
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = slices.Clone(m.unknownFields)
 	}
@@ -1672,6 +2131,10 @@ func (m *TimelineHit) CloneVT() *TimelineHit {
 	r.Victim = m.Victim
 	r.Amount = m.Amount
 	r.AbilityId = m.AbilityId
+	r.CritDamage = m.CritDamage
+	r.HitGroup = m.HitGroup
+	r.Gun = m.Gun
+	r.DamageType = m.DamageType
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = slices.Clone(m.unknownFields)
 	}
@@ -2059,11 +2522,146 @@ func (this *MatchTimeline) EqualVT(that *MatchTimeline) bool {
 			}
 		}
 	}
+	if len(this.Incomes) != len(that.Incomes) {
+		return false
+	}
+	for i, vx := range this.Incomes {
+		vy := that.Incomes[i]
+		if p, q := vx, vy; p != q {
+			if p == nil {
+				p = &TimelineIncome{}
+			}
+			if q == nil {
+				q = &TimelineIncome{}
+			}
+			if !p.EqualVT(q) {
+				return false
+			}
+		}
+	}
+	if len(this.Dashes) != len(that.Dashes) {
+		return false
+	}
+	for i, vx := range this.Dashes {
+		vy := that.Dashes[i]
+		if p, q := vx, vy; p != q {
+			if p == nil {
+				p = &TimelineDash{}
+			}
+			if q == nil {
+				q = &TimelineDash{}
+			}
+			if !p.EqualVT(q) {
+				return false
+			}
+		}
+	}
+	if len(this.AbilityLevels) != len(that.AbilityLevels) {
+		return false
+	}
+	for i, vx := range this.AbilityLevels {
+		vy := that.AbilityLevels[i]
+		if p, q := vx, vy; p != q {
+			if p == nil {
+				p = &TimelineAbilityLevel{}
+			}
+			if q == nil {
+				q = &TimelineAbilityLevel{}
+			}
+			if !p.EqualVT(q) {
+				return false
+			}
+		}
+	}
 	return string(this.unknownFields) == string(that.unknownFields)
 }
 
 func (this *MatchTimeline) EqualMessageVT(thatMsg any) bool {
 	that, ok := thatMsg.(*MatchTimeline)
+	if !ok {
+		return false
+	}
+	return this.EqualVT(that)
+}
+
+func (this *TimelineIncome) EqualVT(that *TimelineIncome) bool {
+	if this == that {
+		return true
+	} else if this == nil || that == nil {
+		return false
+	}
+	if this.Seconds != that.Seconds {
+		return false
+	}
+	if this.Player != that.Player {
+		return false
+	}
+	if this.Source != that.Source {
+		return false
+	}
+	if this.Amount != that.Amount {
+		return false
+	}
+	return string(this.unknownFields) == string(that.unknownFields)
+}
+
+func (this *TimelineIncome) EqualMessageVT(thatMsg any) bool {
+	that, ok := thatMsg.(*TimelineIncome)
+	if !ok {
+		return false
+	}
+	return this.EqualVT(that)
+}
+
+func (this *TimelineDash) EqualVT(that *TimelineDash) bool {
+	if this == that {
+		return true
+	} else if this == nil || that == nil {
+		return false
+	}
+	if this.Seconds != that.Seconds {
+		return false
+	}
+	if this.Player != that.Player {
+		return false
+	}
+	if this.Kind != that.Kind {
+		return false
+	}
+	return string(this.unknownFields) == string(that.unknownFields)
+}
+
+func (this *TimelineDash) EqualMessageVT(thatMsg any) bool {
+	that, ok := thatMsg.(*TimelineDash)
+	if !ok {
+		return false
+	}
+	return this.EqualVT(that)
+}
+
+func (this *TimelineAbilityLevel) EqualVT(that *TimelineAbilityLevel) bool {
+	if this == that {
+		return true
+	} else if this == nil || that == nil {
+		return false
+	}
+	if this.Seconds != that.Seconds {
+		return false
+	}
+	if this.Player != that.Player {
+		return false
+	}
+	if this.AbilityId != that.AbilityId {
+		return false
+	}
+	if this.UpgradeInfo != that.UpgradeInfo {
+		return false
+	}
+	return string(this.unknownFields) == string(that.unknownFields)
+}
+
+func (this *TimelineAbilityLevel) EqualMessageVT(thatMsg any) bool {
+	that, ok := thatMsg.(*TimelineAbilityLevel)
 	if !ok {
 		return false
 	}
@@ -2446,6 +3044,78 @@ func (this *TimelinePlayer) EqualVT(that *TimelinePlayer) bool {
 			return false
 		}
 	}
+	if len(this.HeroDamageTotal) != len(that.HeroDamageTotal) {
+		return false
+	}
+	for i, vx := range this.HeroDamageTotal {
+		vy := that.HeroDamageTotal[i]
+		if vx != vy {
+			return false
+		}
+	}
+	if len(this.HeroHealing) != len(that.HeroHealing) {
+		return false
+	}
+	for i, vx := range this.HeroHealing {
+		vy := that.HeroHealing[i]
+		if vx != vy {
+			return false
+		}
+	}
+	if len(this.SelfHealing) != len(that.SelfHealing) {
+		return false
+	}
+	for i, vx := range this.SelfHealing {
+		vy := that.SelfHealing[i]
+		if vx != vy {
+			return false
+		}
+	}
+	if len(this.ObjectiveDamageTotal) != len(that.ObjectiveDamageTotal) {
+		return false
+	}
+	for i, vx := range this.ObjectiveDamageTotal {
+		vy := that.ObjectiveDamageTotal[i]
+		if vx != vy {
+			return false
+		}
+	}
+	if len(this.Shots) != len(that.Shots) {
+		return false
+	}
+	for i, vx := range this.Shots {
+		vy := that.Shots[i]
+		if vx != vy {
+			return false
+		}
+	}
+	if len(this.BulletHits) != len(that.BulletHits) {
+		return false
+	}
+	for i, vx := range this.BulletHits {
+		vy := that.BulletHits[i]
+		if vx != vy {
+			return false
+		}
+	}
+	if len(this.InCombat) != len(that.InCombat) {
+		return false
+	}
+	for i, vx := range this.InCombat {
+		vy := that.InCombat[i]
+		if vx != vy {
+			return false
+		}
+	}
+	if len(this.Move) != len(that.Move) {
+		return false
+	}
+	for i, vx := range this.Move {
+		vy := that.Move[i]
+		if vx != vy {
+			return false
+		}
+	}
 	return string(this.unknownFields) == string(that.unknownFields)
 }
 
@@ -2538,6 +3208,18 @@ func (this *TimelineHit) EqualVT(that *TimelineHit) bool {
 		return false
 	}
 	if this.AbilityId != that.AbilityId {
+		return false
+	}
+	if this.CritDamage != that.CritDamage {
+		return false
+	}
+	if this.HitGroup != that.HitGroup {
+		return false
+	}
+	if this.Gun != that.Gun {
+		return false
+	}
+	if this.DamageType != that.DamageType {
 		return false
 	}
 	return string(this.unknownFields) == string(that.unknownFields)
@@ -2786,6 +3468,86 @@ func (this *TimelineObject) EqualMessageVT(thatMsg any) bool {
 		return false
 	}
 	return this.EqualVT(that)
+}
+
+// MarshalProtoJSON marshals the TimelineDashKind to JSON.
+func (x TimelineDashKind) MarshalProtoJSON(s *json.MarshalState) {
+	s.WriteEnum(int32(x), TimelineDashKind_name)
+}
+
+// MarshalText marshals the TimelineDashKind to text.
+func (x TimelineDashKind) MarshalText() ([]byte, error) {
+	return []byte(json.GetEnumString(int32(x), TimelineDashKind_name)), nil
+}
+
+// MarshalJSON marshals the TimelineDashKind to JSON.
+func (x TimelineDashKind) MarshalJSON() ([]byte, error) {
+	return json.DefaultMarshalerConfig.Marshal(x)
+}
+
+// UnmarshalProtoJSON unmarshals the TimelineDashKind from JSON.
+func (x *TimelineDashKind) UnmarshalProtoJSON(s *json.UnmarshalState) {
+	v := s.ReadEnum(TimelineDashKind_value)
+	if err := s.Err(); err != nil {
+		s.SetErrorf("could not read TimelineDashKind enum: %v", err)
+		return
+	}
+	*x = TimelineDashKind(v)
+}
+
+// UnmarshalText unmarshals the TimelineDashKind from text.
+func (x *TimelineDashKind) UnmarshalText(b []byte) error {
+	i, err := json.ParseEnumString(string(b), TimelineDashKind_value)
+	if err != nil {
+		return err
+	}
+	*x = TimelineDashKind(i)
+	return nil
+}
+
+// UnmarshalJSON unmarshals the TimelineDashKind from JSON.
+func (x *TimelineDashKind) UnmarshalJSON(b []byte) error {
+	return json.DefaultUnmarshalerConfig.Unmarshal(b, x)
+}
+
+// MarshalProtoJSON marshals the TimelineMove to JSON.
+func (x TimelineMove) MarshalProtoJSON(s *json.MarshalState) {
+	s.WriteEnum(int32(x), TimelineMove_name)
+}
+
+// MarshalText marshals the TimelineMove to text.
+func (x TimelineMove) MarshalText() ([]byte, error) {
+	return []byte(json.GetEnumString(int32(x), TimelineMove_name)), nil
+}
+
+// MarshalJSON marshals the TimelineMove to JSON.
+func (x TimelineMove) MarshalJSON() ([]byte, error) {
+	return json.DefaultMarshalerConfig.Marshal(x)
+}
+
+// UnmarshalProtoJSON unmarshals the TimelineMove from JSON.
+func (x *TimelineMove) UnmarshalProtoJSON(s *json.UnmarshalState) {
+	v := s.ReadEnum(TimelineMove_value)
+	if err := s.Err(); err != nil {
+		s.SetErrorf("could not read TimelineMove enum: %v", err)
+		return
+	}
+	*x = TimelineMove(v)
+}
+
+// UnmarshalText unmarshals the TimelineMove from text.
+func (x *TimelineMove) UnmarshalText(b []byte) error {
+	i, err := json.ParseEnumString(string(b), TimelineMove_value)
+	if err != nil {
+		return err
+	}
+	*x = TimelineMove(i)
+	return nil
+}
+
+// UnmarshalJSON unmarshals the TimelineMove from JSON.
+func (x *TimelineMove) UnmarshalJSON(b []byte) error {
+	return json.DefaultUnmarshalerConfig.Unmarshal(b, x)
 }
 
 // MarshalProtoJSON marshals the TimelineMeleeKind to JSON.
@@ -3084,6 +3846,39 @@ func (x *MatchTimeline) MarshalProtoJSON(s *json.MarshalState) {
 		}
 		s.WriteArrayEnd()
 	}
+	if len(x.Incomes) > 0 || s.HasField("incomes") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("incomes")
+		s.WriteArrayStart()
+		var wroteElement bool
+		for _, element := range x.Incomes {
+			s.WriteMoreIf(&wroteElement)
+			element.MarshalProtoJSON(s.WithField("incomes"))
+		}
+		s.WriteArrayEnd()
+	}
+	if len(x.Dashes) > 0 || s.HasField("dashes") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("dashes")
+		s.WriteArrayStart()
+		var wroteElement bool
+		for _, element := range x.Dashes {
+			s.WriteMoreIf(&wroteElement)
+			element.MarshalProtoJSON(s.WithField("dashes"))
+		}
+		s.WriteArrayEnd()
+	}
+	if len(x.AbilityLevels) > 0 || s.HasField("abilityLevels") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("abilityLevels")
+		s.WriteArrayStart()
+		var wroteElement bool
+		for _, element := range x.AbilityLevels {
+			s.WriteMoreIf(&wroteElement)
+			element.MarshalProtoJSON(s.WithField("abilityLevels"))
+		}
+		s.WriteArrayEnd()
+	}
 	s.WriteObjectEnd()
 }
 
@@ -3350,12 +4145,256 @@ func (x *MatchTimeline) UnmarshalProtoJSON(s *json.UnmarshalState) {
 				}
 				x.Projectiles = append(x.Projectiles, v)
 			})
+		case "incomes":
+			s.AddField("incomes")
+			if s.ReadNil() {
+				x.Incomes = nil
+				return
+			}
+			s.ReadArray(func() {
+				if s.ReadNil() {
+					x.Incomes = append(x.Incomes, nil)
+					return
+				}
+				v := &TimelineIncome{}
+				v.UnmarshalProtoJSON(s.WithField("incomes", false))
+				if s.Err() != nil {
+					return
+				}
+				x.Incomes = append(x.Incomes, v)
+			})
+		case "dashes":
+			s.AddField("dashes")
+			if s.ReadNil() {
+				x.Dashes = nil
+				return
+			}
+			s.ReadArray(func() {
+				if s.ReadNil() {
+					x.Dashes = append(x.Dashes, nil)
+					return
+				}
+				v := &TimelineDash{}
+				v.UnmarshalProtoJSON(s.WithField("dashes", false))
+				if s.Err() != nil {
+					return
+				}
+				x.Dashes = append(x.Dashes, v)
+			})
+		case "ability_levels", "abilityLevels":
+			s.AddField("ability_levels")
+			if s.ReadNil() {
+				x.AbilityLevels = nil
+				return
+			}
+			s.ReadArray(func() {
+				if s.ReadNil() {
+					x.AbilityLevels = append(x.AbilityLevels, nil)
+					return
+				}
+				v := &TimelineAbilityLevel{}
+				v.UnmarshalProtoJSON(s.WithField("ability_levels", false))
+				if s.Err() != nil {
+					return
+				}
+				x.AbilityLevels = append(x.AbilityLevels, v)
+			})
 		}
 	})
 }
 
 // UnmarshalJSON unmarshals the MatchTimeline from JSON.
 func (x *MatchTimeline) UnmarshalJSON(b []byte) error {
+	return json.DefaultUnmarshalerConfig.Unmarshal(b, x)
+}
+
+// MarshalProtoJSON marshals the TimelineIncome message to JSON.
+func (x *TimelineIncome) MarshalProtoJSON(s *json.MarshalState) {
+	if x == nil {
+		s.WriteNil()
+		return
+	}
+	s.WriteObjectStart()
+	var wroteField bool
+	if x.Seconds != 0 || s.HasField("seconds") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("seconds")
+		s.WriteFloat64(x.Seconds)
+	}
+	if x.Player != 0 || s.HasField("player") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("player")
+		s.WriteUint32(x.Player)
+	}
+	if x.Source != 0 || s.HasField("source") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("source")
+		s.WriteInt32(x.Source)
+	}
+	if x.Amount != 0 || s.HasField("amount") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("amount")
+		s.WriteInt32(x.Amount)
+	}
+	s.WriteObjectEnd()
+}
+
+// MarshalJSON marshals the TimelineIncome to JSON.
+func (x *TimelineIncome) MarshalJSON() ([]byte, error) {
+	return json.DefaultMarshalerConfig.Marshal(x)
+}
+
+// UnmarshalProtoJSON unmarshals the TimelineIncome message from JSON.
+func (x *TimelineIncome) UnmarshalProtoJSON(s *json.UnmarshalState) {
+	if s.ReadNil() {
+		return
+	}
+	s.ReadObject(func(key string) {
+		switch key {
+		default:
+			s.Skip() // ignore unknown field
+		case "seconds":
+			s.AddField("seconds")
+			x.Seconds = s.ReadFloat64()
+		case "player":
+			s.AddField("player")
+			x.Player = s.ReadUint32()
+		case "source":
+			s.AddField("source")
+			x.Source = s.ReadInt32()
+		case "amount":
+			s.AddField("amount")
+			x.Amount = s.ReadInt32()
+		}
+	})
+}
+
+// UnmarshalJSON unmarshals the TimelineIncome from JSON.
+func (x *TimelineIncome) UnmarshalJSON(b []byte) error {
+	return json.DefaultUnmarshalerConfig.Unmarshal(b, x)
+}
+
+// MarshalProtoJSON marshals the TimelineDash message to JSON.
+func (x *TimelineDash) MarshalProtoJSON(s *json.MarshalState) {
+	if x == nil {
+		s.WriteNil()
+		return
+	}
+	s.WriteObjectStart()
+	var wroteField bool
+	if x.Seconds != 0 || s.HasField("seconds") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("seconds")
+		s.WriteFloat64(x.Seconds)
+	}
+	if x.Player != 0 || s.HasField("player") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("player")
+		s.WriteUint32(x.Player)
+	}
+	if x.Kind != 0 || s.HasField("kind") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("kind")
+		x.Kind.MarshalProtoJSON(s)
+	}
+	s.WriteObjectEnd()
+}
+
+// MarshalJSON marshals the TimelineDash to JSON.
+func (x *TimelineDash) MarshalJSON() ([]byte, error) {
+	return json.DefaultMarshalerConfig.Marshal(x)
+}
+
+// UnmarshalProtoJSON unmarshals the TimelineDash message from JSON.
+func (x *TimelineDash) UnmarshalProtoJSON(s *json.UnmarshalState) {
+	if s.ReadNil() {
+		return
+	}
+	s.ReadObject(func(key string) {
+		switch key {
+		default:
+			s.Skip() // ignore unknown field
+		case "seconds":
+			s.AddField("seconds")
+			x.Seconds = s.ReadFloat64()
+		case "player":
+			s.AddField("player")
+			x.Player = s.ReadUint32()
+		case "kind":
+			s.AddField("kind")
+			x.Kind.UnmarshalProtoJSON(s)
+		}
+	})
+}
+
+// UnmarshalJSON unmarshals the TimelineDash from JSON.
+func (x *TimelineDash) UnmarshalJSON(b []byte) error {
+	return json.DefaultUnmarshalerConfig.Unmarshal(b, x)
+}
+
+// MarshalProtoJSON marshals the TimelineAbilityLevel message to JSON.
+func (x *TimelineAbilityLevel) MarshalProtoJSON(s *json.MarshalState) {
+	if x == nil {
+		s.WriteNil()
+		return
+	}
+	s.WriteObjectStart()
+	var wroteField bool
+	if x.Seconds != 0 || s.HasField("seconds") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("seconds")
+		s.WriteFloat64(x.Seconds)
+	}
+	if x.Player != 0 || s.HasField("player") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("player")
+		s.WriteUint32(x.Player)
+	}
+	if x.AbilityId != 0 || s.HasField("abilityId") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("abilityId")
+		s.WriteUint32(x.AbilityId)
+	}
+	if x.UpgradeInfo != 0 || s.HasField("upgradeInfo") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("upgradeInfo")
+		s.WriteUint32(x.UpgradeInfo)
+	}
+	s.WriteObjectEnd()
+}
+
+// MarshalJSON marshals the TimelineAbilityLevel to JSON.
+func (x *TimelineAbilityLevel) MarshalJSON() ([]byte, error) {
+	return json.DefaultMarshalerConfig.Marshal(x)
+}
+
+// UnmarshalProtoJSON unmarshals the TimelineAbilityLevel message from JSON.
+func (x *TimelineAbilityLevel) UnmarshalProtoJSON(s *json.UnmarshalState) {
+	if s.ReadNil() {
+		return
+	}
+	s.ReadObject(func(key string) {
+		switch key {
+		default:
+			s.Skip() // ignore unknown field
+		case "seconds":
+			s.AddField("seconds")
+			x.Seconds = s.ReadFloat64()
+		case "player":
+			s.AddField("player")
+			x.Player = s.ReadUint32()
+		case "ability_id", "abilityId":
+			s.AddField("ability_id")
+			x.AbilityId = s.ReadUint32()
+		case "upgrade_info", "upgradeInfo":
+			s.AddField("upgrade_info")
+			x.UpgradeInfo = s.ReadUint32()
+		}
+	})
+}
+
+// UnmarshalJSON unmarshals the TimelineAbilityLevel from JSON.
+func (x *TimelineAbilityLevel) UnmarshalJSON(b []byte) error {
 	return json.DefaultUnmarshalerConfig.Unmarshal(b, x)
 }
 
@@ -3829,6 +4868,52 @@ func (x *TimelinePlayer) MarshalProtoJSON(s *json.MarshalState) {
 		s.WriteObjectField("neutralDamage")
 		s.WriteInt32Array(x.NeutralDamage)
 	}
+	if len(x.HeroDamageTotal) > 0 || s.HasField("heroDamageTotal") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("heroDamageTotal")
+		s.WriteInt32Array(x.HeroDamageTotal)
+	}
+	if len(x.HeroHealing) > 0 || s.HasField("heroHealing") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("heroHealing")
+		s.WriteInt32Array(x.HeroHealing)
+	}
+	if len(x.SelfHealing) > 0 || s.HasField("selfHealing") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("selfHealing")
+		s.WriteInt32Array(x.SelfHealing)
+	}
+	if len(x.ObjectiveDamageTotal) > 0 || s.HasField("objectiveDamageTotal") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("objectiveDamageTotal")
+		s.WriteInt32Array(x.ObjectiveDamageTotal)
+	}
+	if len(x.Shots) > 0 || s.HasField("shots") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("shots")
+		s.WriteInt32Array(x.Shots)
+	}
+	if len(x.BulletHits) > 0 || s.HasField("bulletHits") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("bulletHits")
+		s.WriteInt32Array(x.BulletHits)
+	}
+	if len(x.InCombat) > 0 || s.HasField("inCombat") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("inCombat")
+		s.WriteBoolArray(x.InCombat)
+	}
+	if len(x.Move) > 0 || s.HasField("move") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("move")
+		s.WriteArrayStart()
+		var wroteElement bool
+		for _, element := range x.Move {
+			s.WriteMoreIf(&wroteElement)
+			element.MarshalProtoJSON(s)
+		}
+		s.WriteArrayEnd()
+	}
 	s.WriteObjectEnd()
 }
 
@@ -4018,6 +5103,66 @@ func (x *TimelinePlayer) UnmarshalProtoJSON(s *json.UnmarshalState) {
 				return
 			}
 			x.NeutralDamage = s.ReadInt32Array()
+		case "hero_damage_total", "heroDamageTotal":
+			s.AddField("hero_damage_total")
+			if s.ReadNil() {
+				x.HeroDamageTotal = nil
+				return
+			}
+			x.HeroDamageTotal = s.ReadInt32Array()
+		case "hero_healing", "heroHealing":
+			s.AddField("hero_healing")
+			if s.ReadNil() {
+				x.HeroHealing = nil
+				return
+			}
+			x.HeroHealing = s.ReadInt32Array()
+		case "self_healing", "selfHealing":
+			s.AddField("self_healing")
+			if s.ReadNil() {
+				x.SelfHealing = nil
+				return
+			}
+			x.SelfHealing = s.ReadInt32Array()
+		case "objective_damage_total", "objectiveDamageTotal":
+			s.AddField("objective_damage_total")
+			if s.ReadNil() {
+				x.ObjectiveDamageTotal = nil
+				return
+			}
+			x.ObjectiveDamageTotal = s.ReadInt32Array()
+		case "shots":
+			s.AddField("shots")
+			if s.ReadNil() {
+				x.Shots = nil
+				return
+			}
+			x.Shots = s.ReadInt32Array()
+		case "bullet_hits", "bulletHits":
+			s.AddField("bullet_hits")
+			if s.ReadNil() {
+				x.BulletHits = nil
+				return
+			}
+			x.BulletHits = s.ReadInt32Array()
+		case "in_combat", "inCombat":
+			s.AddField("in_combat")
+			if s.ReadNil() {
+				x.InCombat = nil
+				return
+			}
+			x.InCombat = s.ReadBoolArray()
+		case "move":
+			s.AddField("move")
+			if s.ReadNil() {
+				x.Move = nil
+				return
+			}
+			s.ReadArray(func() {
+				var v TimelineMove
+				v.UnmarshalProtoJSON(s)
+				x.Move = append(x.Move, v)
+			})
 		}
 	})
 }
@@ -4154,6 +5299,26 @@ func (x *TimelineHit) MarshalProtoJSON(s *json.MarshalState) {
 		s.WriteObjectField("abilityId")
 		s.WriteUint32(x.AbilityId)
 	}
+	if x.CritDamage != 0 || s.HasField("critDamage") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("critDamage")
+		s.WriteFloat32(x.CritDamage)
+	}
+	if x.HitGroup != 0 || s.HasField("hitGroup") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("hitGroup")
+		s.WriteInt32(x.HitGroup)
+	}
+	if x.Gun || s.HasField("gun") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("gun")
+		s.WriteBool(x.Gun)
+	}
+	if x.DamageType != 0 || s.HasField("damageType") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("damageType")
+		s.WriteInt32(x.DamageType)
+	}
 	s.WriteObjectEnd()
 }
 
@@ -4186,6 +5351,18 @@ func (x *TimelineHit) UnmarshalProtoJSON(s *json.UnmarshalState) {
 		case "ability_id", "abilityId":
 			s.AddField("ability_id")
 			x.AbilityId = s.ReadUint32()
+		case "crit_damage", "critDamage":
+			s.AddField("crit_damage")
+			x.CritDamage = s.ReadFloat32()
+		case "hit_group", "hitGroup":
+			s.AddField("hit_group")
+			x.HitGroup = s.ReadInt32()
+		case "gun":
+			s.AddField("gun")
+			x.Gun = s.ReadBool()
+		case "damage_type", "damageType":
+			s.AddField("damage_type")
+			x.DamageType = s.ReadInt32()
 		}
 	})
 }
@@ -4729,6 +5906,48 @@ func (m *MatchTimeline) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
+	if len(m.AbilityLevels) > 0 {
+		for iNdEx := len(m.AbilityLevels) - 1; iNdEx >= 0; iNdEx-- {
+			size, err := m.AbilityLevels[iNdEx].MarshalToSizedBufferVT(dAtA[:i])
+			if err != nil {
+				return 0, err
+			}
+			i -= size
+			i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(size))
+			i--
+			dAtA[i] = 0x1
+			i--
+			dAtA[i] = 0xaa
+		}
+	}
+	if len(m.Dashes) > 0 {
+		for iNdEx := len(m.Dashes) - 1; iNdEx >= 0; iNdEx-- {
+			size, err := m.Dashes[iNdEx].MarshalToSizedBufferVT(dAtA[:i])
+			if err != nil {
+				return 0, err
+			}
+			i -= size
+			i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(size))
+			i--
+			dAtA[i] = 0x1
+			i--
+			dAtA[i] = 0xa2
+		}
+	}
+	if len(m.Incomes) > 0 {
+		for iNdEx := len(m.Incomes) - 1; iNdEx >= 0; iNdEx-- {
+			size, err := m.Incomes[iNdEx].MarshalToSizedBufferVT(dAtA[:i])
+			if err != nil {
+				return 0, err
+			}
+			i -= size
+			i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(size))
+			i--
+			dAtA[i] = 0x1
+			i--
+			dAtA[i] = 0x9a
+		}
+	}
 	if len(m.Projectiles) > 0 {
 		for iNdEx := len(m.Projectiles) - 1; iNdEx >= 0; iNdEx-- {
 			size, err := m.Projectiles[iNdEx].MarshalToSizedBufferVT(dAtA[:i])
@@ -4917,6 +6136,163 @@ func (m *MatchTimeline) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 	if m.DurationSeconds != 0 {
 		i -= 8
 		binary.LittleEndian.PutUint64(dAtA[i:], uint64(math.Float64bits(float64(m.DurationSeconds))))
+		i--
+		dAtA[i] = 0x9
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *TimelineIncome) MarshalVT() (dAtA []byte, err error) {
+	if m == nil {
+		return nil, nil
+	}
+	size := m.SizeVT()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBufferVT(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *TimelineIncome) MarshalToVT(dAtA []byte) (int, error) {
+	size := m.SizeVT()
+	return m.MarshalToSizedBufferVT(dAtA[:size])
+}
+
+func (m *TimelineIncome) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
+	if m == nil {
+		return 0, nil
+	}
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.unknownFields != nil {
+		i -= len(m.unknownFields)
+		copy(dAtA[i:], m.unknownFields)
+	}
+	if m.Amount != 0 {
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(m.Amount))
+		i--
+		dAtA[i] = 0x20
+	}
+	if m.Source != 0 {
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(m.Source))
+		i--
+		dAtA[i] = 0x18
+	}
+	if m.Player != 0 {
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(m.Player))
+		i--
+		dAtA[i] = 0x10
+	}
+	if m.Seconds != 0 {
+		i -= 8
+		binary.LittleEndian.PutUint64(dAtA[i:], uint64(math.Float64bits(float64(m.Seconds))))
+		i--
+		dAtA[i] = 0x9
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *TimelineDash) MarshalVT() (dAtA []byte, err error) {
+	if m == nil {
+		return nil, nil
+	}
+	size := m.SizeVT()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBufferVT(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *TimelineDash) MarshalToVT(dAtA []byte) (int, error) {
+	size := m.SizeVT()
+	return m.MarshalToSizedBufferVT(dAtA[:size])
+}
+
+func (m *TimelineDash) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
+	if m == nil {
+		return 0, nil
+	}
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.unknownFields != nil {
+		i -= len(m.unknownFields)
+		copy(dAtA[i:], m.unknownFields)
+	}
+	if m.Kind != 0 {
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(m.Kind))
+		i--
+		dAtA[i] = 0x18
+	}
+	if m.Player != 0 {
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(m.Player))
+		i--
+		dAtA[i] = 0x10
+	}
+	if m.Seconds != 0 {
+		i -= 8
+		binary.LittleEndian.PutUint64(dAtA[i:], uint64(math.Float64bits(float64(m.Seconds))))
+		i--
+		dAtA[i] = 0x9
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *TimelineAbilityLevel) MarshalVT() (dAtA []byte, err error) {
+	if m == nil {
+		return nil, nil
+	}
+	size := m.SizeVT()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBufferVT(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *TimelineAbilityLevel) MarshalToVT(dAtA []byte) (int, error) {
+	size := m.SizeVT()
+	return m.MarshalToSizedBufferVT(dAtA[:size])
+}
+
+func (m *TimelineAbilityLevel) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
+	if m == nil {
+		return 0, nil
+	}
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.unknownFields != nil {
+		i -= len(m.unknownFields)
+		copy(dAtA[i:], m.unknownFields)
+	}
+	if m.UpgradeInfo != 0 {
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(m.UpgradeInfo))
+		i--
+		dAtA[i] = 0x20
+	}
+	if m.AbilityId != 0 {
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(m.AbilityId))
+		i--
+		dAtA[i] = 0x18
+	}
+	if m.Player != 0 {
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(m.Player))
+		i--
+		dAtA[i] = 0x10
+	}
+	if m.Seconds != 0 {
+		i -= 8
+		binary.LittleEndian.PutUint64(dAtA[i:], uint64(math.Float64bits(float64(m.Seconds))))
 		i--
 		dAtA[i] = 0x9
 	}
@@ -5235,14 +6611,14 @@ func (m *TimelinePlayer) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
-	if len(m.NeutralDamage) > 0 {
+	if len(m.Move) > 0 {
 		var pksize2 int
-		for _, num := range m.NeutralDamage {
+		for _, num := range m.Move {
 			pksize2 += protobuf_go_lite.SizeOfVarint(uint64(num))
 		}
 		i -= pksize2
 		j1 := i
-		for _, num1 := range m.NeutralDamage {
+		for _, num1 := range m.Move {
 			num := uint64(num1)
 			for num >= 1<<7 {
 				dAtA[j1] = uint8(uint64(num)&0x7f | 0x80)
@@ -5253,6 +6629,182 @@ func (m *TimelinePlayer) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 			j1++
 		}
 		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(pksize2))
+		i--
+		dAtA[i] = 0x2
+		i--
+		dAtA[i] = 0xa2
+	}
+	if len(m.InCombat) > 0 {
+		for iNdEx := len(m.InCombat) - 1; iNdEx >= 0; iNdEx-- {
+			i--
+			if m.InCombat[iNdEx] {
+				dAtA[i] = 1
+			} else {
+				dAtA[i] = 0
+			}
+		}
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(len(m.InCombat)))
+		i--
+		dAtA[i] = 0x2
+		i--
+		dAtA[i] = 0x9a
+	}
+	if len(m.BulletHits) > 0 {
+		var pksize4 int
+		for _, num := range m.BulletHits {
+			pksize4 += protobuf_go_lite.SizeOfVarint(uint64(num))
+		}
+		i -= pksize4
+		j3 := i
+		for _, num1 := range m.BulletHits {
+			num := uint64(num1)
+			for num >= 1<<7 {
+				dAtA[j3] = uint8(uint64(num)&0x7f | 0x80)
+				num >>= 7
+				j3++
+			}
+			dAtA[j3] = uint8(num)
+			j3++
+		}
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(pksize4))
+		i--
+		dAtA[i] = 0x2
+		i--
+		dAtA[i] = 0x92
+	}
+	if len(m.Shots) > 0 {
+		var pksize6 int
+		for _, num := range m.Shots {
+			pksize6 += protobuf_go_lite.SizeOfVarint(uint64(num))
+		}
+		i -= pksize6
+		j5 := i
+		for _, num1 := range m.Shots {
+			num := uint64(num1)
+			for num >= 1<<7 {
+				dAtA[j5] = uint8(uint64(num)&0x7f | 0x80)
+				num >>= 7
+				j5++
+			}
+			dAtA[j5] = uint8(num)
+			j5++
+		}
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(pksize6))
+		i--
+		dAtA[i] = 0x2
+		i--
+		dAtA[i] = 0x8a
+	}
+	if len(m.ObjectiveDamageTotal) > 0 {
+		var pksize8 int
+		for _, num := range m.ObjectiveDamageTotal {
+			pksize8 += protobuf_go_lite.SizeOfVarint(uint64(num))
+		}
+		i -= pksize8
+		j7 := i
+		for _, num1 := range m.ObjectiveDamageTotal {
+			num := uint64(num1)
+			for num >= 1<<7 {
+				dAtA[j7] = uint8(uint64(num)&0x7f | 0x80)
+				num >>= 7
+				j7++
+			}
+			dAtA[j7] = uint8(num)
+			j7++
+		}
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(pksize8))
+		i--
+		dAtA[i] = 0x2
+		i--
+		dAtA[i] = 0x82
+	}
+	if len(m.SelfHealing) > 0 {
+		var pksize10 int
+		for _, num := range m.SelfHealing {
+			pksize10 += protobuf_go_lite.SizeOfVarint(uint64(num))
+		}
+		i -= pksize10
+		j9 := i
+		for _, num1 := range m.SelfHealing {
+			num := uint64(num1)
+			for num >= 1<<7 {
+				dAtA[j9] = uint8(uint64(num)&0x7f | 0x80)
+				num >>= 7
+				j9++
+			}
+			dAtA[j9] = uint8(num)
+			j9++
+		}
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(pksize10))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0xfa
+	}
+	if len(m.HeroHealing) > 0 {
+		var pksize12 int
+		for _, num := range m.HeroHealing {
+			pksize12 += protobuf_go_lite.SizeOfVarint(uint64(num))
+		}
+		i -= pksize12
+		j11 := i
+		for _, num1 := range m.HeroHealing {
+			num := uint64(num1)
+			for num >= 1<<7 {
+				dAtA[j11] = uint8(uint64(num)&0x7f | 0x80)
+				num >>= 7
+				j11++
+			}
+			dAtA[j11] = uint8(num)
+			j11++
+		}
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(pksize12))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0xf2
+	}
+	if len(m.HeroDamageTotal) > 0 {
+		var pksize14 int
+		for _, num := range m.HeroDamageTotal {
+			pksize14 += protobuf_go_lite.SizeOfVarint(uint64(num))
+		}
+		i -= pksize14
+		j13 := i
+		for _, num1 := range m.HeroDamageTotal {
+			num := uint64(num1)
+			for num >= 1<<7 {
+				dAtA[j13] = uint8(uint64(num)&0x7f | 0x80)
+				num >>= 7
+				j13++
+			}
+			dAtA[j13] = uint8(num)
+			j13++
+		}
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(pksize14))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0xea
+	}
+	if len(m.NeutralDamage) > 0 {
+		var pksize16 int
+		for _, num := range m.NeutralDamage {
+			pksize16 += protobuf_go_lite.SizeOfVarint(uint64(num))
+		}
+		i -= pksize16
+		j15 := i
+		for _, num1 := range m.NeutralDamage {
+			num := uint64(num1)
+			for num >= 1<<7 {
+				dAtA[j15] = uint8(uint64(num)&0x7f | 0x80)
+				num >>= 7
+				j15++
+			}
+			dAtA[j15] = uint8(num)
+			j15++
+		}
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(pksize16))
 		i--
 		dAtA[i] = 0x1
 		i--
@@ -5266,23 +6818,23 @@ func (m *TimelinePlayer) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		dAtA[i] = 0xd8
 	}
 	if len(m.TrooperDamageTaken) > 0 {
-		var pksize4 int
+		var pksize18 int
 		for _, num := range m.TrooperDamageTaken {
-			pksize4 += protobuf_go_lite.SizeOfVarint(uint64(num))
+			pksize18 += protobuf_go_lite.SizeOfVarint(uint64(num))
 		}
-		i -= pksize4
-		j3 := i
+		i -= pksize18
+		j17 := i
 		for _, num1 := range m.TrooperDamageTaken {
 			num := uint64(num1)
 			for num >= 1<<7 {
-				dAtA[j3] = uint8(uint64(num)&0x7f | 0x80)
+				dAtA[j17] = uint8(uint64(num)&0x7f | 0x80)
 				num >>= 7
-				j3++
+				j17++
 			}
-			dAtA[j3] = uint8(num)
-			j3++
+			dAtA[j17] = uint8(num)
+			j17++
 		}
-		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(pksize4))
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(pksize18))
 		i--
 		dAtA[i] = 0x1
 		i--
@@ -5301,174 +6853,13 @@ func (m *TimelinePlayer) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		dAtA[i] = 0xca
 	}
 	if len(m.Deaths) > 0 {
-		var pksize6 int
-		for _, num := range m.Deaths {
-			pksize6 += protobuf_go_lite.SizeOfVarint(uint64(num))
-		}
-		i -= pksize6
-		j5 := i
-		for _, num1 := range m.Deaths {
-			num := uint64(num1)
-			for num >= 1<<7 {
-				dAtA[j5] = uint8(uint64(num)&0x7f | 0x80)
-				num >>= 7
-				j5++
-			}
-			dAtA[j5] = uint8(num)
-			j5++
-		}
-		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(pksize6))
-		i--
-		dAtA[i] = 0x1
-		i--
-		dAtA[i] = 0xc2
-	}
-	if len(m.Assists) > 0 {
-		var pksize8 int
-		for _, num := range m.Assists {
-			pksize8 += protobuf_go_lite.SizeOfVarint(uint64(num))
-		}
-		i -= pksize8
-		j7 := i
-		for _, num1 := range m.Assists {
-			num := uint64(num1)
-			for num >= 1<<7 {
-				dAtA[j7] = uint8(uint64(num)&0x7f | 0x80)
-				num >>= 7
-				j7++
-			}
-			dAtA[j7] = uint8(num)
-			j7++
-		}
-		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(pksize8))
-		i--
-		dAtA[i] = 0x1
-		i--
-		dAtA[i] = 0xba
-	}
-	if len(m.Kills) > 0 {
-		var pksize10 int
-		for _, num := range m.Kills {
-			pksize10 += protobuf_go_lite.SizeOfVarint(uint64(num))
-		}
-		i -= pksize10
-		j9 := i
-		for _, num1 := range m.Kills {
-			num := uint64(num1)
-			for num >= 1<<7 {
-				dAtA[j9] = uint8(uint64(num)&0x7f | 0x80)
-				num >>= 7
-				j9++
-			}
-			dAtA[j9] = uint8(num)
-			j9++
-		}
-		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(pksize10))
-		i--
-		dAtA[i] = 0x1
-		i--
-		dAtA[i] = 0xb2
-	}
-	if len(m.Denies) > 0 {
-		var pksize12 int
-		for _, num := range m.Denies {
-			pksize12 += protobuf_go_lite.SizeOfVarint(uint64(num))
-		}
-		i -= pksize12
-		j11 := i
-		for _, num1 := range m.Denies {
-			num := uint64(num1)
-			for num >= 1<<7 {
-				dAtA[j11] = uint8(uint64(num)&0x7f | 0x80)
-				num >>= 7
-				j11++
-			}
-			dAtA[j11] = uint8(num)
-			j11++
-		}
-		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(pksize12))
-		i--
-		dAtA[i] = 0x1
-		i--
-		dAtA[i] = 0xaa
-	}
-	if len(m.LastHits) > 0 {
-		var pksize14 int
-		for _, num := range m.LastHits {
-			pksize14 += protobuf_go_lite.SizeOfVarint(uint64(num))
-		}
-		i -= pksize14
-		j13 := i
-		for _, num1 := range m.LastHits {
-			num := uint64(num1)
-			for num >= 1<<7 {
-				dAtA[j13] = uint8(uint64(num)&0x7f | 0x80)
-				num >>= 7
-				j13++
-			}
-			dAtA[j13] = uint8(num)
-			j13++
-		}
-		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(pksize14))
-		i--
-		dAtA[i] = 0x1
-		i--
-		dAtA[i] = 0xa2
-	}
-	if len(m.Level) > 0 {
-		var pksize16 int
-		for _, num := range m.Level {
-			pksize16 += protobuf_go_lite.SizeOfVarint(uint64(num))
-		}
-		i -= pksize16
-		j15 := i
-		for _, num1 := range m.Level {
-			num := uint64(num1)
-			for num >= 1<<7 {
-				dAtA[j15] = uint8(uint64(num)&0x7f | 0x80)
-				num >>= 7
-				j15++
-			}
-			dAtA[j15] = uint8(num)
-			j15++
-		}
-		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(pksize16))
-		i--
-		dAtA[i] = 0x1
-		i--
-		dAtA[i] = 0x9a
-	}
-	if len(m.Souls) > 0 {
-		var pksize18 int
-		for _, num := range m.Souls {
-			pksize18 += protobuf_go_lite.SizeOfVarint(uint64(num))
-		}
-		i -= pksize18
-		j17 := i
-		for _, num1 := range m.Souls {
-			num := uint64(num1)
-			for num >= 1<<7 {
-				dAtA[j17] = uint8(uint64(num)&0x7f | 0x80)
-				num >>= 7
-				j17++
-			}
-			dAtA[j17] = uint8(num)
-			j17++
-		}
-		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(pksize18))
-		i--
-		dAtA[i] = 0x1
-		i--
-		dAtA[i] = 0x92
-	}
-	if len(m.MidBossDamage) > 0 {
 		var pksize20 int
-		for _, num := range m.MidBossDamage {
+		for _, num := range m.Deaths {
 			pksize20 += protobuf_go_lite.SizeOfVarint(uint64(num))
 		}
 		i -= pksize20
 		j19 := i
-		for _, num1 := range m.MidBossDamage {
+		for _, num1 := range m.Deaths {
 			num := uint64(num1)
 			for num >= 1<<7 {
 				dAtA[j19] = uint8(uint64(num)&0x7f | 0x80)
@@ -5482,16 +6873,16 @@ func (m *TimelinePlayer) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i--
 		dAtA[i] = 0x1
 		i--
-		dAtA[i] = 0x8a
+		dAtA[i] = 0xc2
 	}
-	if len(m.ObjectiveDamage) > 0 {
+	if len(m.Assists) > 0 {
 		var pksize22 int
-		for _, num := range m.ObjectiveDamage {
+		for _, num := range m.Assists {
 			pksize22 += protobuf_go_lite.SizeOfVarint(uint64(num))
 		}
 		i -= pksize22
 		j21 := i
-		for _, num1 := range m.ObjectiveDamage {
+		for _, num1 := range m.Assists {
 			num := uint64(num1)
 			for num >= 1<<7 {
 				dAtA[j21] = uint8(uint64(num)&0x7f | 0x80)
@@ -5505,16 +6896,16 @@ func (m *TimelinePlayer) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i--
 		dAtA[i] = 0x1
 		i--
-		dAtA[i] = 0x82
+		dAtA[i] = 0xba
 	}
-	if len(m.FarmDamage) > 0 {
+	if len(m.Kills) > 0 {
 		var pksize24 int
-		for _, num := range m.FarmDamage {
+		for _, num := range m.Kills {
 			pksize24 += protobuf_go_lite.SizeOfVarint(uint64(num))
 		}
 		i -= pksize24
 		j23 := i
-		for _, num1 := range m.FarmDamage {
+		for _, num1 := range m.Kills {
 			num := uint64(num1)
 			for num >= 1<<7 {
 				dAtA[j23] = uint8(uint64(num)&0x7f | 0x80)
@@ -5526,44 +6917,205 @@ func (m *TimelinePlayer) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		}
 		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(pksize24))
 		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0xb2
+	}
+	if len(m.Denies) > 0 {
+		var pksize26 int
+		for _, num := range m.Denies {
+			pksize26 += protobuf_go_lite.SizeOfVarint(uint64(num))
+		}
+		i -= pksize26
+		j25 := i
+		for _, num1 := range m.Denies {
+			num := uint64(num1)
+			for num >= 1<<7 {
+				dAtA[j25] = uint8(uint64(num)&0x7f | 0x80)
+				num >>= 7
+				j25++
+			}
+			dAtA[j25] = uint8(num)
+			j25++
+		}
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(pksize26))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0xaa
+	}
+	if len(m.LastHits) > 0 {
+		var pksize28 int
+		for _, num := range m.LastHits {
+			pksize28 += protobuf_go_lite.SizeOfVarint(uint64(num))
+		}
+		i -= pksize28
+		j27 := i
+		for _, num1 := range m.LastHits {
+			num := uint64(num1)
+			for num >= 1<<7 {
+				dAtA[j27] = uint8(uint64(num)&0x7f | 0x80)
+				num >>= 7
+				j27++
+			}
+			dAtA[j27] = uint8(num)
+			j27++
+		}
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(pksize28))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0xa2
+	}
+	if len(m.Level) > 0 {
+		var pksize30 int
+		for _, num := range m.Level {
+			pksize30 += protobuf_go_lite.SizeOfVarint(uint64(num))
+		}
+		i -= pksize30
+		j29 := i
+		for _, num1 := range m.Level {
+			num := uint64(num1)
+			for num >= 1<<7 {
+				dAtA[j29] = uint8(uint64(num)&0x7f | 0x80)
+				num >>= 7
+				j29++
+			}
+			dAtA[j29] = uint8(num)
+			j29++
+		}
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(pksize30))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0x9a
+	}
+	if len(m.Souls) > 0 {
+		var pksize32 int
+		for _, num := range m.Souls {
+			pksize32 += protobuf_go_lite.SizeOfVarint(uint64(num))
+		}
+		i -= pksize32
+		j31 := i
+		for _, num1 := range m.Souls {
+			num := uint64(num1)
+			for num >= 1<<7 {
+				dAtA[j31] = uint8(uint64(num)&0x7f | 0x80)
+				num >>= 7
+				j31++
+			}
+			dAtA[j31] = uint8(num)
+			j31++
+		}
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(pksize32))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0x92
+	}
+	if len(m.MidBossDamage) > 0 {
+		var pksize34 int
+		for _, num := range m.MidBossDamage {
+			pksize34 += protobuf_go_lite.SizeOfVarint(uint64(num))
+		}
+		i -= pksize34
+		j33 := i
+		for _, num1 := range m.MidBossDamage {
+			num := uint64(num1)
+			for num >= 1<<7 {
+				dAtA[j33] = uint8(uint64(num)&0x7f | 0x80)
+				num >>= 7
+				j33++
+			}
+			dAtA[j33] = uint8(num)
+			j33++
+		}
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(pksize34))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0x8a
+	}
+	if len(m.ObjectiveDamage) > 0 {
+		var pksize36 int
+		for _, num := range m.ObjectiveDamage {
+			pksize36 += protobuf_go_lite.SizeOfVarint(uint64(num))
+		}
+		i -= pksize36
+		j35 := i
+		for _, num1 := range m.ObjectiveDamage {
+			num := uint64(num1)
+			for num >= 1<<7 {
+				dAtA[j35] = uint8(uint64(num)&0x7f | 0x80)
+				num >>= 7
+				j35++
+			}
+			dAtA[j35] = uint8(num)
+			j35++
+		}
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(pksize36))
+		i--
+		dAtA[i] = 0x1
+		i--
+		dAtA[i] = 0x82
+	}
+	if len(m.FarmDamage) > 0 {
+		var pksize38 int
+		for _, num := range m.FarmDamage {
+			pksize38 += protobuf_go_lite.SizeOfVarint(uint64(num))
+		}
+		i -= pksize38
+		j37 := i
+		for _, num1 := range m.FarmDamage {
+			num := uint64(num1)
+			for num >= 1<<7 {
+				dAtA[j37] = uint8(uint64(num)&0x7f | 0x80)
+				num >>= 7
+				j37++
+			}
+			dAtA[j37] = uint8(num)
+			j37++
+		}
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(pksize38))
+		i--
 		dAtA[i] = 0x7a
 	}
 	if len(m.Speed) > 0 {
 		for iNdEx := len(m.Speed) - 1; iNdEx >= 0; iNdEx-- {
-			f25 := math.Float32bits(float32(m.Speed[iNdEx]))
+			f39 := math.Float32bits(float32(m.Speed[iNdEx]))
 			i -= 4
-			binary.LittleEndian.PutUint32(dAtA[i:], uint32(f25))
+			binary.LittleEndian.PutUint32(dAtA[i:], uint32(f39))
 		}
 		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(len(m.Speed)*4))
 		i--
 		dAtA[i] = 0x72
 	}
 	if len(m.NetWorth) > 0 {
-		var pksize27 int
+		var pksize41 int
 		for _, num := range m.NetWorth {
-			pksize27 += protobuf_go_lite.SizeOfVarint(uint64(num))
+			pksize41 += protobuf_go_lite.SizeOfVarint(uint64(num))
 		}
-		i -= pksize27
-		j26 := i
+		i -= pksize41
+		j40 := i
 		for _, num1 := range m.NetWorth {
 			num := uint64(num1)
 			for num >= 1<<7 {
-				dAtA[j26] = uint8(uint64(num)&0x7f | 0x80)
+				dAtA[j40] = uint8(uint64(num)&0x7f | 0x80)
 				num >>= 7
-				j26++
+				j40++
 			}
-			dAtA[j26] = uint8(num)
-			j26++
+			dAtA[j40] = uint8(num)
+			j40++
 		}
-		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(pksize27))
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(pksize41))
 		i--
 		dAtA[i] = 0x6a
 	}
 	if len(m.Yaw) > 0 {
 		for iNdEx := len(m.Yaw) - 1; iNdEx >= 0; iNdEx-- {
-			f28 := math.Float32bits(float32(m.Yaw[iNdEx]))
+			f42 := math.Float32bits(float32(m.Yaw[iNdEx]))
 			i -= 4
-			binary.LittleEndian.PutUint32(dAtA[i:], uint32(f28))
+			binary.LittleEndian.PutUint32(dAtA[i:], uint32(f42))
 		}
 		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(len(m.Yaw)*4))
 		i--
@@ -5584,9 +7136,9 @@ func (m *TimelinePlayer) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 	}
 	if len(m.MaxHealth) > 0 {
 		for iNdEx := len(m.MaxHealth) - 1; iNdEx >= 0; iNdEx-- {
-			f29 := math.Float32bits(float32(m.MaxHealth[iNdEx]))
+			f43 := math.Float32bits(float32(m.MaxHealth[iNdEx]))
 			i -= 4
-			binary.LittleEndian.PutUint32(dAtA[i:], uint32(f29))
+			binary.LittleEndian.PutUint32(dAtA[i:], uint32(f43))
 		}
 		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(len(m.MaxHealth)*4))
 		i--
@@ -5594,9 +7146,9 @@ func (m *TimelinePlayer) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 	}
 	if len(m.Health) > 0 {
 		for iNdEx := len(m.Health) - 1; iNdEx >= 0; iNdEx-- {
-			f30 := math.Float32bits(float32(m.Health[iNdEx]))
+			f44 := math.Float32bits(float32(m.Health[iNdEx]))
 			i -= 4
-			binary.LittleEndian.PutUint32(dAtA[i:], uint32(f30))
+			binary.LittleEndian.PutUint32(dAtA[i:], uint32(f44))
 		}
 		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(len(m.Health)*4))
 		i--
@@ -5604,9 +7156,9 @@ func (m *TimelinePlayer) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 	}
 	if len(m.Z) > 0 {
 		for iNdEx := len(m.Z) - 1; iNdEx >= 0; iNdEx-- {
-			f31 := math.Float32bits(float32(m.Z[iNdEx]))
+			f45 := math.Float32bits(float32(m.Z[iNdEx]))
 			i -= 4
-			binary.LittleEndian.PutUint32(dAtA[i:], uint32(f31))
+			binary.LittleEndian.PutUint32(dAtA[i:], uint32(f45))
 		}
 		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(len(m.Z)*4))
 		i--
@@ -5614,9 +7166,9 @@ func (m *TimelinePlayer) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 	}
 	if len(m.Y) > 0 {
 		for iNdEx := len(m.Y) - 1; iNdEx >= 0; iNdEx-- {
-			f32 := math.Float32bits(float32(m.Y[iNdEx]))
+			f46 := math.Float32bits(float32(m.Y[iNdEx]))
 			i -= 4
-			binary.LittleEndian.PutUint32(dAtA[i:], uint32(f32))
+			binary.LittleEndian.PutUint32(dAtA[i:], uint32(f46))
 		}
 		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(len(m.Y)*4))
 		i--
@@ -5624,9 +7176,9 @@ func (m *TimelinePlayer) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 	}
 	if len(m.X) > 0 {
 		for iNdEx := len(m.X) - 1; iNdEx >= 0; iNdEx-- {
-			f33 := math.Float32bits(float32(m.X[iNdEx]))
+			f47 := math.Float32bits(float32(m.X[iNdEx]))
 			i -= 4
-			binary.LittleEndian.PutUint32(dAtA[i:], uint32(f33))
+			binary.LittleEndian.PutUint32(dAtA[i:], uint32(f47))
 		}
 		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(len(m.X)*4))
 		i--
@@ -5774,6 +7326,32 @@ func (m *TimelineHit) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 	if m.unknownFields != nil {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
+	}
+	if m.DamageType != 0 {
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(m.DamageType))
+		i--
+		dAtA[i] = 0x48
+	}
+	if m.Gun {
+		i--
+		if m.Gun {
+			dAtA[i] = 1
+		} else {
+			dAtA[i] = 0
+		}
+		i--
+		dAtA[i] = 0x40
+	}
+	if m.HitGroup != 0 {
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(m.HitGroup))
+		i--
+		dAtA[i] = 0x38
+	}
+	if m.CritDamage != 0 {
+		i -= 4
+		binary.LittleEndian.PutUint32(dAtA[i:], uint32(math.Float32bits(float32(m.CritDamage))))
+		i--
+		dAtA[i] = 0x35
 	}
 	if m.AbilityId != 0 {
 		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(m.AbilityId))
@@ -6342,6 +7920,87 @@ func (m *MatchTimeline) SizeVT() (n int) {
 			n += 2 + l + protobuf_go_lite.SizeOfVarint(uint64(l))
 		}
 	}
+	if len(m.Incomes) > 0 {
+		for _, e := range m.Incomes {
+			l = e.SizeVT()
+			n += 2 + l + protobuf_go_lite.SizeOfVarint(uint64(l))
+		}
+	}
+	if len(m.Dashes) > 0 {
+		for _, e := range m.Dashes {
+			l = e.SizeVT()
+			n += 2 + l + protobuf_go_lite.SizeOfVarint(uint64(l))
+		}
+	}
+	if len(m.AbilityLevels) > 0 {
+		for _, e := range m.AbilityLevels {
+			l = e.SizeVT()
+			n += 2 + l + protobuf_go_lite.SizeOfVarint(uint64(l))
+		}
+	}
+	n += len(m.unknownFields)
+	return n
+}
+
+func (m *TimelineIncome) SizeVT() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.Seconds != 0 {
+		n += 9
+	}
+	if m.Player != 0 {
+		n += 1 + protobuf_go_lite.SizeOfVarint(uint64(m.Player))
+	}
+	if m.Source != 0 {
+		n += 1 + protobuf_go_lite.SizeOfVarint(uint64(m.Source))
+	}
+	if m.Amount != 0 {
+		n += 1 + protobuf_go_lite.SizeOfVarint(uint64(m.Amount))
+	}
+	n += len(m.unknownFields)
+	return n
+}
+
+func (m *TimelineDash) SizeVT() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.Seconds != 0 {
+		n += 9
+	}
+	if m.Player != 0 {
+		n += 1 + protobuf_go_lite.SizeOfVarint(uint64(m.Player))
+	}
+	if m.Kind != 0 {
+		n += 1 + protobuf_go_lite.SizeOfVarint(uint64(m.Kind))
+	}
+	n += len(m.unknownFields)
+	return n
+}
+
+func (m *TimelineAbilityLevel) SizeVT() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.Seconds != 0 {
+		n += 9
+	}
+	if m.Player != 0 {
+		n += 1 + protobuf_go_lite.SizeOfVarint(uint64(m.Player))
+	}
+	if m.AbilityId != 0 {
+		n += 1 + protobuf_go_lite.SizeOfVarint(uint64(m.AbilityId))
+	}
+	if m.UpgradeInfo != 0 {
+		n += 1 + protobuf_go_lite.SizeOfVarint(uint64(m.UpgradeInfo))
+	}
 	n += len(m.unknownFields)
 	return n
 }
@@ -6592,6 +8251,58 @@ func (m *TimelinePlayer) SizeVT() (n int) {
 		}
 		n += 2 + protobuf_go_lite.SizeOfVarint(uint64(l)) + l
 	}
+	if len(m.HeroDamageTotal) > 0 {
+		l = 0
+		for _, e := range m.HeroDamageTotal {
+			l += protobuf_go_lite.SizeOfVarint(uint64(e))
+		}
+		n += 2 + protobuf_go_lite.SizeOfVarint(uint64(l)) + l
+	}
+	if len(m.HeroHealing) > 0 {
+		l = 0
+		for _, e := range m.HeroHealing {
+			l += protobuf_go_lite.SizeOfVarint(uint64(e))
+		}
+		n += 2 + protobuf_go_lite.SizeOfVarint(uint64(l)) + l
+	}
+	if len(m.SelfHealing) > 0 {
+		l = 0
+		for _, e := range m.SelfHealing {
+			l += protobuf_go_lite.SizeOfVarint(uint64(e))
+		}
+		n += 2 + protobuf_go_lite.SizeOfVarint(uint64(l)) + l
+	}
+	if len(m.ObjectiveDamageTotal) > 0 {
+		l = 0
+		for _, e := range m.ObjectiveDamageTotal {
+			l += protobuf_go_lite.SizeOfVarint(uint64(e))
+		}
+		n += 2 + protobuf_go_lite.SizeOfVarint(uint64(l)) + l
+	}
+	if len(m.Shots) > 0 {
+		l = 0
+		for _, e := range m.Shots {
+			l += protobuf_go_lite.SizeOfVarint(uint64(e))
+		}
+		n += 2 + protobuf_go_lite.SizeOfVarint(uint64(l)) + l
+	}
+	if len(m.BulletHits) > 0 {
+		l = 0
+		for _, e := range m.BulletHits {
+			l += protobuf_go_lite.SizeOfVarint(uint64(e))
+		}
+		n += 2 + protobuf_go_lite.SizeOfVarint(uint64(l)) + l
+	}
+	if len(m.InCombat) > 0 {
+		n += 2 + protobuf_go_lite.SizeOfVarint(uint64(len(m.InCombat))) + len(m.InCombat)*1
+	}
+	if len(m.Move) > 0 {
+		l = 0
+		for _, e := range m.Move {
+			l += protobuf_go_lite.SizeOfVarint(uint64(e))
+		}
+		n += 2 + protobuf_go_lite.SizeOfVarint(uint64(l)) + l
+	}
 	n += len(m.unknownFields)
 	return n
 }
@@ -6641,6 +8352,18 @@ func (m *TimelineHit) SizeVT() (n int) {
 	}
 	if m.AbilityId != 0 {
 		n += 1 + protobuf_go_lite.SizeOfVarint(uint64(m.AbilityId))
+	}
+	if m.CritDamage != 0 {
+		n += 5
+	}
+	if m.HitGroup != 0 {
+		n += 1 + protobuf_go_lite.SizeOfVarint(uint64(m.HitGroup))
+	}
+	if m.Gun {
+		n += 2
+	}
+	if m.DamageType != 0 {
+		n += 1 + protobuf_go_lite.SizeOfVarint(uint64(m.DamageType))
 	}
 	n += len(m.unknownFields)
 	return n
@@ -6819,6 +8542,14 @@ func (m *TimelineObject) SizeVT() (n int) {
 	}
 	n += len(m.unknownFields)
 	return n
+}
+
+func (x TimelineDashKind) MarshalProtoText() string {
+	return x.String()
+}
+
+func (x TimelineMove) MarshalProtoText() string {
+	return x.String()
 }
 
 func (x TimelineMeleeKind) MarshalProtoText() string {
@@ -7092,11 +8823,174 @@ func (x *MatchTimeline) MarshalProtoText() string {
 		}
 		sb.WriteString("]")
 	}
+	if len(x.Incomes) > 0 {
+		if sb.Len() > 15 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("incomes: [")
+		for i, v := range x.Incomes {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			if v == nil {
+				sb.WriteString((&TimelineIncome{}).MarshalProtoText())
+			} else {
+				sb.WriteString(v.MarshalProtoText())
+			}
+		}
+		sb.WriteString("]")
+	}
+	if len(x.Dashes) > 0 {
+		if sb.Len() > 15 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("dashes: [")
+		for i, v := range x.Dashes {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			if v == nil {
+				sb.WriteString((&TimelineDash{}).MarshalProtoText())
+			} else {
+				sb.WriteString(v.MarshalProtoText())
+			}
+		}
+		sb.WriteString("]")
+	}
+	if len(x.AbilityLevels) > 0 {
+		if sb.Len() > 15 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("ability_levels: [")
+		for i, v := range x.AbilityLevels {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			if v == nil {
+				sb.WriteString((&TimelineAbilityLevel{}).MarshalProtoText())
+			} else {
+				sb.WriteString(v.MarshalProtoText())
+			}
+		}
+		sb.WriteString("]")
+	}
 	sb.WriteString("}")
 	return sb.String()
 }
 
 func (x *MatchTimeline) String() string {
+	return x.MarshalProtoText()
+}
+
+func (x *TimelineIncome) MarshalProtoText() string {
+	var sb strings.Builder
+	sb.WriteString("TimelineIncome {")
+	if x.Seconds != 0 {
+		if sb.Len() > 16 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("seconds: ")
+		sb.WriteString(strconv.FormatFloat(x.Seconds, 'g', -1, 64))
+	}
+	if x.Player != 0 {
+		if sb.Len() > 16 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("player: ")
+		sb.WriteString(strconv.FormatUint(uint64(x.Player), 10))
+	}
+	if x.Source != 0 {
+		if sb.Len() > 16 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("source: ")
+		sb.WriteString(strconv.FormatInt(int64(x.Source), 10))
+	}
+	if x.Amount != 0 {
+		if sb.Len() > 16 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("amount: ")
+		sb.WriteString(strconv.FormatInt(int64(x.Amount), 10))
+	}
+	sb.WriteString("}")
+	return sb.String()
+}
+
+func (x *TimelineIncome) String() string {
+	return x.MarshalProtoText()
+}
+
+func (x *TimelineDash) MarshalProtoText() string {
+	var sb strings.Builder
+	sb.WriteString("TimelineDash {")
+	if x.Seconds != 0 {
+		if sb.Len() > 14 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("seconds: ")
+		sb.WriteString(strconv.FormatFloat(x.Seconds, 'g', -1, 64))
+	}
+	if x.Player != 0 {
+		if sb.Len() > 14 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("player: ")
+		sb.WriteString(strconv.FormatUint(uint64(x.Player), 10))
+	}
+	if x.Kind != 0 {
+		if sb.Len() > 14 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("kind: ")
+		sb.WriteString("\"")
+		sb.WriteString(TimelineDashKind(x.Kind).String())
+		sb.WriteString("\"")
+	}
+	sb.WriteString("}")
+	return sb.String()
+}
+
+func (x *TimelineDash) String() string {
+	return x.MarshalProtoText()
+}
+
+func (x *TimelineAbilityLevel) MarshalProtoText() string {
+	var sb strings.Builder
+	sb.WriteString("TimelineAbilityLevel {")
+	if x.Seconds != 0 {
+		if sb.Len() > 22 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("seconds: ")
+		sb.WriteString(strconv.FormatFloat(x.Seconds, 'g', -1, 64))
+	}
+	if x.Player != 0 {
+		if sb.Len() > 22 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("player: ")
+		sb.WriteString(strconv.FormatUint(uint64(x.Player), 10))
+	}
+	if x.AbilityId != 0 {
+		if sb.Len() > 22 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("ability_id: ")
+		sb.WriteString(strconv.FormatUint(uint64(x.AbilityId), 10))
+	}
+	if x.UpgradeInfo != 0 {
+		if sb.Len() > 22 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("upgrade_info: ")
+		sb.WriteString(strconv.FormatUint(uint64(x.UpgradeInfo), 10))
+	}
+	sb.WriteString("}")
+	return sb.String()
+}
+
+func (x *TimelineAbilityLevel) String() string {
 	return x.MarshalProtoText()
 }
 
@@ -7625,6 +9519,112 @@ func (x *TimelinePlayer) MarshalProtoText() string {
 		}
 		sb.WriteString("]")
 	}
+	if len(x.HeroDamageTotal) > 0 {
+		if sb.Len() > 16 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("hero_damage_total: [")
+		for i, v := range x.HeroDamageTotal {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			sb.WriteString(strconv.FormatInt(int64(v), 10))
+		}
+		sb.WriteString("]")
+	}
+	if len(x.HeroHealing) > 0 {
+		if sb.Len() > 16 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("hero_healing: [")
+		for i, v := range x.HeroHealing {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			sb.WriteString(strconv.FormatInt(int64(v), 10))
+		}
+		sb.WriteString("]")
+	}
+	if len(x.SelfHealing) > 0 {
+		if sb.Len() > 16 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("self_healing: [")
+		for i, v := range x.SelfHealing {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			sb.WriteString(strconv.FormatInt(int64(v), 10))
+		}
+		sb.WriteString("]")
+	}
+	if len(x.ObjectiveDamageTotal) > 0 {
+		if sb.Len() > 16 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("objective_damage_total: [")
+		for i, v := range x.ObjectiveDamageTotal {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			sb.WriteString(strconv.FormatInt(int64(v), 10))
+		}
+		sb.WriteString("]")
+	}
+	if len(x.Shots) > 0 {
+		if sb.Len() > 16 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("shots: [")
+		for i, v := range x.Shots {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			sb.WriteString(strconv.FormatInt(int64(v), 10))
+		}
+		sb.WriteString("]")
+	}
+	if len(x.BulletHits) > 0 {
+		if sb.Len() > 16 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("bullet_hits: [")
+		for i, v := range x.BulletHits {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			sb.WriteString(strconv.FormatInt(int64(v), 10))
+		}
+		sb.WriteString("]")
+	}
+	if len(x.InCombat) > 0 {
+		if sb.Len() > 16 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("in_combat: [")
+		for i, v := range x.InCombat {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			sb.WriteString(strconv.FormatBool(v))
+		}
+		sb.WriteString("]")
+	}
+	if len(x.Move) > 0 {
+		if sb.Len() > 16 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("move: [")
+		for i, v := range x.Move {
+			if i > 0 {
+				sb.WriteString(", ")
+			}
+			sb.WriteString("\"")
+			sb.WriteString(TimelineMove(v).String())
+			sb.WriteString("\"")
+		}
+		sb.WriteString("]")
+	}
 	sb.WriteString("}")
 	return sb.String()
 }
@@ -7746,6 +9746,34 @@ func (x *TimelineHit) MarshalProtoText() string {
 		}
 		sb.WriteString("ability_id: ")
 		sb.WriteString(strconv.FormatUint(uint64(x.AbilityId), 10))
+	}
+	if x.CritDamage != 0 {
+		if sb.Len() > 13 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("crit_damage: ")
+		sb.WriteString(strconv.FormatFloat(float64(x.CritDamage), 'g', -1, 32))
+	}
+	if x.HitGroup != 0 {
+		if sb.Len() > 13 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("hit_group: ")
+		sb.WriteString(strconv.FormatInt(int64(x.HitGroup), 10))
+	}
+	if x.Gun != false {
+		if sb.Len() > 13 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("gun: ")
+		sb.WriteString(strconv.FormatBool(x.Gun))
+	}
+	if x.DamageType != 0 {
+		if sb.Len() > 13 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("damage_type: ")
+		sb.WriteString(strconv.FormatInt(int64(x.DamageType), 10))
 	}
 	sb.WriteString("}")
 	return sb.String()
@@ -8515,6 +10543,323 @@ func (m *MatchTimeline) UnmarshalVT(dAtA []byte) error {
 				return err
 			}
 			iNdEx = postIndex
+		case 19:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Incomes", wireType)
+			}
+			var msglen int
+			var _v uint64
+			_v, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+			msglen = int(_v)
+			if err != nil {
+				return err
+			}
+			if msglen < 0 {
+				return protobuf_go_lite.ErrInvalidLength
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return protobuf_go_lite.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.Incomes = append(m.Incomes, &TimelineIncome{})
+			if err := m.Incomes[len(m.Incomes)-1].UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 20:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Dashes", wireType)
+			}
+			var msglen int
+			var _v uint64
+			_v, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+			msglen = int(_v)
+			if err != nil {
+				return err
+			}
+			if msglen < 0 {
+				return protobuf_go_lite.ErrInvalidLength
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return protobuf_go_lite.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.Dashes = append(m.Dashes, &TimelineDash{})
+			if err := m.Dashes[len(m.Dashes)-1].UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		case 21:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field AbilityLevels", wireType)
+			}
+			var msglen int
+			var _v uint64
+			_v, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+			msglen = int(_v)
+			if err != nil {
+				return err
+			}
+			if msglen < 0 {
+				return protobuf_go_lite.ErrInvalidLength
+			}
+			postIndex := iNdEx + msglen
+			if postIndex < 0 {
+				return protobuf_go_lite.ErrInvalidLength
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.AbilityLevels = append(m.AbilityLevels, &TimelineAbilityLevel{})
+			if err := m.AbilityLevels[len(m.AbilityLevels)-1].UnmarshalVT(dAtA[iNdEx:postIndex]); err != nil {
+				return err
+			}
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := protobuf_go_lite.Skip(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return protobuf_go_lite.ErrInvalidLength
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.unknownFields = append(m.unknownFields, dAtA[iNdEx:iNdEx+skippy]...)
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+
+func (m *TimelineIncome) UnmarshalVT(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	var err error
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		wire, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+		if err != nil {
+			return err
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: TimelineIncome: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: TimelineIncome: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 1 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Seconds", wireType)
+			}
+			var v uint64
+			var _v64 uint64
+			_v64, iNdEx, err = protobuf_go_lite.DecodeFixed64(dAtA, iNdEx)
+			if err != nil {
+				return err
+			}
+			v = uint64(_v64)
+			m.Seconds = float64(math.Float64frombits(v))
+		case 2:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Player", wireType)
+			}
+			m.Player = 0
+			m.Player, iNdEx, err = protobuf_go_lite.DecodeVarintUint32(dAtA, iNdEx)
+			if err != nil {
+				return err
+			}
+		case 3:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Source", wireType)
+			}
+			m.Source = 0
+			m.Source, iNdEx, err = protobuf_go_lite.DecodeVarintInt32(dAtA, iNdEx)
+			if err != nil {
+				return err
+			}
+		case 4:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Amount", wireType)
+			}
+			m.Amount = 0
+			m.Amount, iNdEx, err = protobuf_go_lite.DecodeVarintInt32(dAtA, iNdEx)
+			if err != nil {
+				return err
+			}
+		default:
+			iNdEx = preIndex
+			skippy, err := protobuf_go_lite.Skip(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return protobuf_go_lite.ErrInvalidLength
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.unknownFields = append(m.unknownFields, dAtA[iNdEx:iNdEx+skippy]...)
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+
+func (m *TimelineDash) UnmarshalVT(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	var err error
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		wire, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+		if err != nil {
+			return err
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: TimelineDash: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: TimelineDash: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 1 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Seconds", wireType)
+			}
+			var v uint64
+			var _v64 uint64
+			_v64, iNdEx, err = protobuf_go_lite.DecodeFixed64(dAtA, iNdEx)
+			if err != nil {
+				return err
+			}
+			v = uint64(_v64)
+			m.Seconds = float64(math.Float64frombits(v))
+		case 2:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Player", wireType)
+			}
+			m.Player = 0
+			m.Player, iNdEx, err = protobuf_go_lite.DecodeVarintUint32(dAtA, iNdEx)
+			if err != nil {
+				return err
+			}
+		case 3:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Kind", wireType)
+			}
+			m.Kind = 0
+			var _v uint64
+			_v, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+			m.Kind = TimelineDashKind(_v)
+			if err != nil {
+				return err
+			}
+		default:
+			iNdEx = preIndex
+			skippy, err := protobuf_go_lite.Skip(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return protobuf_go_lite.ErrInvalidLength
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.unknownFields = append(m.unknownFields, dAtA[iNdEx:iNdEx+skippy]...)
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+
+func (m *TimelineAbilityLevel) UnmarshalVT(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	var err error
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		wire, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+		if err != nil {
+			return err
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: TimelineAbilityLevel: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: TimelineAbilityLevel: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 1 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Seconds", wireType)
+			}
+			var v uint64
+			var _v64 uint64
+			_v64, iNdEx, err = protobuf_go_lite.DecodeFixed64(dAtA, iNdEx)
+			if err != nil {
+				return err
+			}
+			v = uint64(_v64)
+			m.Seconds = float64(math.Float64frombits(v))
+		case 2:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Player", wireType)
+			}
+			m.Player = 0
+			m.Player, iNdEx, err = protobuf_go_lite.DecodeVarintUint32(dAtA, iNdEx)
+			if err != nil {
+				return err
+			}
+		case 3:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field AbilityId", wireType)
+			}
+			m.AbilityId = 0
+			m.AbilityId, iNdEx, err = protobuf_go_lite.DecodeVarintUint32(dAtA, iNdEx)
+			if err != nil {
+				return err
+			}
+		case 4:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field UpgradeInfo", wireType)
+			}
+			m.UpgradeInfo = 0
+			m.UpgradeInfo, iNdEx, err = protobuf_go_lite.DecodeVarintUint32(dAtA, iNdEx)
+			if err != nil {
+				return err
+			}
 		default:
 			iNdEx = preIndex
 			skippy, err := protobuf_go_lite.Skip(dAtA[iNdEx:])
@@ -10216,6 +12561,385 @@ func (m *TimelinePlayer) UnmarshalVT(dAtA []byte) error {
 			} else {
 				return fmt.Errorf("proto: wrong wireType = %d for field NeutralDamage", wireType)
 			}
+		case 29:
+			if wireType == 0 {
+				var v int32
+				v, iNdEx, err = protobuf_go_lite.DecodeVarintInt32(dAtA, iNdEx)
+				if err != nil {
+					return err
+				}
+				m.HeroDamageTotal = append(m.HeroDamageTotal, v)
+			} else if wireType == 2 {
+				var packedLen int
+				var _v uint64
+				_v, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+				packedLen = int(_v)
+				if err != nil {
+					return err
+				}
+				if packedLen < 0 {
+					return protobuf_go_lite.ErrInvalidLength
+				}
+				postIndex := iNdEx + packedLen
+				if postIndex < 0 {
+					return protobuf_go_lite.ErrInvalidLength
+				}
+				if postIndex > l {
+					return io.ErrUnexpectedEOF
+				}
+				var elementCount int
+				var count int
+				for _, integer := range dAtA[iNdEx:postIndex] {
+					if integer < 128 {
+						count++
+					}
+				}
+				elementCount = count
+				if elementCount != 0 && len(m.HeroDamageTotal) == 0 {
+					m.HeroDamageTotal = make([]int32, 0, elementCount)
+				}
+				for iNdEx < postIndex {
+					var v int32
+					v, iNdEx, err = protobuf_go_lite.DecodeVarintInt32(dAtA, iNdEx)
+					if err != nil {
+						return err
+					}
+					m.HeroDamageTotal = append(m.HeroDamageTotal, v)
+				}
+			} else {
+				return fmt.Errorf("proto: wrong wireType = %d for field HeroDamageTotal", wireType)
+			}
+		case 30:
+			if wireType == 0 {
+				var v int32
+				v, iNdEx, err = protobuf_go_lite.DecodeVarintInt32(dAtA, iNdEx)
+				if err != nil {
+					return err
+				}
+				m.HeroHealing = append(m.HeroHealing, v)
+			} else if wireType == 2 {
+				var packedLen int
+				var _v uint64
+				_v, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+				packedLen = int(_v)
+				if err != nil {
+					return err
+				}
+				if packedLen < 0 {
+					return protobuf_go_lite.ErrInvalidLength
+				}
+				postIndex := iNdEx + packedLen
+				if postIndex < 0 {
+					return protobuf_go_lite.ErrInvalidLength
+				}
+				if postIndex > l {
+					return io.ErrUnexpectedEOF
+				}
+				var elementCount int
+				var count int
+				for _, integer := range dAtA[iNdEx:postIndex] {
+					if integer < 128 {
+						count++
+					}
+				}
+				elementCount = count
+				if elementCount != 0 && len(m.HeroHealing) == 0 {
+					m.HeroHealing = make([]int32, 0, elementCount)
+				}
+				for iNdEx < postIndex {
+					var v int32
+					v, iNdEx, err = protobuf_go_lite.DecodeVarintInt32(dAtA, iNdEx)
+					if err != nil {
+						return err
+					}
+					m.HeroHealing = append(m.HeroHealing, v)
+				}
+			} else {
+				return fmt.Errorf("proto: wrong wireType = %d for field HeroHealing", wireType)
+			}
+		case 31:
+			if wireType == 0 {
+				var v int32
+				v, iNdEx, err = protobuf_go_lite.DecodeVarintInt32(dAtA, iNdEx)
+				if err != nil {
+					return err
+				}
+				m.SelfHealing = append(m.SelfHealing, v)
+			} else if wireType == 2 {
+				var packedLen int
+				var _v uint64
+				_v, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+				packedLen = int(_v)
+				if err != nil {
+					return err
+				}
+				if packedLen < 0 {
+					return protobuf_go_lite.ErrInvalidLength
+				}
+				postIndex := iNdEx + packedLen
+				if postIndex < 0 {
+					return protobuf_go_lite.ErrInvalidLength
+				}
+				if postIndex > l {
+					return io.ErrUnexpectedEOF
+				}
+				var elementCount int
+				var count int
+				for _, integer := range dAtA[iNdEx:postIndex] {
+					if integer < 128 {
+						count++
+					}
+				}
+				elementCount = count
+				if elementCount != 0 && len(m.SelfHealing) == 0 {
+					m.SelfHealing = make([]int32, 0, elementCount)
+				}
+				for iNdEx < postIndex {
+					var v int32
+					v, iNdEx, err = protobuf_go_lite.DecodeVarintInt32(dAtA, iNdEx)
+					if err != nil {
+						return err
+					}
+					m.SelfHealing = append(m.SelfHealing, v)
+				}
+			} else {
+				return fmt.Errorf("proto: wrong wireType = %d for field SelfHealing", wireType)
+			}
+		case 32:
+			if wireType == 0 {
+				var v int32
+				v, iNdEx, err = protobuf_go_lite.DecodeVarintInt32(dAtA, iNdEx)
+				if err != nil {
+					return err
+				}
+				m.ObjectiveDamageTotal = append(m.ObjectiveDamageTotal, v)
+			} else if wireType == 2 {
+				var packedLen int
+				var _v uint64
+				_v, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+				packedLen = int(_v)
+				if err != nil {
+					return err
+				}
+				if packedLen < 0 {
+					return protobuf_go_lite.ErrInvalidLength
+				}
+				postIndex := iNdEx + packedLen
+				if postIndex < 0 {
+					return protobuf_go_lite.ErrInvalidLength
+				}
+				if postIndex > l {
+					return io.ErrUnexpectedEOF
+				}
+				var elementCount int
+				var count int
+				for _, integer := range dAtA[iNdEx:postIndex] {
+					if integer < 128 {
+						count++
+					}
+				}
+				elementCount = count
+				if elementCount != 0 && len(m.ObjectiveDamageTotal) == 0 {
+					m.ObjectiveDamageTotal = make([]int32, 0, elementCount)
+				}
+				for iNdEx < postIndex {
+					var v int32
+					v, iNdEx, err = protobuf_go_lite.DecodeVarintInt32(dAtA, iNdEx)
+					if err != nil {
+						return err
+					}
+					m.ObjectiveDamageTotal = append(m.ObjectiveDamageTotal, v)
+				}
+			} else {
+				return fmt.Errorf("proto: wrong wireType = %d for field ObjectiveDamageTotal", wireType)
+			}
+		case 33:
+			if wireType == 0 {
+				var v int32
+				v, iNdEx, err = protobuf_go_lite.DecodeVarintInt32(dAtA, iNdEx)
+				if err != nil {
+					return err
+				}
+				m.Shots = append(m.Shots, v)
+			} else if wireType == 2 {
+				var packedLen int
+				var _v uint64
+				_v, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+				packedLen = int(_v)
+				if err != nil {
+					return err
+				}
+				if packedLen < 0 {
+					return protobuf_go_lite.ErrInvalidLength
+				}
+				postIndex := iNdEx + packedLen
+				if postIndex < 0 {
+					return protobuf_go_lite.ErrInvalidLength
+				}
+				if postIndex > l {
+					return io.ErrUnexpectedEOF
+				}
+				var elementCount int
+				var count int
+				for _, integer := range dAtA[iNdEx:postIndex] {
+					if integer < 128 {
+						count++
+					}
+				}
+				elementCount = count
+				if elementCount != 0 && len(m.Shots) == 0 {
+					m.Shots = make([]int32, 0, elementCount)
+				}
+				for iNdEx < postIndex {
+					var v int32
+					v, iNdEx, err = protobuf_go_lite.DecodeVarintInt32(dAtA, iNdEx)
+					if err != nil {
+						return err
+					}
+					m.Shots = append(m.Shots, v)
+				}
+			} else {
+				return fmt.Errorf("proto: wrong wireType = %d for field Shots", wireType)
+			}
+		case 34:
+			if wireType == 0 {
+				var v int32
+				v, iNdEx, err = protobuf_go_lite.DecodeVarintInt32(dAtA, iNdEx)
+				if err != nil {
+					return err
+				}
+				m.BulletHits = append(m.BulletHits, v)
+			} else if wireType == 2 {
+				var packedLen int
+				var _v uint64
+				_v, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+				packedLen = int(_v)
+				if err != nil {
+					return err
+				}
+				if packedLen < 0 {
+					return protobuf_go_lite.ErrInvalidLength
+				}
+				postIndex := iNdEx + packedLen
+				if postIndex < 0 {
+					return protobuf_go_lite.ErrInvalidLength
+				}
+				if postIndex > l {
+					return io.ErrUnexpectedEOF
+				}
+				var elementCount int
+				var count int
+				for _, integer := range dAtA[iNdEx:postIndex] {
+					if integer < 128 {
+						count++
+					}
+				}
+				elementCount = count
+				if elementCount != 0 && len(m.BulletHits) == 0 {
+					m.BulletHits = make([]int32, 0, elementCount)
+				}
+				for iNdEx < postIndex {
+					var v int32
+					v, iNdEx, err = protobuf_go_lite.DecodeVarintInt32(dAtA, iNdEx)
+					if err != nil {
+						return err
+					}
+					m.BulletHits = append(m.BulletHits, v)
+				}
+			} else {
+				return fmt.Errorf("proto: wrong wireType = %d for field BulletHits", wireType)
+			}
+		case 35:
+			if wireType == 0 {
+				var v int
+				var _v uint64
+				_v, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+				v = int(_v)
+				if err != nil {
+					return err
+				}
+				m.InCombat = append(m.InCombat, bool(v != 0))
+			} else if wireType == 2 {
+				var packedLen int
+				var _v uint64
+				_v, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+				packedLen = int(_v)
+				if err != nil {
+					return err
+				}
+				if packedLen < 0 {
+					return protobuf_go_lite.ErrInvalidLength
+				}
+				postIndex := iNdEx + packedLen
+				if postIndex < 0 {
+					return protobuf_go_lite.ErrInvalidLength
+				}
+				if postIndex > l {
+					return io.ErrUnexpectedEOF
+				}
+				var elementCount int
+				elementCount = packedLen
+				if elementCount != 0 && len(m.InCombat) == 0 {
+					m.InCombat = make([]bool, 0, elementCount)
+				}
+				for iNdEx < postIndex {
+					var v int
+					var _v uint64
+					_v, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+					v = int(_v)
+					if err != nil {
+						return err
+					}
+					m.InCombat = append(m.InCombat, bool(v != 0))
+				}
+			} else {
+				return fmt.Errorf("proto: wrong wireType = %d for field InCombat", wireType)
+			}
+		case 36:
+			if wireType == 0 {
+				var v TimelineMove
+				var _v uint64
+				_v, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+				v = TimelineMove(_v)
+				if err != nil {
+					return err
+				}
+				m.Move = append(m.Move, v)
+			} else if wireType == 2 {
+				var packedLen int
+				var _v uint64
+				_v, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+				packedLen = int(_v)
+				if err != nil {
+					return err
+				}
+				if packedLen < 0 {
+					return protobuf_go_lite.ErrInvalidLength
+				}
+				postIndex := iNdEx + packedLen
+				if postIndex < 0 {
+					return protobuf_go_lite.ErrInvalidLength
+				}
+				if postIndex > l {
+					return io.ErrUnexpectedEOF
+				}
+				var elementCount int
+				if elementCount != 0 && len(m.Move) == 0 {
+					m.Move = make([]TimelineMove, 0, elementCount)
+				}
+				for iNdEx < postIndex {
+					var v TimelineMove
+					var _v uint64
+					_v, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+					v = TimelineMove(_v)
+					if err != nil {
+						return err
+					}
+					m.Move = append(m.Move, v)
+				}
+			} else {
+				return fmt.Errorf("proto: wrong wireType = %d for field Move", wireType)
+			}
 		default:
 			iNdEx = preIndex
 			skippy, err := protobuf_go_lite.Skip(dAtA[iNdEx:])
@@ -10587,6 +13311,48 @@ func (m *TimelineHit) UnmarshalVT(dAtA []byte) error {
 			}
 			m.AbilityId = 0
 			m.AbilityId, iNdEx, err = protobuf_go_lite.DecodeVarintUint32(dAtA, iNdEx)
+			if err != nil {
+				return err
+			}
+		case 6:
+			if wireType != 5 {
+				return fmt.Errorf("proto: wrong wireType = %d for field CritDamage", wireType)
+			}
+			var v uint32
+			var _v32 uint32
+			_v32, iNdEx, err = protobuf_go_lite.DecodeFixed32(dAtA, iNdEx)
+			if err != nil {
+				return err
+			}
+			v = uint32(_v32)
+			m.CritDamage = float32(math.Float32frombits(v))
+		case 7:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field HitGroup", wireType)
+			}
+			m.HitGroup = 0
+			m.HitGroup, iNdEx, err = protobuf_go_lite.DecodeVarintInt32(dAtA, iNdEx)
+			if err != nil {
+				return err
+			}
+		case 8:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Gun", wireType)
+			}
+			var v int
+			var _v uint64
+			_v, iNdEx, err = protobuf_go_lite.DecodeVarint(dAtA, iNdEx)
+			v = int(_v)
+			if err != nil {
+				return err
+			}
+			m.Gun = bool(v != 0)
+		case 9:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field DamageType", wireType)
+			}
+			m.DamageType = 0
+			m.DamageType, iNdEx, err = protobuf_go_lite.DecodeVarintInt32(dAtA, iNdEx)
 			if err != nil {
 				return err
 			}

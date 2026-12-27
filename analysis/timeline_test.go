@@ -153,7 +153,9 @@ func TestMatchTimelineMatchesPostMatch(t *testing.T) {
 	// deaths match the record's count. A dead span under minDeadSeconds is a
 	// death the game reversed, which the record does not count.
 	const minDeadSeconds = 5
-	end := int(float64(post.DurationS) / tl.GetStepSeconds())
+	marks := tl.GetClock()
+	mark := marks[len(marks)-1]
+	end := int(mark.GetSample()) + int((float64(post.DurationS)-mark.GetMatchSeconds())/tl.GetStepSeconds())
 	for _, rec := range post.Players {
 		pl := byAccount[rec.AccountID]
 		if pl == nil {
@@ -189,6 +191,54 @@ func TestMatchTimelineMatchesPostMatch(t *testing.T) {
 			if got[0] != got[1] {
 				t.Errorf("player %d ends with %d %s, post-match %d", rec.AccountID, got[0], name, got[1])
 			}
+		}
+	}
+
+	// The watched columns align, and the game's running totals end on the
+	// record's: hero damage, healing and objective damage. Every hero shoots,
+	// earns souls, dashes and trains abilities.
+	earned, dashed, trained := make(map[uint32]int), make(map[uint32]int), make(map[uint32]int)
+	for _, in := range tl.GetIncomes() {
+		earned[in.GetPlayer()]++
+	}
+	for _, d := range tl.GetDashes() {
+		dashed[d.GetPlayer()]++
+	}
+	for _, l := range tl.GetAbilityLevels() {
+		trained[l.GetPlayer()]++
+	}
+	index := make(map[uint32]uint32)
+	for i, pl := range tl.GetPlayers() {
+		index[pl.GetAccountId()] = uint32(i)
+		for name, n := range map[string]int{
+			"hero damage total": len(pl.GetHeroDamageTotal()), "hero healing": len(pl.GetHeroHealing()),
+			"self healing": len(pl.GetSelfHealing()), "objective damage total": len(pl.GetObjectiveDamageTotal()),
+			"shots": len(pl.GetShots()), "bullet hits": len(pl.GetBulletHits()), "in combat": len(pl.GetInCombat()), "move": len(pl.GetMove()),
+		} {
+			if n != samples {
+				t.Fatalf("player %d has %d samples of %s, want %d", pl.GetAccountId(), n, name, samples)
+			}
+		}
+	}
+	for _, rec := range post.Players {
+		if len(rec.Stats) == 0 {
+			t.Fatalf("player %d has no snapshots in the record", rec.AccountID)
+		}
+		pl, i, final := byAccount[rec.AccountID], index[rec.AccountID], rec.Stats[len(rec.Stats)-1]
+		for name, got := range map[string][2]int32{
+			"hero damage": {pl.GetHeroDamageTotal()[samples-1], int32(final.PlayerDamage)}, "healing": {pl.GetHeroHealing()[samples-1], int32(final.PlayerHealing)},
+			"objective damage": {pl.GetObjectiveDamageTotal()[samples-1], int32(final.BossDamage)},
+		} {
+			if got[0] != got[1] {
+				t.Errorf("player %d ends with %d %s, post-match %d", rec.AccountID, got[0], name, got[1])
+			}
+		}
+		var shots int32
+		for _, n := range pl.GetShots() {
+			shots += n
+		}
+		if shots == 0 || earned[i] == 0 || dashed[i] == 0 || trained[i] == 0 {
+			t.Errorf("player %d: %d shots, %d soul changes, %d dashes and %d trained abilities, want some of each", rec.AccountID, shots, earned[i], dashed[i], trained[i])
 		}
 	}
 

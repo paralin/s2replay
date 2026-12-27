@@ -58,6 +58,74 @@ message MatchTimeline {
   // Projectiles lists every thrown or fired ability's projectile a hero
   // launched, in order of first sight, with its path.
   repeated TimelineProjectile projectiles = 18;
+  // Incomes lists every change to a player's souls that names its source, in
+  // time order: each kill, orb, camp, objective, box and purchase.
+  repeated TimelineIncome incomes = 19;
+  // Dashes lists every dash the heroes made, in time order.
+  repeated TimelineDash dashes = 20;
+  // AbilityLevels lists every change to a hero's own abilities as the player
+  // unlocks and upgrades them, in time order.
+  repeated TimelineAbilityLevel ability_levels = 21;
+}
+
+// TimelineIncome is one change to a player's souls.
+message TimelineIncome {
+  // Seconds is the game time of the change.
+  double seconds = 1;
+  // Player is the player's index.
+  uint32 player = 2;
+  // Source is the game's own number for where the souls came from or went, as
+  // its ECurrencySource names them.
+  int32 source = 3;
+  // Amount is the souls gained, negative when spent or lost.
+  int32 amount = 4;
+}
+
+// TimelineDashKind is the kind of a dash.
+enum TimelineDashKind {
+  // TIMELINE_DASH_KIND_UNKNOWN is never written.
+  TIMELINE_DASH_KIND_UNKNOWN = 0;
+  // TIMELINE_DASH_KIND_GROUND is a dash on the ground.
+  TIMELINE_DASH_KIND_GROUND = 1;
+  // TIMELINE_DASH_KIND_AIR is a dash in the air.
+  TIMELINE_DASH_KIND_AIR = 2;
+}
+
+// TimelineDash is one dash a hero made.
+message TimelineDash {
+  // Seconds is the game time the dash started.
+  double seconds = 1;
+  // Player is the dashing player's index.
+  uint32 player = 2;
+  // Kind is the dash's kind.
+  TimelineDashKind kind = 3;
+}
+
+// TimelineAbilityLevel is one change to how far a hero's ability is trained.
+message TimelineAbilityLevel {
+  // Seconds is the game time of the change.
+  double seconds = 1;
+  // Player is the player's index.
+  uint32 player = 2;
+  // AbilityId is the ability's subclass ID.
+  uint32 ability_id = 3;
+  // UpgradeInfo is the game's packed record of the steps trained, as match
+  // metadata carries it: above the low half, one bit for the unlock and one
+  // for each upgrade.
+  uint32 upgrade_info = 4;
+}
+
+// TimelineMove is how a hero moves at a sample, apart from dashes.
+enum TimelineMove {
+  // TIMELINE_MOVE_NORMAL is on foot, in the air or on a rope.
+  TIMELINE_MOVE_NORMAL = 0;
+  // TIMELINE_MOVE_ABILITY is while an ability or item other than the jump,
+  // dash and slide controls the movement.
+  TIMELINE_MOVE_ABILITY = 1;
+  // TIMELINE_MOVE_SLIDE is sliding.
+  TIMELINE_MOVE_SLIDE = 2;
+  // TIMELINE_MOVE_ZIPLINE is riding a zipline.
+  TIMELINE_MOVE_ZIPLINE = 3;
 }
 
 // TimelineProjectile is one projectile a hero launched, from first sight to
@@ -194,6 +262,23 @@ message TimelinePlayer {
   // NeutralDamage is the part of FarmDamage the hero dealt to neutral camps
   // during each sample's step; the rest went to lane troopers.
   repeated int32 neutral_damage = 28;
+  // HeroDamageTotal, HeroHealing, SelfHealing and ObjectiveDamageTotal are the
+  // game's own running totals of the player at each sample. HeroHealing counts
+  // the healing the player gave every hero, themselves included, and
+  // SelfHealing the part of it on themselves.
+  repeated int32 hero_damage_total = 29;
+  repeated int32 hero_healing = 30;
+  repeated int32 self_healing = 31;
+  repeated int32 objective_damage_total = 32;
+  // Shots is the times the hero's gun fired during each sample's step.
+  repeated int32 shots = 33;
+  // BulletHits is the hits of the hero's gun on enemies of any kind during
+  // each sample's step.
+  repeated int32 bullet_hits = 34;
+  // InCombat is whether the game counts the hero as in combat at each sample.
+  repeated bool in_combat = 35;
+  // Move is how the hero moves at each sample.
+  repeated TimelineMove move = 36;
 }
 
 // TimelineTrack is one hero's movement, sampled often enough to redraw it: the
@@ -225,6 +310,17 @@ message TimelineHit {
   int32 amount = 4;
   // AbilityId is the ability that dealt the damage, or 0 for none.
   uint32 ability_id = 5;
+  // CritDamage is the part of the damage a critical hit added, such as one on
+  // the head, or 0 when the hit was not critical.
+  float crit_damage = 6;
+  // HitGroup is the game's number for the body part hit, or 0 for none.
+  int32 hit_group = 7;
+  // Gun is whether the attacker's gun dealt it, rather than an ability, an item
+  // or a melee attack.
+  bool gun = 8;
+  // DamageType is the game's number for the kind of damage, as its
+  // ECitadelDamageType names them: 1 bullet, 2 ability and 3 melee.
+  int32 damage_type = 9;
 }
 
 // TimelineCast is one important ability use.

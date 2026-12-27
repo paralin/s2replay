@@ -199,8 +199,13 @@ type timelineBuilder struct {
 	// flying finds each one in flight by its entity incarnation.
 	projectiles []timelineProjectile
 	flying      map[[2]int32]*TimelineProjectile
-	fighting    map[int32]*fightWatch
-	fightTick   uint32
+	// incomes, dashes and levels hold the soul changes, dashes and trained
+	// abilities until the player list is final.
+	incomes   []timelineIncome
+	dashes    []timelineDash
+	levels    []timelineLevel
+	fighting  []*fightWatch
+	fightTick uint32
 	// published counts the events of each kind, and the objects, that out
 	// already lists for the players it names.
 	published timelinePublished
@@ -208,7 +213,7 @@ type timelineBuilder struct {
 
 // timelinePublished counts the records already resolved into the output.
 type timelinePublished struct {
-	hits, casts, abilityCasts, purchases, objects, melees, parries, stuns, projectiles int
+	hits, casts, abilityCasts, purchases, objects, melees, parries, stuns, projectiles, incomes, dashes, levels int
 }
 
 // timelinePlayer is a controller and its hero's latest state.
@@ -231,6 +236,8 @@ type timelinePlayer struct {
 	index uint32
 	// stun is the hero's stun span while it lasts, nil when not stunned.
 	stun *TimelineStun
+	// watch is what the entities of the hero last showed.
+	watch heroWatch
 }
 
 // timelineFrame is one hero's state.
@@ -289,6 +296,7 @@ type timelineProjectile struct {
 // parry's own start; the melee hit messages go only to the attacker's client
 // and are not in the replay.
 type fightWatch struct {
+	entity int32
 	player *timelinePlayer
 	// triggered is the melee entity's last attack time, on the server clock.
 	triggered float32
@@ -349,7 +357,7 @@ func (b *timelineBuilder) accept(ev s2replay.Event) {
 	case s2replay.EventEntitySample:
 		b.acceptPawn(ev.EntitySample)
 	case s2replay.EventDamage:
-		b.acceptDamage(t, ev.Damage)
+		b.acceptDamage(t, ev.Tick, ev.Damage)
 	case s2replay.EventImportantAbilityUsed:
 		// Attribute the cast to the hero whose handle it carries.
 		u := ev.ImportantAbilityUsed
@@ -364,6 +372,8 @@ func (b *timelineBuilder) accept(ev s2replay.Event) {
 		b.acceptProjectile(t, ev.EntitySample)
 	case s2replay.EventPurchase:
 		b.acceptPurchase(t, ev.Purchase)
+	case s2replay.EventCurrency:
+		b.acceptCurrency(t, ev.Currency)
 	case s2replay.EventObjective:
 		o := ev.Objective
 		if kind, ok := timelineObjectiveKinds[o.Kind]; ok {
@@ -459,14 +469,12 @@ func (b *timelineBuilder) acceptFighting(t float64, entity int32, pl *timelinePl
 	if c.ClassName != meleeClass && c.ClassName != parryClass {
 		return
 	}
-	if b.fighting == nil {
-		b.fighting = make(map[int32]*fightWatch)
+	i := slices.IndexFunc(b.fighting, func(w *fightWatch) bool { return w.entity == entity })
+	if i < 0 {
+		i = len(b.fighting)
+		b.fighting = append(b.fighting, &fightWatch{entity: entity, player: pl})
 	}
-	w := b.fighting[entity]
-	if w == nil {
-		w = &fightWatch{player: pl}
-		b.fighting[entity] = w
-	}
+	w := b.fighting[i]
 
 	// The melee entity names the hero's melee hits; a parry opens its record.
 	if c.ClassName == meleeClass {
@@ -483,8 +491,8 @@ func (b *timelineBuilder) acceptFighting(t float64, entity int32, pl *timelinePl
 // settles each open parry: won once the parry entity's success end passes
 // the parry's start, lost once its window closes.
 func (b *timelineBuilder) readFighting(t float64) {
-	for entity, w := range b.fighting {
-		e := b.parser.FindEntity(entity)
+	for _, w := range b.fighting {
+		e := b.parser.FindEntity(w.entity)
 		if e == nil {
 			continue
 		}
@@ -592,6 +600,7 @@ func (b *timelineBuilder) acceptPawn(s *s2replay.EntitySample) {
 	}
 	pl := b.player(s.OwnerEntity)
 	b.byPawn[s.Entity] = pl
+	pl.watch.pawn = s.Entity
 	if s.HasHeroID && s.HeroID != 0 {
 		pl.row.HeroId = s.HeroID
 	}
@@ -626,7 +635,7 @@ func (b *timelineBuilder) acceptPawn(s *s2replay.EntitySample) {
 
 // acceptDamage records hero to hero damage between enemies and a hero's
 // damage to farm and objectives.
-func (b *timelineBuilder) acceptDamage(t float64, d *s2replay.DamageEvent) {
+func (b *timelineBuilder) acceptDamage(t float64, tick uint32, d *s2replay.DamageEvent) {
 	attacker, victim := b.byPawn[d.Attacker], b.byPawn[d.Victim]
 	if victim != nil && d.VictimHealthMax > 0 {
 		victim.damagedMaxHealth = float32(d.VictimHealthMax)
@@ -640,9 +649,12 @@ func (b *timelineBuilder) acceptDamage(t float64, d *s2replay.DamageEvent) {
 		if attacker.row.GetTeam() != victim.row.GetTeam() {
 			b.hits = append(b.hits, timelineHit{attacker, victim, &TimelineHit{
 				Seconds: t, Amount: d.HealthLost + int32(d.DamageAbsorbed), AbilityId: d.AbilityID,
+				CritDamage: d.CritDamage, HitGroup: d.HitgroupID, Gun: attacker.firedGun(d), DamageType: d.CitadelDamageType,
 			}})
+			b.acceptBullet(attacker, tick, d)
 		}
 	default:
+		b.acceptBullet(attacker, tick, d)
 		attacker.addDamage(damageTargetOf(d.VictimClass), t, d.Damage)
 		if d.VictimClass == neutralClass {
 			attacker.addDamage(targetNeutral, t, d.Damage)
@@ -686,6 +698,7 @@ func (b *timelineBuilder) sample() {
 	k := b.samples
 	b.samples++
 	b.sampleObjects(k)
+	b.readHeroes(k, float64(k)*timelineStep)
 	for _, pl := range b.players {
 		// A hero not yet seen is backfilled when it appears.
 		if !pl.seen {
@@ -717,6 +730,7 @@ func (pl *timelinePlayer) appendFrame() {
 	r.Assists = append(r.Assists, s.Assists)
 	r.Deaths = append(r.Deaths, s.Deaths)
 	r.Speed = append(r.Speed, f.speed)
+	pl.appendHero()
 }
 
 // sampleClock records the match clock at sample k when it has drifted from
@@ -840,6 +854,7 @@ func (b *timelineBuilder) publish() *MatchTimeline {
 		out.Players = players
 		out.Hits, out.Casts, out.AbilityCasts, out.Purchases = nil, nil, nil, nil
 		out.Melees, out.Parries, out.Stuns, out.Projectiles = nil, nil, nil, nil
+		out.Incomes, out.Dashes, out.AbilityLevels = nil, nil, nil
 		*done = timelinePublished{objects: done.objects}
 	}
 
@@ -892,10 +907,28 @@ func (b *timelineBuilder) publish() *MatchTimeline {
 			out.Projectiles = append(out.Projectiles, pr.projectile)
 		}
 	}
+	for _, in := range b.incomes[done.incomes:] {
+		if in.player.kept() {
+			in.income.Player = in.player.index
+			out.Incomes = append(out.Incomes, in.income)
+		}
+	}
+	for _, d := range b.dashes[done.dashes:] {
+		if d.player.kept() {
+			d.dash.Player = d.player.index
+			out.Dashes = append(out.Dashes, d.dash)
+		}
+	}
+	for _, l := range b.levels[done.levels:] {
+		if l.player.kept() {
+			l.level.Player = l.player.index
+			out.AbilityLevels = append(out.AbilityLevels, l.level)
+		}
+	}
 	for _, o := range b.allObjects[done.objects:] {
 		out.Objects = append(out.Objects, o.row)
 	}
-	*done = timelinePublished{len(b.hits), len(b.casts), len(b.abilityCasts), len(b.purchases), len(b.allObjects), len(b.melees), len(b.parries), len(b.stuns), len(b.projectiles)}
+	*done = timelinePublished{len(b.hits), len(b.casts), len(b.abilityCasts), len(b.purchases), len(b.allObjects), len(b.melees), len(b.parries), len(b.stuns), len(b.projectiles), len(b.incomes), len(b.dashes), len(b.levels)}
 	return out
 }
 
