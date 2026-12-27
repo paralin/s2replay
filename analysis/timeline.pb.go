@@ -1543,6 +1543,10 @@ type TimelineObjective struct {
 	// Detail is the game's own code for the event: the objective mask change
 	// for a boss kill and the event type for the Rejuvenator.
 	Detail int32 `protobuf:"varint,4,opt,name=detail,proto3" json:"detail,omitempty"`
+	// HolderTeam is the team of the hero a change to the Rejuvenator concerns,
+	// who may have taken it from the team that earned it. It is zero for the
+	// other kinds.
+	HolderTeam int32 `protobuf:"varint,5,opt,name=holder_team,json=holderTeam,proto3" json:"holderTeam,omitempty"`
 }
 
 func (x *TimelineObjective) Reset() {
@@ -1575,6 +1579,13 @@ func (x *TimelineObjective) GetTeam() int32 {
 func (x *TimelineObjective) GetDetail() int32 {
 	if x != nil {
 		return x.Detail
+	}
+	return 0
+}
+
+func (x *TimelineObjective) GetHolderTeam() int32 {
+	if x != nil {
+		return x.HolderTeam
 	}
 	return 0
 }
@@ -2232,6 +2243,7 @@ func (m *TimelineObjective) CloneVT() *TimelineObjective {
 	r.Kind = m.Kind
 	r.Team = m.Team
 	r.Detail = m.Detail
+	r.HolderTeam = m.HolderTeam
 	if len(m.unknownFields) > 0 {
 		r.unknownFields = slices.Clone(m.unknownFields)
 	}
@@ -3371,6 +3383,9 @@ func (this *TimelineObjective) EqualVT(that *TimelineObjective) bool {
 		return false
 	}
 	if this.Detail != that.Detail {
+		return false
+	}
+	if this.HolderTeam != that.HolderTeam {
 		return false
 	}
 	return string(this.unknownFields) == string(that.unknownFields)
@@ -5680,6 +5695,11 @@ func (x *TimelineObjective) MarshalProtoJSON(s *json.MarshalState) {
 		s.WriteObjectField("detail")
 		s.WriteInt32(x.Detail)
 	}
+	if x.HolderTeam != 0 || s.HasField("holderTeam") {
+		s.WriteMoreIf(&wroteField)
+		s.WriteObjectField("holderTeam")
+		s.WriteInt32(x.HolderTeam)
+	}
 	s.WriteObjectEnd()
 }
 
@@ -5709,6 +5729,9 @@ func (x *TimelineObjective) UnmarshalProtoJSON(s *json.UnmarshalState) {
 		case "detail":
 			s.AddField("detail")
 			x.Detail = s.ReadInt32()
+		case "holder_team", "holderTeam":
+			s.AddField("holder_team")
+			x.HolderTeam = s.ReadInt32()
 		}
 	})
 }
@@ -7650,6 +7673,11 @@ func (m *TimelineObjective) MarshalToSizedBufferVT(dAtA []byte) (int, error) {
 		i -= len(m.unknownFields)
 		copy(dAtA[i:], m.unknownFields)
 	}
+	if m.HolderTeam != 0 {
+		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(m.HolderTeam))
+		i--
+		dAtA[i] = 0x28
+	}
 	if m.Detail != 0 {
 		i = protobuf_go_lite.EncodeVarint(dAtA, i, uint64(m.Detail))
 		i--
@@ -8482,6 +8510,9 @@ func (m *TimelineObjective) SizeVT() (n int) {
 	}
 	if m.Detail != 0 {
 		n += 1 + protobuf_go_lite.SizeOfVarint(uint64(m.Detail))
+	}
+	if m.HolderTeam != 0 {
+		n += 1 + protobuf_go_lite.SizeOfVarint(uint64(m.HolderTeam))
 	}
 	n += len(m.unknownFields)
 	return n
@@ -9985,6 +10016,13 @@ func (x *TimelineObjective) MarshalProtoText() string {
 		}
 		sb.WriteString("detail: ")
 		sb.WriteString(strconv.FormatInt(int64(x.Detail), 10))
+	}
+	if x.HolderTeam != 0 {
+		if sb.Len() > 19 {
+			sb.WriteString(" ")
+		}
+		sb.WriteString("holder_team: ")
+		sb.WriteString(strconv.FormatInt(int64(x.HolderTeam), 10))
 	}
 	sb.WriteString("}")
 	return sb.String()
@@ -13821,6 +13859,15 @@ func (m *TimelineObjective) UnmarshalVT(dAtA []byte) error {
 			}
 			m.Detail = 0
 			m.Detail, iNdEx, err = protobuf_go_lite.DecodeVarintInt32(dAtA, iNdEx)
+			if err != nil {
+				return err
+			}
+		case 5:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field HolderTeam", wireType)
+			}
+			m.HolderTeam = 0
+			m.HolderTeam, iNdEx, err = protobuf_go_lite.DecodeVarintInt32(dAtA, iNdEx)
 			if err != nil {
 				return err
 			}

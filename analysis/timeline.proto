@@ -401,6 +401,10 @@ message TimelineObjective {
   // Detail is the game's own code for the event: the objective mask change
   // for a boss kill and the event type for the Rejuvenator.
   int32 detail = 4;
+  // HolderTeam is the team of the hero a change to the Rejuvenator concerns,
+  // who may have taken it from the team that earned it. It is zero for the
+  // other kinds.
+  int32 holder_team = 5;
 }
 
 // TimelineObjectKind is the kind of a tracked map object.

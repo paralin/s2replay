@@ -90,8 +90,8 @@ func TestMatchTimelineMatchesPostMatch(t *testing.T) {
 	if neutral <= 0 {
 		t.Fatal("no hero damaged a neutral camp")
 	}
-	// Every hero melee attacks, of a known kind, and lands melee hits on
-	// heroes under its melee ability; some parries catch an attack.
+	// Melee attacks are of a known kind, a hero who makes one has a melee
+	// ability its hits on heroes name, and some parries catch an attack.
 	attacks := make(map[uint32]int)
 	for _, m := range tl.GetMelees() {
 		if m.GetKind() == TimelineMeleeKind_TIMELINE_MELEE_KIND_UNKNOWN {
@@ -112,7 +112,8 @@ func TestMatchTimelineMatchesPostMatch(t *testing.T) {
 		}
 	}
 	for i, pl := range tl.GetPlayers() {
-		if attacks[uint32(i)] == 0 || pl.GetMeleeAbilityId() == 0 {
+		// A player who never meleed, such as one who left early, shows neither.
+		if (attacks[uint32(i)] == 0) != (pl.GetMeleeAbilityId() == 0) {
 			t.Fatalf("player %d: %d melee attacks, melee ability %d", pl.GetAccountId(), attacks[uint32(i)], pl.GetMeleeAbilityId())
 		}
 	}
@@ -121,12 +122,13 @@ func TestMatchTimelineMatchesPostMatch(t *testing.T) {
 	}
 	t.Logf("%d melee attacks, %d melee hits on heroes, %d of %d parries won", len(tl.GetMelees()), meleeHits, won, len(tl.GetParries()))
 
-	// Heroes are stunned in a whole match, each span short and in order.
+	// Heroes are stunned in a whole match, each span in order, and short unless
+	// a pause held the match clock.
 	if len(tl.GetStuns()) == 0 {
 		t.Fatal("no hero was stunned")
 	}
 	for _, st := range tl.GetStuns() {
-		if span := st.GetEndSeconds() - st.GetSeconds(); span < 0 || span > 10 {
+		if span := st.GetEndSeconds() - st.GetSeconds(); span < 0 || (span > 10 && len(tl.GetClock()) == 1) {
 			t.Fatalf("stun of player %d at %.1f s lasts %.1f s", st.GetPlayer(), st.GetSeconds(), span)
 		}
 	}
@@ -239,6 +241,14 @@ func TestMatchTimelineMatchesPostMatch(t *testing.T) {
 		}
 		if shots == 0 || earned[i] == 0 || dashed[i] == 0 || trained[i] == 0 {
 			t.Errorf("player %d: %d shots, %d soul changes, %d dashes and %d trained abilities, want some of each", rec.AccountID, shots, earned[i], dashed[i], trained[i])
+		}
+	}
+
+	// Each change to the Rejuvenator names the team of the hero it concerns.
+	for _, o := range tl.GetObjectives() {
+		held := o.GetHolderTeam() == entityTeamOffset || o.GetHolderTeam() == entityTeamOffset+1
+		if held != (o.GetKind() == TimelineObjectiveKind_TIMELINE_OBJECTIVE_KIND_REJUVENATOR) {
+			t.Errorf("objective event of kind %v at %.1f s has holder team %d", o.GetKind(), o.GetSeconds(), o.GetHolderTeam())
 		}
 	}
 

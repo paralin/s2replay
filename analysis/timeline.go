@@ -377,7 +377,11 @@ func (b *timelineBuilder) accept(ev s2replay.Event) {
 	case s2replay.EventObjective:
 		o := ev.Objective
 		if kind, ok := timelineObjectiveKinds[o.Kind]; ok {
-			b.out.Objectives = append(b.out.Objectives, &TimelineObjective{Seconds: t, Kind: kind, Team: o.ObjectiveTeam, Detail: o.ObjectiveID})
+			event := &TimelineObjective{Seconds: t, Kind: kind, Team: o.ObjectiveTeam, Detail: o.ObjectiveID}
+			if kind == TimelineObjectiveKind_TIMELINE_OBJECTIVE_KIND_REJUVENATOR {
+				event.HolderTeam = o.EntityType
+			}
+			b.out.Objectives = append(b.out.Objectives, event)
 		}
 	case s2replay.EventPostMatch:
 		// The post-match record numbers teams from 0, entities from 2.
