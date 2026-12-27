@@ -69,10 +69,11 @@ const maxControlSeconds = 10
 const ziplineLatched = 2
 
 // maxHeroAbilities is the most abilities and items read of a hero, and
-// trainedAbilities how many of its own a player trains.
+// trainedAbilities the most of its own that a player trains. Most heroes have
+// four, and one that changes form has a few more.
 const (
 	maxHeroAbilities = 64
-	trainedAbilities = 4
+	trainedAbilities = 8
 )
 
 // soulsCurrency is the game's number for souls among its currencies.
