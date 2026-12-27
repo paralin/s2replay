@@ -4,7 +4,7 @@
   "toolVersions": "protoc=embedded,protobuf-go-lite=v0.14.0,starpc=v0.49.18",
   "packages": {
     "github.com/paralin/s2replay/analysis": {
-      "hash": "5ba1c350e1a70edf86041cd026c0fa89095f0ae3ff6e40ff19bec604e9d266af",
+      "hash": "c3d8e1011dfa49d4d7fdd79f9a2b6666aa21095644e024a72f79c29b2950cfd1",
       "generatedFiles": [
         "analysis/analysis.pb.blood",
         "analysis/analysis.pb.go",

@@ -76,6 +76,9 @@ const (
 	targetTrooperTaken
 	// targetNeutral is damage to neutral camps, counted in targetFarm as well.
 	targetNeutral
+	// targetTrooperKill and targetNeutralKill count kills instead of damage.
+	targetTrooperKill
+	targetNeutralKill
 )
 
 // trooperClass and neutralClass are the game's target types of a lane
@@ -157,6 +160,7 @@ func newTimelineBuilder(p *s2replay.Parser, opts TimelineOptions) *timelineBuild
 		byCtrl:  make(map[int32]*timelinePlayer),
 		byPawn:  make(map[int32]*timelinePlayer),
 		objects: make(map[int32]*timelineObject),
+		wounded: make(map[int32]woundedFarm),
 		rules:   -1,
 	}
 }
@@ -201,9 +205,12 @@ type timelineBuilder struct {
 	flying      map[[2]int32]*TimelineProjectile
 	// incomes, dashes and levels hold the soul changes, dashes and trained
 	// abilities until the player list is final.
-	incomes   []timelineIncome
-	dashes    []timelineDash
-	levels    []timelineLevel
+	incomes []timelineIncome
+	dashes  []timelineDash
+	levels  []timelineLevel
+	// wounded holds who last damaged each trooper and camp creature that still
+	// lives, by its entity.
+	wounded   map[int32]woundedFarm
 	fighting  []*fightWatch
 	fightTick uint32
 	// published counts the events of each kind, and the objects, that out
@@ -407,7 +414,10 @@ func (b *timelineBuilder) fillTracks() {
 		if pl.row.Track == nil {
 			pl.row.Track = &TimelineTrack{}
 		}
+		b.countShots(pl)
 		for tr, f := pl.row.Track, &pl.frame; len(tr.X) < b.trackSamples; {
+			tr.Shots = append(tr.Shots, pl.watch.trackShots)
+			pl.watch.trackShots = 0
 			tr.X, tr.Y, tr.Z = append(tr.X, f.x), append(tr.Y, f.y), append(tr.Z, f.z)
 			tr.Yaw, tr.Pitch = append(tr.Yaw, f.cameraYaw), append(tr.Pitch, f.cameraPitch)
 		}
@@ -524,9 +534,9 @@ func (b *timelineBuilder) readFighting(t float64) {
 // readStuns opens a stun span when a hero's stunned state turns on, and
 // closes it when the state turns off.
 func (b *timelineBuilder) readStuns(t float64) {
-	for pawn, pl := range b.byPawn {
-		e := b.parser.FindEntity(pawn)
-		if e == nil {
+	for _, pl := range b.players {
+		e := b.parser.FindEntity(pl.watch.pawn)
+		if pl.watch.pawn == 0 || e == nil {
 			continue
 		}
 		mask, _ := e.UInt32(stateMask)
@@ -644,6 +654,9 @@ func (b *timelineBuilder) acceptDamage(t float64, tick uint32, d *s2replay.Damag
 	if victim != nil && d.VictimHealthMax > 0 {
 		victim.damagedMaxHealth = float32(d.VictimHealthMax)
 	}
+	if d.VictimClass == trooperClass || d.VictimClass == neutralClass {
+		b.wounded[d.Victim] = woundedFarm{attacker, d.VictimClass == neutralClass}
+	}
 	switch {
 	case attacker == nil:
 		if victim != nil && d.AttackerClass == trooperClass {
@@ -654,6 +667,7 @@ func (b *timelineBuilder) acceptDamage(t float64, tick uint32, d *s2replay.Damag
 			b.hits = append(b.hits, timelineHit{attacker, victim, &TimelineHit{
 				Seconds: t, Amount: d.HealthLost + int32(d.DamageAbsorbed), AbilityId: d.AbilityID,
 				CritDamage: d.CritDamage, HitGroup: d.HitgroupID, Gun: attacker.firedGun(d), DamageType: d.CitadelDamageType,
+				Absorbed: int32(d.DamageAbsorbed),
 			}})
 			b.acceptBullet(attacker, tick, d)
 		}
@@ -693,6 +707,10 @@ func (pl *timelinePlayer) damage(target damageTarget) *[]int32 {
 		return &pl.row.TrooperDamageTaken
 	case targetNeutral:
 		return &pl.row.NeutralDamage
+	case targetTrooperKill:
+		return &pl.row.TrooperKills
+	case targetNeutralKill:
+		return &pl.row.NeutralKills
 	}
 	return nil
 }
@@ -702,6 +720,7 @@ func (b *timelineBuilder) sample() {
 	k := b.samples
 	b.samples++
 	b.sampleObjects(k)
+	b.countFarmKills(float64(k) * timelineStep)
 	b.readHeroes(k, float64(k)*timelineStep)
 	for _, pl := range b.players {
 		// A hero not yet seen is backfilled when it appears.
@@ -846,7 +865,7 @@ func (b *timelineBuilder) publish() *MatchTimeline {
 		for len(pl.row.X) < b.samples {
 			pl.appendFrame()
 		}
-		for _, target := range []damageTarget{targetFarm, targetObjective, targetMidBoss, targetTrooperTaken, targetNeutral} {
+		for _, target := range []damageTarget{targetFarm, targetObjective, targetMidBoss, targetTrooperTaken, targetNeutral, targetTrooperKill, targetNeutralKill} {
 			column := pl.damage(target)
 			*column = append(*column, make([]int32, max(0, b.samples-len(*column)))...)[:b.samples]
 		}

@@ -17,6 +17,22 @@ const (
 	objectiveDamageField = "m_PlayerDataGlobal.m_iObjectiveDamage"
 )
 
+// The controller's scoreboard fields, and whether its player is connected.
+const (
+	netWorthField  = "m_PlayerDataGlobal.m_iGoldNetWorth"
+	soulsField     = "m_PlayerDataGlobal.m_iGold"
+	levelField     = "m_PlayerDataGlobal.m_iLevel"
+	lastHitsField  = "m_PlayerDataGlobal.m_iLastHits"
+	deniesField    = "m_PlayerDataGlobal.m_iDenies"
+	killsField     = "m_PlayerDataGlobal.m_iPlayerKills"
+	assistsField   = "m_PlayerDataGlobal.m_iPlayerAssists"
+	deathsField    = "m_PlayerDataGlobal.m_iDeaths"
+	connectedField = "m_iConnected"
+)
+
+// playerConnected is the game's connection state of a player in the match.
+const playerConnected = 0
+
 // The pawn fields that bound its current stretch of combat, on the server
 // clock.
 const (
@@ -100,11 +116,14 @@ type heroWatch struct {
 	groundDash, airDash float32
 	// landed is the tick of the gun's last hit.
 	landed uint32
-	// shots and hits count the gun's shots and hits since the last sample.
-	shots, hits int32
+	// shots and hits count the gun's shots and hits since the last sample, and
+	// trackShots its shots since the last track sample.
+	shots, hits, trackShots int32
 	// move and inCombat are the hero's state at the last sample.
 	move     TimelineMove
 	inCombat bool
+	// connected is whether the player was connected at the last sample.
+	connected bool
 	// held is the unspent souls after the last change.
 	held int64
 	// healing, selfHealing, damage and objective are the game's totals.
@@ -233,10 +252,29 @@ func (b *timelineBuilder) readTotals(pl *timelinePlayer, t float64) {
 	if e == nil {
 		return
 	}
+	state, ok := e.Int32(connectedField)
+	w.connected = ok && state == playerConnected
+
+	// The controller's sample events are thinned, so the last change of a burst
+	// would wait for the next one. The entity holds it now.
+	s := &pl.stats
 	for _, total := range [...]struct {
 		field string
 		value *int32
-	}{{heroDamageField, &w.damage}, {heroHealingField, &w.healing}, {selfHealingField, &w.selfHealing}, {objectiveDamageField, &w.objective}} {
+	}{
+		{heroDamageField, &w.damage},
+		{heroHealingField, &w.healing},
+		{selfHealingField, &w.selfHealing},
+		{objectiveDamageField, &w.objective},
+		{netWorthField, &pl.netWorth},
+		{soulsField, &s.Souls},
+		{levelField, &s.Level},
+		{lastHitsField, &s.LastHits},
+		{deniesField, &s.Denies},
+		{killsField, &s.Kills},
+		{assistsField, &s.Assists},
+		{deathsField, &s.Deaths},
+	} {
 		if v, ok := e.Int32(total.field); ok {
 			*total.value = v
 		}
@@ -254,6 +292,35 @@ func (b *timelineBuilder) readTotals(pl *timelinePlayer, t float64) {
 		}
 		w.levels[id] = info
 		b.levels = append(b.levels, timelineLevel{pl, &TimelineAbilityLevel{Seconds: t, AbilityId: id, UpgradeInfo: info}})
+	}
+}
+
+// woundedFarm is a damaged trooper or camp creature: the hero who dealt its
+// latest damage, or nil when anything else did.
+type woundedFarm struct {
+	attacker *timelinePlayer
+	neutral  bool
+}
+
+// countFarmKills counts the troopers and camp creatures that died since the
+// last sample toward the hero who dealt their last damage.
+func (b *timelineBuilder) countFarmKills(t float64) {
+	for entity, w := range b.wounded {
+		// A dead one is out of health, or already removed.
+		if e := b.parser.FindEntity(entity); e != nil && e.Active() {
+			if health, ok := e.Int32("m_iHealth"); !ok || health > 0 {
+				continue
+			}
+		}
+		delete(b.wounded, entity)
+		if w.attacker == nil {
+			continue
+		}
+		target := targetTrooperKill
+		if w.neutral {
+			target = targetNeutralKill
+		}
+		w.attacker.addDamage(target, t, 1)
 	}
 }
 
@@ -296,26 +363,38 @@ func (b *timelineBuilder) listAbilities(pl *timelinePlayer, pawn *s2replay.Entit
 	}
 }
 
-// readAbilities counts the hero's shots, notes their dashes, and reads how
-// they move.
-func (b *timelineBuilder) readAbilities(pl *timelinePlayer, t, now float64, clocked bool) {
+// countShots counts the shots the hero's guns fired since the last look.
+func (b *timelineBuilder) countShots(pl *timelinePlayer) {
 	w := &pl.watch
-	w.move = TimelineMove_TIMELINE_MOVE_NORMAL
 	for i := range w.abilities {
 		a := &w.abilities[i]
+		if !a.gun {
+			continue
+		}
 		e := b.parser.FindEntityByHandle(a.handle)
 		if e == nil {
 			continue
 		}
 
-		// Count a gun's shots.
-		if a.gun {
-			// The count starts again from zero when the gun is given anew.
-			shot, _ := e.UInt32(shotNumberField)
-			if shot > a.shot {
-				w.shots += int32(shot - a.shot)
-			}
-			a.shot = shot
+		// The count starts again from zero when the gun is given anew.
+		shot, _ := e.UInt32(shotNumberField)
+		if shot > a.shot {
+			w.shots += int32(shot - a.shot)
+			w.trackShots += int32(shot - a.shot)
+		}
+		a.shot = shot
+	}
+}
+
+// readAbilities counts the hero's shots, notes their dashes, and reads how
+// they move.
+func (b *timelineBuilder) readAbilities(pl *timelinePlayer, t, now float64, clocked bool) {
+	b.countShots(pl)
+	w := &pl.watch
+	w.move = TimelineMove_TIMELINE_MOVE_NORMAL
+	for _, a := range w.abilities {
+		e := b.parser.FindEntityByHandle(a.handle)
+		if a.gun || e == nil {
 			continue
 		}
 
@@ -367,5 +446,6 @@ func (pl *timelinePlayer) appendHero() {
 	r.BulletHits = append(r.BulletHits, w.hits)
 	r.InCombat = append(r.InCombat, w.inCombat)
 	r.Move = append(r.Move, w.move)
+	r.Connected = append(r.Connected, w.connected)
 	w.shots, w.hits = 0, 0
 }

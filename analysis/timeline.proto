@@ -279,6 +279,15 @@ message TimelinePlayer {
   repeated bool in_combat = 35;
   // Move is how the hero moves at each sample.
   repeated TimelineMove move = 36;
+  // Connected is whether the player is connected to the server at each sample.
+  // The game stops counting for a player who leaves, so their totals hold
+  // still from then on.
+  repeated bool connected = 37;
+  // TrooperKills and NeutralKills are the troopers and neutral camp creatures
+  // whose last damage the hero dealt, by the sample in which they died.
+  // LastHits also counts a trooper that another one finished.
+  repeated int32 trooper_kills = 38;
+  repeated int32 neutral_kills = 39;
 }
 
 // TimelineTrack is one hero's movement, sampled often enough to redraw it: the
@@ -296,6 +305,9 @@ message TimelineTrack {
   // Pitch is the camera's pitch in degrees at each track sample, positive
   // looking down.
   repeated float pitch = 5;
+  // Shots is the shots the hero's guns fired since the track sample before,
+  // whether or not they hit.
+  repeated int32 shots = 6;
 }
 
 // TimelineHit is one instance of hero to hero damage.
@@ -321,6 +333,9 @@ message TimelineHit {
   // DamageType is the game's number for the kind of damage, as its
   // ECitadelDamageType names them: 1 bullet, 2 ability and 3 melee.
   int32 damage_type = 9;
+  // Absorbed is the part of Amount a shield took, so that Amount less Absorbed
+  // is the health lost.
+  int32 absorbed = 10;
 }
 
 // TimelineCast is one important ability use.

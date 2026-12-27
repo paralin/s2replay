@@ -105,6 +105,11 @@ func TestMatchTimelineMatchesPostMatch(t *testing.T) {
 			meleeHits++
 		}
 	}
+	for _, h := range tl.GetHits() {
+		if h.GetAbsorbed() < 0 || h.GetAbsorbed() > h.GetAmount() {
+			t.Fatalf("hit at %.1f s: a shield took %d of %d damage", h.GetSeconds(), h.GetAbsorbed(), h.GetAmount())
+		}
+	}
 	won := 0
 	for _, pa := range tl.GetParries() {
 		if pa.GetParried() {
@@ -151,7 +156,7 @@ func TestMatchTimelineMatchesPostMatch(t *testing.T) {
 		t.Fatalf("winning team %d, post-match %d", tl.GetWinningTeam(), post.WinningTeam)
 	}
 
-	// Each player's final souls are within 2 percent of the record, and their
+	// Each player's final souls are within a tenth of a percent of the record, and their
 	// deaths match the record's count. A dead span under minDeadSeconds is a
 	// death the game reversed, which the record does not count.
 	const minDeadSeconds = 5
@@ -163,8 +168,12 @@ func TestMatchTimelineMatchesPostMatch(t *testing.T) {
 		if pl == nil {
 			t.Fatalf("player %d missing", rec.AccountID)
 		}
+		if !pl.GetConnected()[min(end, samples-1)] {
+			t.Logf("player %d left before the end", rec.AccountID)
+			continue
+		}
 		final := float64(pl.GetNetWorth()[min(end, samples-1)])
-		if math.Abs(final-float64(rec.NetWorth)) > 0.02*float64(rec.NetWorth) {
+		if math.Abs(final-float64(rec.NetWorth)) > 0.001*float64(rec.NetWorth) {
 			t.Errorf("player %d ends with %.0f souls, post-match %d", rec.AccountID, final, rec.NetWorth)
 		}
 		deaths := 0
@@ -216,6 +225,7 @@ func TestMatchTimelineMatchesPostMatch(t *testing.T) {
 			"hero damage total": len(pl.GetHeroDamageTotal()), "hero healing": len(pl.GetHeroHealing()),
 			"self healing": len(pl.GetSelfHealing()), "objective damage total": len(pl.GetObjectiveDamageTotal()),
 			"shots": len(pl.GetShots()), "bullet hits": len(pl.GetBulletHits()), "in combat": len(pl.GetInCombat()), "move": len(pl.GetMove()),
+			"connected": len(pl.GetConnected()), "trooper kills": len(pl.GetTrooperKills()), "neutral kills": len(pl.GetNeutralKills()),
 		} {
 			if n != samples {
 				t.Fatalf("player %d has %d samples of %s, want %d", pl.GetAccountId(), n, name, samples)
@@ -360,12 +370,24 @@ func TestMatchTimelineSpans(t *testing.T) {
 	byAccount := make(map[uint32]*TimelineTrack)
 	for _, pl := range tl.GetPlayers() {
 		tr := pl.GetTrack()
-		for _, n := range []int{len(tr.GetX()), len(tr.GetY()), len(tr.GetZ()), len(tr.GetYaw()), len(tr.GetPitch())} {
+		for _, n := range []int{len(tr.GetX()), len(tr.GetY()), len(tr.GetZ()), len(tr.GetYaw()), len(tr.GetPitch()), len(tr.GetShots())} {
 			if n != samples {
 				t.Fatalf("player %d has a track column of %d samples, want %d", pl.GetAccountId(), n, samples)
 			}
 		}
 		byAccount[pl.GetAccountId()] = tr
+
+		// The track counts each shot the half second columns count.
+		var fired, tracked int32
+		for _, n := range pl.GetShots() {
+			fired += n
+		}
+		for _, n := range tr.GetShots() {
+			tracked += n
+		}
+		if tracked < fired || tracked > fired+20 {
+			t.Errorf("player %d fired %d shots, and %d in the track", pl.GetAccountId(), fired, tracked)
+		}
 	}
 	accounts := make(map[int32]uint32)
 	differ, checked, p := 0, 0, parse()

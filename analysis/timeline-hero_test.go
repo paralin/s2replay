@@ -46,6 +46,35 @@ func TestCurrencyNamesItsPlayer(t *testing.T) {
 	}
 }
 
+// TestFarmKillsCountTheLastHit checks that a trooper counts once, for the hero
+// who damaged it last, and not when something else damaged it after the hero.
+func TestFarmKillsCountTheLastHit(t *testing.T) {
+	b, first, second := heroBuilder()
+	b.byPawn[11], b.byPawn[12] = first, second
+	hit := func(attacker, victim int32, class uint32) {
+		b.acceptDamage(1, 64, &s2replay.DamageEvent{Attacker: attacker, Victim: victim, VictimClass: class, Damage: 10})
+	}
+	hit(11, 100, trooperClass)
+	hit(12, 100, trooperClass)
+	hit(11, 101, trooperClass)
+	hit(90, 101, trooperClass)
+	hit(11, 102, neutralClass)
+
+	// The parser holds none of them any more, so all three have died.
+	b.countFarmKills(1.5)
+	b.countFarmKills(2)
+	total := func(column []int32) (n int32) {
+		for _, v := range column {
+			n += v
+		}
+		return n
+	}
+	got := [4]int32{total(first.row.TrooperKills), total(second.row.TrooperKills), total(first.row.NeutralKills), total(second.row.NeutralKills)}
+	if want := [4]int32{0, 1, 1, 0}; got != want {
+		t.Errorf("trooper and neutral kills %v, want %v", got, want)
+	}
+}
+
 // TestBulletHitsCountShots checks that the pellets of one shot count once, and
 // that neither an ability's bullets nor other damage count.
 func TestBulletHitsCountShots(t *testing.T) {
