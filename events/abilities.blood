@@ -143,8 +143,11 @@ priv fn watch_charges(world: s2replay.demo.World, r: Roster, mut marks: Marks, c
 }
 
 /// watch_cast reports an ability whose cooldown starts, which is when its hero uses it. The game also moves the start of a running
-/// cooldown when an effect shortens it, so a start that is not now is no use. The rules are the index of the game rules.
-priv fn watch_cast(world: s2replay.demo.World, r: Roster, mut marks: Marks, c: ClassFields, index: u32, rules: Option<u32>) -> Option<Event> {
+/// cooldown when an effect shortens it, so a start that is not now is a use only when the game announces it in the same tick. The
+/// rules are the index of the game rules.
+priv fn watch_cast(
+    world: s2replay.demo.World, r: Roster, mut marks: Marks, mut uses: TickUses, c: ClassFields, index: u32, rules: Option<u32>,
+) -> Option<Event> {
     // The same start twice is one use.
     let e: view s2replay.demo.entity.Entity = world.entities.at(index)
     let start = read_f32(e, c.cooldown_start).value
@@ -152,28 +155,33 @@ priv fn watch_cast(world: s2replay.demo.World, r: Roster, mut marks: Marks, c: C
     if last(marks.casts, index, e.serial) is .Some(old) { if old == start.to_bits() { return .None } }
     note(mut marks.casts, index, e.serial, start.to_bits())
 
-    // An ability that comes into view can also bring the start of a use long ago.
-    if !is_now(world, rules, start) { return .None }
+    // What is left of a cooldown with a moved start runs from now.
+    let now = simulation_seconds(world, rules) ?? start.to_f64()
+    let is_moved = (now - start.to_f64()).abs() > CAST_TOLERANCE_SECONDS
     let (tick, seconds) = (world.clock.tick, world.clock.seconds())
     let (owner, player_slot) = owner_of(r, world, e, c)
     let (place, subclass) = (read_u32(e, c.ability_slot), read_u32(e, c.subclass_id))
+    if is_moved && !subclass.is_set { return .None }
     let body = s2replay.protocol.ReplayAbilityCast {
-        tick, game_time: seconds, class_name: world.classes.at(e.class).name.clone(), owner_entity: owner, cooldown_start: start,
-        cooldown_end: read_f32(e, c.cooldown_end).value, cast_completed_time: read_f32(e, c.cast_completed_time).value, ability_slot: place.value,
-        has_ability_slot: place.is_set, subclass_id: subclass.value, has_subclass_id: subclass.is_set,
+        tick, game_time: seconds, class_name: world.classes.at(e.class).name.clone(), owner_entity: owner,
+        cooldown_start: if is_moved { now.to_f32() } else { start }, cooldown_end: read_f32(e, c.cooldown_end).value,
+        cast_completed_time: read_f32(e, c.cast_completed_time).value, ability_slot: place.value, has_ability_slot: place.is_set,
+        subclass_id: subclass.value, has_subclass_id: subclass.is_set,
     }
-    .Some(Event { tick, seconds, entity: index.to_i32(), player_slot, body: .AbilityCast(body) })
+    let event = Event { tick, seconds, entity: index.to_i32(), player_slot, body: .AbilityCast(body) }
+
+    // An ability that comes into view can also bring the start of a use long ago.
+    if is_moved { hold(mut uses, Use { caster: owner, ability: subclass.value }, move event) } else { .Some(event) }
 }
 
 /// CAST_TOLERANCE_SECONDS is how far the start of a cooldown may be from now and still be a use. An update follows its use within a
 /// few ticks, and shortening a running cooldown moves its start by more.
 priv const CAST_TOLERANCE_SECONDS: f64 = 0.1
 
-/// is_now says whether the start of a cooldown is the current simulation time, which stops in a pause while the server's ticks go on.
-/// It holds while the server has not told its tick.
-priv fn is_now(world: s2replay.demo.World, rules: Option<u32>, start: f32) -> bool {
-    let .Some(server) = world.clock.server else { return true }
-    if !world.clock.is_exact { return true }
-    let ticks = server.tick.to_f64() - paused_ticks(world, rules).to_f64()
-    (ticks * world.clock.interval - start.to_f64()).abs() <= CAST_TOLERANCE_SECONDS
+/// simulation_seconds returns the time that cooldowns run on, which stops in a pause while the server's ticks go on. It returns
+/// nothing while the server has not told its tick.
+priv fn simulation_seconds(world: s2replay.demo.World, rules: Option<u32>) -> Option<f64> {
+    let server = world.clock.server?
+    if !world.clock.is_exact { return .None }
+    .Some((server.tick.to_f64() - paused_ticks(world, rules).to_f64()) * world.clock.interval)
 }

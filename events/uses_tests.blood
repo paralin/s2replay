@@ -1,0 +1,57 @@
+namespace s2replay.events
+
+/// WARD is a use of Guardian Ward by the hero at index 7.
+priv const WARD: Use = Use { caster: 7, ability: 857669956 }
+
+/// ward_cast returns the event of the ward's cooldown.
+priv fn ward_cast(tick: u32) -> Event {
+    Event { tick, seconds: 0.0, entity: 20, body: .AbilityCast(s2replay.protocol.ReplayAbilityCast { tick, owner_entity: 7 }) }
+}
+
+test "a moved cooldown is a cast when the game announces its use" {
+    // The announcement can come first.
+    let before = TickUses {}
+    assert announce(mut before, 100, WARD).len() == 0
+    assert hold(mut before, WARD, ward_cast(100)).is_some()
+
+    // Or the cooldown can, and then it is one cast only.
+    let after = TickUses {}
+    assert hold(mut after, WARD, ward_cast(100)).is_none()
+    assert announce(mut after, 100, WARD).len() == 1
+    assert announce(mut after, 100, WARD).len() == 0
+}
+
+test "another ability, hero or tick explains no moved cooldown" {
+    let uses = TickUses {}
+    assert hold(mut uses, WARD, ward_cast(100)).is_none()
+    assert announce(mut uses, 100, Use { caster: 7, ability: name_token("upgrade_divine_barrier") }).len() == 0
+    assert announce(mut uses, 100, Use { caster: 8, ability: WARD.ability }).len() == 0
+    assert announce(mut uses, 101, WARD).len() == 0
+    assert hold(mut uses, WARD, ward_cast(102)).is_none()
+
+    // An ability without a hero has the number of any other such caster.
+    let nobody = Use { caster: -1, ability: WARD.ability }
+    assert announce(mut uses, 102, nobody).len() == 0
+    assert hold(mut uses, nobody, ward_cast(102)).is_none()
+}
+
+test "the game's number of a name ignores case" {
+    assert name_token("upgrade_guardian_ward") == WARD.ability
+    assert name_token("Upgrade_Guardian_Ward") == WARD.ability
+}
+
+test "casts ask for announced uses and keep them from the sink" {
+    assert mask_for(Kinds.of([.AbilityCast])).messages.has(IMPORTANT_ABILITY_USED)
+    let world = s2replay.demo.World.new()
+    let used = s2replay.protocol.CCitadelUserMessage_ImportantAbilityUsed { ability_name: .Some("upgrade_guardian_ward") }
+    let bytes = s2replay.protocol.CCitadelUserMessage_ImportantAbilityUsed.encode(used)
+    let message = s2replay.demo.Message { kind: IMPORTANT_ABILITY_USED, tick: 1 }
+
+    // Only a sink that asks for the kind gets it.
+    let casts = Extractor.new(Kinds.of([.AbilityCast]), Tape {})
+    casts.on_message(world, message, bytes[0..bytes.len()])
+    assert casts.sink.text == ""
+    let uses = Extractor.new(Kinds.of([.ImportantAbilityUsed]), Tape {})
+    uses.on_message(world, message, bytes[0..bytes.len()])
+    assert std.text.split(uses.sink.text, "@").len() == 2
+}

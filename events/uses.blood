@@ -1,0 +1,100 @@
+namespace s2replay.events
+
+// Some uses shorten their own cooldown at once, as Guardian Ward does by 30 seconds on an ally. The cooldown is then first seen with
+// a start in the past, which is how a cooldown that is shortened later looks too. The game tells the two apart, because it announces
+// the use in the tick of the cooldown.
+
+/// Use names a use by the entity of its hero and the number of the ability.
+@derive(Copy, Eq, Show)
+priv struct Use {
+    /// caster is the index of the hero, or minus one without it.
+    priv caster: i32
+    /// ability is the number that the game gives the name of the ability.
+    priv ability: u32
+}
+
+/// Held is a cast whose cooldown has a start in the past.
+priv struct Held {
+    /// used names the use that would explain the start.
+    priv used: Use
+    /// event is the cast.
+    priv event: Event
+}
+
+/// TickUses holds the announced uses of one tick and its casts with a moved start, because either can be decoded first.
+priv struct TickUses {
+    /// tick is the tick of both.
+    priv tick: u32 = 0
+    /// announced holds the uses that the game announced.
+    priv announced: Vec<Use> = []
+    /// held holds the casts without an announcement so far.
+    priv held: Vec<Held> = []
+}
+
+/// turn_to forgets the uses of another tick.
+priv fn turn_to(mut u: TickUses, tick: u32) {
+    if u.tick == tick { return }
+    u.tick = tick
+    u.announced.clear()
+    u.held.clear()
+}
+
+/// hold returns the cast of a cooldown with a moved start when the game announced its use, and otherwise keeps it for the rest of its
+/// tick. An ability without a hero is never announced.
+priv fn hold(mut u: TickUses, used: Use, move event: Event) -> Option<Event> {
+    // Nobody used it.
+    if used.caster < 0 { return .None }
+
+    // The announcement can have come first.
+    turn_to(mut u, event.tick)
+    if u.announced.contains(used) { return .Some(event) }
+    u.held.push(Held { used, event })
+    .None
+}
+
+/// announce returns the held casts of an announced use, and remembers the use for a cooldown that is decoded after it.
+priv fn announce(mut u: TickUses, tick: u32, used: Use) -> Vec<Event> {
+    // A cooldown can still follow.
+    turn_to(mut u, tick)
+    u.announced.push(used)
+
+    // The other casts still wait.
+    let casts: Vec<Event> = []
+    let held = std.mem.replace(mut u.held, [])
+    for one in move held {
+        if one.used == used {
+            let Held { event, .. } = move one
+            casts.push(event)
+        } else {
+            u.held.push(one)
+        }
+    }
+    casts
+}
+
+/// NAME_SEED is the seed of the game's name hash.
+priv const NAME_SEED: u32 = 0x31415926
+
+/// NAME_MIX is the multiplier of the game's name hash.
+priv const NAME_MIX: u32 = 0x5bd1e995
+
+/// name_token returns the number that the game gives a name, which is the MurmurHash2 of its lower case.
+priv fn name_token(name: str) -> u32 {
+    // The names are ASCII.
+    let bytes = std.bytes.of_str(name)
+    for at in 0..bytes.len() { if bytes[at] >= 0x41 && bytes[at] <= 0x5a { bytes[at] += 0x20 } }
+
+    // Mix in every whole four bytes.
+    let hash = NAME_SEED ^ bytes.len().to_u32()
+    let whole = bytes.len() / 4 * 4
+    for at in 0..whole / 4 {
+        let part = std.bytes.load_u32_le(bytes, at * 4).wrapping_mul(NAME_MIX)
+        hash = hash.wrapping_mul(NAME_MIX) ^ (part ^ part >> 24).wrapping_mul(NAME_MIX)
+    }
+
+    // Mix in the last one to three bytes, then finish.
+    for at in whole..bytes.len() { hash ^= bytes[at].to_u32() << ((at - whole) * 8).to_u32() }
+    if whole < bytes.len() { hash = hash.wrapping_mul(NAME_MIX) }
+    hash = (hash ^ hash >> 13).wrapping_mul(NAME_MIX)
+    hash ^ hash >> 15
+}

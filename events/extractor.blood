@@ -15,6 +15,8 @@ pub struct Extractor<S> {
     priv roster: Roster = Roster {}
     /// marks remembers what samples and abilities reported last.
     priv marks: Marks = Marks {}
+    /// uses holds the announced uses and the moved cooldowns of the current tick.
+    priv uses: TickUses = TickUses {}
     /// rules is the index at which the game rules were seen last. The game can replace them, at the same index or at another.
     priv rules: Option<u32> = .None
 }
@@ -48,7 +50,10 @@ pub fn mask_for(kinds: Kinds) -> s2replay.demo.ConsumerMask {
         mask.class_prefixes.push("CItem")
         for part in ["Ability", "Item", "Upgrade"] { mask.class_parts.push(part.clone()) }
     }
-    if kinds.has(.AbilityCast) { mask.classes.push(RULES_CLASS.clone()) }
+    if kinds.has(.AbilityCast) {
+        mask.classes.push(RULES_CLASS.clone())
+        mask.messages.add(IMPORTANT_ABILITY_USED)
+    }
     if kinds.has(.JumpState) { mask.classes.push("CCitadel_Ability_Jump") }
     if kinds.has(.TrooperSample) { mask.classes.push("CNPC_Trooper") }
     if kinds.has(.ProjectileSample) {
@@ -63,7 +68,7 @@ impl<S: Sink> s2replay.demo.Consumer for Extractor<S> {
     fn on_message(mut c: Extractor<S>, world: s2replay.demo.World, message: s2replay.demo.Message, payload: [u8]) {
         let read: Result<Option<Event>, proto.Error> = try read_message(world, mut c.roster, message, payload)
         match read {
-            .Ok(found) => if found is .Some(_) { deliver(mut c, world, move found) },
+            .Ok(found) => if found is .Some(event) { hear(mut c, world, move event) },
             .Err(_) => c.undecoded += 1,
         }
     }
@@ -85,7 +90,7 @@ impl<S: Sink> s2replay.demo.Consumer for Extractor<S> {
             .Jump | .Ability => {
                 if known.role is .Jump && c.kinds.has(.JumpState) { deliver(mut c, world, watch_jump(world, c.roster, mut c.marks, known, index)) }
                 if c.kinds.has(.AbilityCharges) { deliver(mut c, world, watch_charges(world, c.roster, mut c.marks, known, index)) }
-                if c.kinds.has(.AbilityCast) { deliver(mut c, world, watch_cast(world, c.roster, mut c.marks, known, index, c.rules)) }
+                if c.kinds.has(.AbilityCast) { deliver(mut c, world, watch_cast(world, c.roster, mut c.marks, mut c.uses, known, index, c.rules)) }
             },
             .Trooper => if c.kinds.has(.TrooperSample) { deliver(mut c, world, sample_mover(world, mut c.marks, known, index, TROOPER_TICKS, .TrooperSample)) },
             .Projectile => {
@@ -110,6 +115,24 @@ impl<S: Sink> s2replay.demo.Consumer for Extractor<S> {
         }
         S.on_settled(mut c.sink, world, c.fields, command)
     }
+}
+
+/// hear delivers the event of a message, and behind an announced use the cast that it explains. Casts alone also read the announced
+/// uses, which the sink then does not get.
+priv fn hear<S: Sink>(mut c: Extractor<S>, world: s2replay.demo.World, move event: Event) {
+    // Find the casts before the event goes to the sink.
+    let casts: Vec<Event> = []
+    let is_wanted = true
+    if event.body is .ImportantAbilityUsed(used) {
+        is_wanted = c.kinds.has(.ImportantAbilityUsed)
+        if c.kinds.has(.AbilityCast) && active_index(world, used.caster) is .Some(caster) {
+            casts = announce(mut c.uses, event.tick, Use { caster: caster.to_i32(), ability: name_token(used.ability_name) })
+        }
+    }
+
+    // The announcement comes first.
+    if is_wanted { deliver(mut c, world, .Some(event)) }
+    for cast in move casts { deliver(mut c, world, .Some(cast)) }
 }
 
 /// deliver hands an event to the sink, if there is one.
