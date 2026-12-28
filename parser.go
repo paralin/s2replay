@@ -68,6 +68,8 @@ type Parser struct {
 	chargeLastSeen map[entityEpoch]int32
 	// castLastSeen remembers the last cooldown start per ability entity.
 	castLastSeen map[entityEpoch]float32
+	// uses holds the current tick's announced ability uses and moved cooldowns.
+	uses tickUses
 	// rulesIndex is the entity index the game rules were last found at.
 	rulesIndex int32
 	// trooperLastSample remembers the tick of each trooper's last sample.

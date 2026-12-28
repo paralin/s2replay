@@ -326,6 +326,9 @@ func (p *Parser) appendImportantAbilityUsedEvent(tick uint32, msg *protocol.CCit
 			HasPlayer: msg.Player != nil, HasCaster: msg.Caster != nil, HasAbilityName: msg.AbilityName != nil,
 		},
 	})
+	if msg.Caster != nil && msg.AbilityName != nil {
+		p.announceUse(tick, abilityUse{int32(msg.GetCaster() & uint32(entityHandleMask)), stringToken(msg.GetAbilityName())})
+	}
 }
 
 // appendObjectiveEvent converts an objective message into a unified event.

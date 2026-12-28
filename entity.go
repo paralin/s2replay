@@ -1357,7 +1357,8 @@ func (p *Parser) appendAbilityChargeEvent(tick uint32, e *Entity) {
 // starts a new cooldown, which is when its owner used it. Cooldown start is the
 // server time of the use. The game also moves the start of a cooldown that is
 // already running when an effect shortens it, so a start that is not now is
-// not a cast, and neither is a repeat of the same value.
+// not a cast unless the game announces the ability's use in the same tick, and
+// neither is a repeat of the same value.
 func (p *Parser) appendAbilityCastEvent(tick uint32, e *Entity) {
 	start, ok := asFloat32(e.keyed(cooldownStartField))
 	if !ok || start <= 0 {
@@ -1369,9 +1370,7 @@ func (p *Parser) appendAbilityCastEvent(tick uint32, e *Entity) {
 	}
 	p.castLastSeen[epoch] = start
 	now := p.clock.GameTime()
-	if !p.cooldownStartIsNow(start) {
-		return
-	}
+	isNow := p.cooldownStartIsNow(start)
 
 	cast := &AbilityCastEvent{
 		Tick:          normalizedTick(tick),
@@ -1393,14 +1392,19 @@ func (p *Parser) appendAbilityCastEvent(tick uint32, e *Entity) {
 			}
 		}
 	}
-	p.pendingEvents = append(p.pendingEvents, Event{
+	event := Event{
 		Type:        EventAbilityCast,
 		Tick:        cast.Tick,
 		GameTime:    cast.GameTime,
 		Entity:      e.index,
 		PlayerSlot:  slot,
 		AbilityCast: cast,
-	})
+	}
+	if !isNow {
+		p.holdMovedCast(event)
+		return
+	}
+	p.pendingEvents = append(p.pendingEvents, event)
 }
 
 // castStartTolerance is how far, in seconds, a cooldown's start may stand from
@@ -1414,12 +1418,18 @@ const castStartTolerance = 0.1
 // cooldowns in simulation time, which stops while the match is paused and the
 // server's ticks go on. Without an observed network tick it accepts the value.
 func (p *Parser) cooldownStartIsNow(start float32) bool {
+	now, known := p.simulationTime()
+	return !known || math.Abs(now-float64(start)) <= castStartTolerance
+}
+
+// simulationTime returns the time of the latest observed server tick on the
+// clock cooldowns run on, or false without one.
+func (p *Parser) simulationTime() (float64, bool) {
 	serverTick, _, known := p.clock.ServerTick()
 	if !known || !p.clock.TickIntervalKnown() {
-		return true
+		return 0, false
 	}
-	simulated := float64(serverTick) - float64(p.pausedTicks())
-	return math.Abs(simulated*p.clock.TickInterval()-float64(start)) <= castStartTolerance
+	return (float64(serverTick) - float64(p.pausedTicks())) * p.clock.TickInterval(), true
 }
 
 // pausedTicks returns how many server ticks the match has spent paused, or

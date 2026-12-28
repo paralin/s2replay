@@ -1,6 +1,10 @@
 package s2replay
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/paralin/s2replay/protocol"
+)
 
 func TestAppendAbilityChargeEventSeparatesEntityEpochs(t *testing.T) {
 	p := &Parser{clock: &Clock{}, chargeLastSeen: make(map[entityEpoch]int32)}
@@ -130,5 +134,67 @@ func TestAppendAbilityCastEventIgnoresAMovedCooldown(t *testing.T) {
 		if len(p.pendingEvents) != update.casts {
 			t.Errorf("at %v s: %d casts, want %d", update.at, len(p.pendingEvents), update.casts)
 		}
+	}
+}
+
+// TestMovedCooldownIsACastWhenAnnounced checks that a use which shortens its own
+// cooldown is a cast in the tick the game announces it, whichever of the two is
+// decoded first, and that another ability's announcement or tick is not enough.
+func TestMovedCooldownIsACastWhenAnnounced(t *testing.T) {
+	const second = 64
+	owner := newEntity(7, 3, &entityClass{id: 2, name: "CCitadelPlayerPawn"})
+	owner.active = true
+	handle := uint32(owner.serial<<14) | uint32(owner.index)
+	for _, c := range []struct {
+		name          string
+		ability       string
+		first         bool
+		announcedLate uint32
+		casts         int
+	}{
+		{"announced before the cooldown", "upgrade_guardian_ward", true, 0, 1},
+		{"announced after it", "upgrade_guardian_ward", false, 0, 1},
+		{"another ability", "upgrade_divine_barrier", false, 0, 0},
+		{"another tick", "upgrade_guardian_ward", false, 1, 0},
+	} {
+		p := &Parser{
+			clock: newClock(), entities: map[int32]*Entity{owner.index: owner},
+			entityPlayerSlots: make(map[int32]int32), castLastSeen: make(map[entityEpoch]float32),
+		}
+		p.clock.SetInterval(1.0 / second)
+		const tick = 100 * second
+		p.clock.observeServerTick(tick, tick)
+		ward := jumpTestEntity(20, 4, map[string]any{
+			"m_flCooldownStart": float32(70), "m_flCooldownEnd": float32(115),
+			"m_hOwnerEntity": handle, "m_nSubclassID": stringToken("upgrade_guardian_ward"),
+		})
+		announce := func() {
+			p.appendImportantAbilityUsedEvent(tick+c.announcedLate, &protocol.CCitadelUserMessage_ImportantAbilityUsed{Caster: &handle, AbilityName: &c.ability})
+		}
+		if c.first {
+			announce()
+		}
+		p.appendAbilityCastEvent(tick, ward)
+		if !c.first {
+			announce()
+		}
+
+		// The cooldown that is left runs from the use.
+		var casts []*AbilityCastEvent
+		for _, ev := range p.pendingEvents {
+			if ev.Type == EventAbilityCast {
+				casts = append(casts, ev.AbilityCast)
+			}
+		}
+		if len(casts) != c.casts || c.casts == 1 && (casts[0].CooldownStart != 100 || casts[0].CooldownEnd != 115) {
+			t.Errorf("%s: casts %+v, want %d", c.name, casts, c.casts)
+		}
+	}
+}
+
+// TestStringToken pins the engine's ID of a name.
+func TestStringToken(t *testing.T) {
+	if got := stringToken("Upgrade_Guardian_Ward"); got != stringToken("upgrade_guardian_ward") || got != 857669956 {
+		t.Errorf("token %d", got)
 	}
 }
