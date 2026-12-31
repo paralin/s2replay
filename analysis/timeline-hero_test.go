@@ -106,3 +106,30 @@ func TestDashCountsOnce(t *testing.T) {
 		t.Fatalf("dashes %v, want one at 10.25", b.dashes)
 	}
 }
+
+// TestStaminaCountsEachChange checks that a change to a hero's stamina counts
+// once however many samples show it, at the time the hero's entity stamps on it.
+func TestStaminaCountsEachChange(t *testing.T) {
+	// Show one change twice, then another, then a sample without stamina.
+	b, pl, _ := heroBuilder()
+	for _, s := range []*s2replay.EntitySample{
+		{StaminaLatchTime: 109.5, StaminaLatchValue: 2, HasStaminaLatchTime: true, HasStaminaLatchValue: true},
+		{StaminaLatchTime: 109.5, StaminaLatchValue: 2, HasStaminaLatchTime: true, HasStaminaLatchValue: true},
+		{StaminaLatchTime: 110, StaminaLatchValue: 1.25, HasStaminaLatchTime: true, HasStaminaLatchValue: true},
+		{},
+	} {
+		if pl.watch.staminaChanged(s) {
+			b.acceptStamina(pl, 50, 110, true)
+		}
+	}
+	if len(b.stamina) != 2 {
+		t.Fatalf("%d changes, want 2", len(b.stamina))
+	}
+
+	// Check when they happened and what was left.
+	for i, want := range [][2]float64{{49.5, 2}, {50, 1.25}} {
+		if got := b.stamina[i].stamina; got.GetSeconds() != want[0] || float64(got.GetBars()) != want[1] {
+			t.Errorf("change %d at %v with %v bars, want %v", i, got.GetSeconds(), got.GetBars(), want)
+		}
+	}
+}

@@ -203,11 +203,12 @@ type timelineBuilder struct {
 	// flying finds each one in flight by its entity incarnation.
 	projectiles []timelineProjectile
 	flying      map[[2]int32]*TimelineProjectile
-	// incomes, dashes and levels hold the soul changes, dashes and trained
-	// abilities until the player list is final.
+	// incomes, dashes, levels and stamina hold the soul changes, dashes, trained
+	// abilities and stamina changes until the player list is final.
 	incomes []timelineIncome
 	dashes  []timelineDash
 	levels  []timelineLevel
+	stamina []timelineStamina
 	// wounded holds who last damaged each trooper and camp creature that still
 	// lives, by its entity.
 	wounded   map[int32]woundedFarm
@@ -220,7 +221,7 @@ type timelineBuilder struct {
 
 // timelinePublished counts the records already resolved into the output.
 type timelinePublished struct {
-	hits, casts, abilityCasts, purchases, objects, melees, parries, stuns, projectiles, incomes, dashes, levels int
+	hits, casts, abilityCasts, purchases, objects, melees, parries, stuns, projectiles, incomes, dashes, levels, stamina int
 }
 
 // timelinePlayer is a controller and its hero's latest state.
@@ -362,7 +363,7 @@ func (b *timelineBuilder) accept(ev s2replay.Event) {
 	case s2replay.EventControllerSample:
 		b.acceptController(ev)
 	case s2replay.EventEntitySample:
-		b.acceptPawn(ev.EntitySample)
+		b.acceptPawn(t, ev.EntitySample)
 	case s2replay.EventDamage:
 		b.acceptDamage(t, ev.Tick, ev.Damage)
 	case s2replay.EventImportantAbilityUsed:
@@ -607,7 +608,7 @@ func (b *timelineBuilder) acceptPurchase(t float64, pu *s2replay.PurchaseEvent) 
 }
 
 // acceptPawn records a hero's latest state.
-func (b *timelineBuilder) acceptPawn(s *s2replay.EntitySample) {
+func (b *timelineBuilder) acceptPawn(t float64, s *s2replay.EntitySample) {
 	// Find the hero's player.
 	if s.ClassName != "CCitadelPlayerPawn" || !s.HasOwnerEntity {
 		return
@@ -615,6 +616,10 @@ func (b *timelineBuilder) acceptPawn(s *s2replay.EntitySample) {
 	pl := b.player(s.OwnerEntity)
 	b.byPawn[s.Entity] = pl
 	pl.watch.pawn = s.Entity
+	if pl.watch.staminaChanged(s) {
+		now, clocked := b.serverNow()
+		b.acceptStamina(pl, t, now, clocked)
+	}
 	if s.HasHeroID && s.HeroID != 0 {
 		pl.row.HeroId = s.HeroID
 	}
@@ -877,7 +882,7 @@ func (b *timelineBuilder) publish() *MatchTimeline {
 		out.Players = players
 		out.Hits, out.Casts, out.AbilityCasts, out.Purchases = nil, nil, nil, nil
 		out.Melees, out.Parries, out.Stuns, out.Projectiles = nil, nil, nil, nil
-		out.Incomes, out.Dashes, out.AbilityLevels = nil, nil, nil
+		out.Incomes, out.Dashes, out.AbilityLevels, out.Stamina = nil, nil, nil, nil
 		*done = timelinePublished{objects: done.objects}
 	}
 
@@ -948,10 +953,16 @@ func (b *timelineBuilder) publish() *MatchTimeline {
 			out.AbilityLevels = append(out.AbilityLevels, l.level)
 		}
 	}
+	for _, st := range b.stamina[done.stamina:] {
+		if st.player.kept() {
+			st.stamina.Player = st.player.index
+			out.Stamina = append(out.Stamina, st.stamina)
+		}
+	}
 	for _, o := range b.allObjects[done.objects:] {
 		out.Objects = append(out.Objects, o.row)
 	}
-	*done = timelinePublished{len(b.hits), len(b.casts), len(b.abilityCasts), len(b.purchases), len(b.allObjects), len(b.melees), len(b.parries), len(b.stuns), len(b.projectiles), len(b.incomes), len(b.dashes), len(b.levels)}
+	*done = timelinePublished{len(b.hits), len(b.casts), len(b.abilityCasts), len(b.purchases), len(b.allObjects), len(b.melees), len(b.parries), len(b.stuns), len(b.projectiles), len(b.incomes), len(b.dashes), len(b.levels), len(b.stamina)}
 	return out
 }
 

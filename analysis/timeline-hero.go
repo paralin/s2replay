@@ -115,6 +115,9 @@ type heroWatch struct {
 	// groundDash and airDash are the last dash of each kind, on the server
 	// clock.
 	groundDash, airDash float32
+	// staminaAt and stamina are the last change to the hero's stamina: when, on
+	// the server clock, and the bars they had.
+	staminaAt, stamina float32
 	// landed is the tick of the gun's last hit.
 	landed uint32
 	// shots and hits count the gun's shots and hits since the last sample, and
@@ -144,7 +147,7 @@ type watchedAbility struct {
 	quiet bool
 }
 
-// timelineIncome, timelineDash and timelineLevel are events waiting for their
+// timelineIncome, timelineDash, timelineLevel and timelineStamina are events waiting for their
 // players' output indexes.
 type timelineIncome struct {
 	player *timelinePlayer
@@ -159,6 +162,11 @@ type timelineDash struct {
 type timelineLevel struct {
 	player *timelinePlayer
 	level  *TimelineAbilityLevel
+}
+
+type timelineStamina struct {
+	player  *timelinePlayer
+	stamina *TimelineStamina
 }
 
 // acceptCurrency records a change to a player's souls. The game names the
@@ -432,6 +440,25 @@ func (b *timelineBuilder) acceptDash(pl *timelinePlayer, kind TimelineDashKind, 
 	*last = at
 	if age := now - float64(at); clocked && at > 0 && age >= 0 && age < 2*timelineStep {
 		b.dashes = append(b.dashes, timelineDash{pl, &TimelineDash{Seconds: t - age, Kind: kind}})
+	}
+}
+
+// staminaChanged reports whether a sample shows a change to the hero's stamina
+// that no earlier one did.
+func (w *heroWatch) staminaChanged(s *s2replay.EntitySample) bool {
+	if !s.HasStaminaLatchTime || !s.HasStaminaLatchValue || s.StaminaLatchTime == w.staminaAt && s.StaminaLatchValue == w.stamina {
+		return false
+	}
+	w.staminaAt, w.stamina = s.StaminaLatchTime, s.StaminaLatchValue
+	return true
+}
+
+// acceptStamina records the last change to a hero's stamina, which the hero's
+// entity stamps with its own time on the server clock.
+func (b *timelineBuilder) acceptStamina(pl *timelinePlayer, t, now float64, clocked bool) {
+	if w := &pl.watch; clocked && w.staminaAt > 0 {
+		age := max(now-float64(w.staminaAt), 0)
+		b.stamina = append(b.stamina, timelineStamina{pl, &TimelineStamina{Seconds: max(t-age, 0), Bars: w.stamina}})
 	}
 }
 

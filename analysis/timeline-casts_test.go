@@ -12,7 +12,7 @@ import (
 func TestTimelineCastsAndFacing(t *testing.T) {
 	// Introduce a hero pawn that faces 90 degrees.
 	b := newTimelineBuilder(nil, TimelineOptions{})
-	b.acceptPawn(&s2replay.EntitySample{
+	b.acceptPawn(0, &s2replay.EntitySample{
 		ClassName: "CCitadelPlayerPawn", Entity: 7, HasOwnerEntity: true, OwnerEntity: 3, HasHeroID: true, HeroID: 17,
 		HasFacing: true, FacingY: 90,
 	})

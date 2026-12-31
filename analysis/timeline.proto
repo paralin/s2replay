@@ -66,6 +66,9 @@ message MatchTimeline {
   // AbilityLevels lists every change to a hero's own abilities as the player
   // unlocks and upgrades them, in time order.
   repeated TimelineAbilityLevel ability_levels = 21;
+  // Stamina is every change to a hero's stamina other than its steady
+  // recovery, in order for each player.
+  repeated TimelineStamina stamina = 22;
 }
 
 // TimelineIncome is one change to a player's souls.
@@ -99,6 +102,18 @@ message TimelineDash {
   uint32 player = 2;
   // Kind is the dash's kind.
   TimelineDashKind kind = 3;
+}
+
+// TimelineStamina is a hero's stamina right after the game set it: a dash or a
+// jump spent some, an effect gave or took some, or it filled up. Between two of
+// them it recovers at a steady rate until it is full.
+message TimelineStamina {
+  // Seconds is the game time of the change.
+  double seconds = 1;
+  // Player is the player's index.
+  uint32 player = 2;
+  // Bars is the stamina the hero had then, in bars, a dash costing one.
+  float bars = 3;
 }
 
 // TimelineAbilityLevel is one change to how far a hero's ability is trained.
