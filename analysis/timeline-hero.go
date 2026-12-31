@@ -367,7 +367,7 @@ func (b *timelineBuilder) listAbilities(pl *timelinePlayer, pawn *s2replay.Entit
 				pl.watch.guns = append(pl.watch.guns, id)
 			}
 		}
-		a.quiet = slices.ContainsFunc(quietAbilityClasses, func(part string) bool { return strings.Contains(a.class, part) })
+		a.quiet = isQuietAbilityClass(a.class)
 		pl.watch.abilities = append(pl.watch.abilities, a)
 	}
 }

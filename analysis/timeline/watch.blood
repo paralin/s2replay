@@ -15,8 +15,23 @@ priv const STATE_FIELD: str = "m_pModifierProp.m_bvEnabledStateMask.0000"
 /// STUNNED is the bit of a stun in the first states.
 priv const STUNNED: u32 = 1u32 << 20
 
-/// QUIET_PARTS holds parts of the names of abilities that every hero has for moving and hitting. They are not listed as casts.
-priv const QUIET_PARTS: [str; 8] = ["Jump", "Dash", "Slide", "Melee", "ClimbRope", "Mantle", "ZipLine", "Sprint"]
+/// QUIET_CLASSES lists the exact class names of the movement and melee every hero has, and of one hero's bench swing. They are not listed as casts.
+/// Keep this list matching quietAbilityClasses in analysis/timeline.go.
+priv const QUIET_CLASSES: [str; 13] = [
+    "CCitadel_Ability_Dash",
+    "CCitadel_Ability_Jump",
+    "CCitadel_Ability_Slide",
+    "CCitadel_Ability_Melee_Base",
+    "CCitadel_Ability_MeleeParry",
+    "CCitadel_Ability_HoldMelee",
+    "CCitadel_Ability_ZipLine",
+    "CCitadel_Ability_ZipLine_Boost",
+    "CCitadel_Ability_Mantle",
+    "CCitadel_Ability_Sprint",
+    "CCitadel_Ability_ClimbRope",
+    "CCitadel_Ability_Climb_Rope",
+    "CCitadel_Ability_Baba_BenchMelee",
+]
 
 /// Watch follows what the demo shows only as the state of entities: melee attacks, parries and stuns. The messages about melee hits go
 /// only to the attacker, so a demo lacks them.
@@ -120,7 +135,7 @@ priv fn add_cast(mut t: Timeline, world: s2replay.demo.World, now: f64, entity: 
         t.out.parries.push(s2replay.analysis.TimelineParry { seconds: now, player })
         follow_guard(mut t.watch, mut t.out, world, entity, m.cooldown_start, now)
     }
-    for part in QUIET_PARTS { if m.class_name.contains(part) { return } }
+    for name in QUIET_CLASSES { if m.class_name == name { return } }
 
     // The timers run on the clock of the server. Their distance is the cooldown.
     let cooldown = (m.cooldown_end - m.cooldown_start).to_f64()

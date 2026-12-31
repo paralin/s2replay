@@ -5,7 +5,6 @@ import (
 	"io"
 	"math"
 	"slices"
-	"strings"
 
 	"github.com/paralin/s2replay"
 	"github.com/paralin/s2replay/protocol"
@@ -453,9 +452,30 @@ func (b *timelineBuilder) acceptController(ev s2replay.Event) {
 	pl.stats = *c
 }
 
-// quietAbilityClasses are the parts of the class names of abilities every
-// hero has for movement and melee, which the ability casts leave out.
-var quietAbilityClasses = []string{"Jump", "Dash", "Slide", "Melee", "ClimbRope", "Mantle", "ZipLine", "Sprint"}
+// quietAbilityClasses lists the exact class names of the movement and melee
+// every hero has, and of one hero's bench swing. Ability casts leave them out.
+// A hero's own dash or jump has a class of its own and counts. Keep QUIET_CLASSES in analysis/timeline/watch.blood matching this list.
+var quietAbilityClasses = []string{
+	"CCitadel_Ability_Dash",
+	"CCitadel_Ability_Jump",
+	"CCitadel_Ability_Slide",
+	"CCitadel_Ability_Melee_Base",
+	"CCitadel_Ability_MeleeParry",
+	"CCitadel_Ability_HoldMelee",
+	"CCitadel_Ability_ZipLine",
+	"CCitadel_Ability_ZipLine_Boost",
+	"CCitadel_Ability_Mantle",
+	"CCitadel_Ability_Sprint",
+	"CCitadel_Ability_ClimbRope",
+	"CCitadel_Ability_Climb_Rope",
+	"CCitadel_Ability_Baba_BenchMelee",
+}
+
+// isQuietAbilityClass reports whether className is a shared movement or melee
+// ability that ability casts and movement checks skip.
+func isQuietAbilityClass(className string) bool {
+	return slices.Contains(quietAbilityClasses, className)
+}
 
 // acceptAbilityCast records an ability or item use by the hero that owns it,
 // and starts watching a hero's melee and parry entities.
@@ -465,7 +485,7 @@ func (b *timelineBuilder) acceptAbilityCast(t float64, entity int32, c *s2replay
 		return
 	}
 	b.acceptFighting(t, entity, pl, c)
-	if slices.ContainsFunc(quietAbilityClasses, func(part string) bool { return strings.Contains(c.ClassName, part) }) {
+	if isQuietAbilityClass(c.ClassName) {
 		return
 	}
 	cast := &TimelineAbilityCast{Seconds: t, ClassName: c.ClassName, AbilityId: c.SubclassID}
