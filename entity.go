@@ -405,6 +405,9 @@ var (
 	lifeStateField               = newFieldKey("m_lifeState")
 	healthFields                 = fieldKeys("m_iHealth", "m_iCurrentHealth", "m_flHealth", "m_CCitadelHealthComponent.m_iHealth")
 	maxHealthFields              = fieldKeys("m_iMaxHealth", "m_flMaxHealth", "m_CCitadelHealthComponent.m_iMaxHealth")
+	controllerHealthField        = newFieldKey("m_PlayerDataGlobal.m_iHealth")
+	controllerMaxHealthField     = newFieldKey("m_PlayerDataGlobal.m_iHealthMax")
+	controllerAliveField         = newFieldKey("m_PlayerDataGlobal.m_bAlive")
 	shieldFields                 = fieldKeys("m_iShield", "m_flShield", "m_CCitadelHealthComponent.m_iShield")
 	maxShieldFields              = fieldKeys("m_iMaxShield", "m_flMaxShield", "m_CCitadelHealthComponent.m_iMaxShield")
 	heroIDFields                 = fieldKeys("m_CCitadelHeroComponent.m_spawnedHero.m_nHeroID", "m_CCitadelHeroComponent.m_loadingHero.m_nHeroID")
@@ -501,6 +504,11 @@ func positionSourceField(cell, vec string) string {
 
 // sample builds a typed snapshot of the entity's current state at a tick.
 func (e *Entity) sample(tick uint32, gameTime float64, maxCoord float32) (EntitySample, bool) {
+	return e.sampleWithBounds(tick, gameTime, [3]float32{maxCoord, maxCoord, maxCoord})
+}
+
+// sampleWithBounds builds a typed snapshot using per-axis coordinate bounds.
+func (e *Entity) sampleWithBounds(tick uint32, gameTime float64, maxCoords [3]float32) (EntitySample, bool) {
 	s := EntitySample{
 		Tick:         tick,
 		GameTime:     gameTime,
@@ -552,9 +560,9 @@ func (e *Entity) sample(tick uint32, gameTime float64, maxCoord float32) (Entity
 	vy, vyTick, vyField, vyOK := firstFloat32At(e, bodyVecFields[1]...)
 	vz, vzTick, vzField, vzOK := firstFloat32At(e, bodyVecFields[2]...)
 	if okX && okY && okZ && vxOK && vyOK && vzOK {
-		s.PositionX = deadlockCoordFromCell(x, vx, maxCoord)
-		s.PositionY = deadlockCoordFromCell(y, vy, maxCoord)
-		s.PositionZ = deadlockCoordFromCell(z, vz, maxCoord)
+		s.PositionX = deadlockCoordFromCell(x, vx, maxCoords[0])
+		s.PositionY = deadlockCoordFromCell(y, vy, maxCoords[1])
+		s.PositionZ = deadlockCoordFromCell(z, vz, maxCoords[2])
 		s.PositionXTick = minTick(xTick, vxTick)
 		s.PositionYTick = minTick(yTick, vyTick)
 		s.PositionZTick = minTick(zTick, vzTick)
@@ -769,9 +777,13 @@ func firstInt32AtAny(e *Entity, keys ...fieldKey) (int32, uint32, bool) {
 	return 0, 0, false
 }
 
+// deadlockDefaultOriginCell is the default world origin cell when neither
+// ServerInfo.max_coord nor CWorld provides one.
+const deadlockDefaultOriginCell int32 = 64
+
 // deadlockDefaultMaxCoord is the world coordinate bound used when a replay
-// predates the server-announced value.
-const deadlockDefaultMaxCoord float32 = 16384
+// lacks a server-announced value (cell 64 * 512 = 32768).
+const deadlockDefaultMaxCoord float32 = float32(deadlockDefaultOriginCell * 512)
 
 // deadlockCoordFromCell converts a cell plus local offset into world
 // coordinates, offset by the server-announced coordinate bound.
@@ -779,9 +791,137 @@ func deadlockCoordFromCell(cell, vec, maxCoord float32) float32 {
 	return float32(int32(cell)*512-int32(maxCoord)) + vec
 }
 
+// coordBounds returns the per-axis coordinate bounds, preferring ServerInfo's
+// max_coord, then CWorld's zero-offset origin cells, then the default cell 64.
+func (p *Parser) coordBounds() [3]float32 {
+	if p.serverMaxCoordSet && p.maxCoord > 0 {
+		return [3]float32{p.maxCoord, p.maxCoord, p.maxCoord}
+	}
+	if p.hasOriginCells {
+		return [3]float32{
+			float32(p.originCells[0] * 512),
+			float32(p.originCells[1] * 512),
+			float32(p.originCells[2] * 512),
+		}
+	}
+	if p.maxCoord > 0 {
+		return [3]float32{p.maxCoord, p.maxCoord, p.maxCoord}
+	}
+	return [3]float32{deadlockDefaultMaxCoord, deadlockDefaultMaxCoord, deadlockDefaultMaxCoord}
+}
+
+// OriginCells returns the per-axis origin cell observed on CWorld (entity 0),
+// if any.
+func (p *Parser) OriginCells() ([3]int32, bool) {
+	return p.originCells, p.hasOriginCells
+}
+
+// observeWorldOrigin captures CWorld's (entity 0) per-axis origin cell when
+// its local offset vector is zero.
+func (p *Parser) observeWorldOrigin(e *Entity) {
+	if e == nil || e.index != 0 || e.class == nil || e.class.name != "CWorld" {
+		return
+	}
+	cx, _, _, okX := firstFloat32At(e, bodyCellFields[0]...)
+	cy, _, _, okY := firstFloat32At(e, bodyCellFields[1]...)
+	cz, _, _, okZ := firstFloat32At(e, bodyCellFields[2]...)
+	vx, _, _, vxOK := firstFloat32At(e, bodyVecFields[0]...)
+	vy, _, _, vyOK := firstFloat32At(e, bodyVecFields[1]...)
+	vz, _, _, vzOK := firstFloat32At(e, bodyVecFields[2]...)
+	if !okX || !okY || !okZ || !vxOK || !vyOK || !vzOK {
+		return
+	}
+	if vx == 0 && vy == 0 && vz == 0 {
+		p.originCells = [3]int32{int32(cx), int32(cy), int32(cz)}
+		p.hasOriginCells = true
+	}
+}
+
 // FindEntity returns the current parser state for an entity index, or nil when absent.
 func (p *Parser) FindEntity(index int32) *Entity {
 	return p.entities[index]
+}
+
+// HeroHealth reads bonus-inclusive hero health from controller
+// m_PlayerDataGlobal.{m_iHealth, m_iHealthMax, m_bAlive} with fallback to pawn
+// health, zeroing health whenever m_bAlive == 0 or
+// (pawn.m_iMaxHealth > 0 && pawn.m_iHealth <= 0).
+func HeroHealth(pawn, controller *Entity) (health, maxHealth float32, alive, ok bool) {
+	// Read pawn health for fallback and death detection.
+	var pawnHealth, pawnMax float32
+	var hasPawnHealth, hasPawnMax bool
+	if pawn != nil {
+		pawnHealth, _, hasPawnHealth = firstFloat32AtAny(pawn, healthFields...)
+		pawnMax, _, hasPawnMax = firstFloat32AtAny(pawn, maxHealthFields...)
+	}
+
+	// Prefer controller m_PlayerDataGlobal health because pawn m_iMaxHealth
+	// excludes bonus health from items and boons.
+	hasCtrlAlive := false
+	ctrlAlive := true
+	if controller != nil {
+		if ch, _, chOK := firstFloat32AtAny(controller, controllerHealthField); chOK {
+			if cm, _, cmOK := firstFloat32AtAny(controller, controllerMaxHealthField); cmOK && cm > 0 {
+				health, maxHealth, ok = ch, cm, true
+			}
+		}
+		if v := controller.keyed(controllerAliveField); v != nil {
+			switch a := v.(type) {
+			case bool:
+				ctrlAlive, hasCtrlAlive = a, true
+			default:
+				if u, uOK := asUint32(v); uOK {
+					ctrlAlive, hasCtrlAlive = u != 0, true
+				}
+			}
+		}
+	}
+	if !ok && hasPawnHealth {
+		health, maxHealth, ok = pawnHealth, pawnMax, true
+	}
+
+	// Zero health on dead heroes because controller health can stay non-zero after death.
+	dead := (hasCtrlAlive && !ctrlAlive) || (hasPawnMax && pawnMax > 0 && hasPawnHealth && pawnHealth <= 0)
+	alive = !dead
+	if dead {
+		health = 0
+		if !ok && hasPawnMax {
+			maxHealth = pawnMax
+			ok = true
+		}
+	}
+	return health, maxHealth, alive, ok
+}
+
+// applyControllerHealth overrides a hero pawn sample's health and max health
+// with its owner CCitadelPlayerController.m_PlayerDataGlobal values and applies
+// death zeroing.
+func (p *Parser) applyControllerHealth(e *Entity, s *EntitySample) {
+	if e == nil || e.class == nil || e.class.name != "CCitadelPlayerPawn" {
+		return
+	}
+	var ctrl *Entity
+	if s.HasOwnerEntity {
+		if owner := p.FindEntity(s.OwnerEntity); owner != nil && owner.active &&
+			owner.serial == s.OwnerEntitySerial && owner.class != nil && isPlayerControllerClass(owner.class.name) {
+			ctrl = owner
+		}
+	}
+	health, maxHealth, _, ok := HeroHealth(e, ctrl)
+	if !ok {
+		return
+	}
+	s.Health = health
+	s.MaxHealth = maxHealth
+	s.HasHealth = true
+	if ctrl != nil {
+		if _, tick, has := firstFloat32AtAny(ctrl, controllerHealthField); has {
+			s.HealthTick = tick
+		}
+		if _, tick, has := firstFloat32AtAny(ctrl, controllerMaxHealthField); has {
+			s.MaxHealthTick = tick
+		}
+	}
 }
 
 // SampleEntity samples e at the parser's current tick, with the same fields
@@ -792,7 +932,9 @@ func (p *Parser) SampleEntity(e *Entity) (EntitySample, bool) {
 	if e == nil || !e.active || e.class == nil {
 		return EntitySample{}, false
 	}
-	return e.sample(p.clock.Tick(), p.clock.GameTime(), p.maxCoord)
+	s, ok := e.sampleWithBounds(p.clock.Tick(), p.clock.GameTime(), p.coordBounds())
+	p.applyControllerHealth(e, &s)
+	return s, ok
 }
 
 // validEntityHandle rejects both Source 2 invalid-handle sentinels.
@@ -871,6 +1013,17 @@ func (p *Parser) applyPacketEntities(tick uint32, msg *protocol.CSVCMsg_PacketEn
 				if class == nil {
 					return errUnknownEntityClass
 				}
+				// A full-packet resend with unchanged (index, class_id, serial)
+				// continues the existing entity and preserves its field history.
+				if old := p.entities[index]; old != nil && old.class != nil && old.class.id == int32(classID) && old.serial == int32(serial) {
+					old.active = true
+					if err := p.readFields(old, r, tick); err != nil {
+						return err
+					}
+					p.observeWorldOrigin(old)
+					p.appendEntitySample(tick, old)
+					continue
+				}
 				// The game can replace an entity without deleting it first, so
 				// tell a caller that still holds the old one.
 				if old := p.entities[index]; old != nil {
@@ -885,6 +1038,7 @@ func (p *Parser) applyPacketEntities(tick uint32, msg *protocol.CSVCMsg_PacketEn
 				if err := p.readFields(e, r, tick); err != nil {
 					return err
 				}
+				p.observeWorldOrigin(e)
 				p.appendEntitySample(tick, e)
 				continue
 			}
@@ -899,6 +1053,7 @@ func (p *Parser) applyPacketEntities(tick uint32, msg *protocol.CSVCMsg_PacketEn
 			if err := p.readFields(e, r, tick); err != nil {
 				return err
 			}
+			p.observeWorldOrigin(e)
 			p.appendEntitySample(tick, e)
 			continue
 		}
@@ -1148,7 +1303,8 @@ func (p *Parser) appendEntitySample(tick uint32, e *Entity) {
 	if !isLikelyHeroClass(e.class.name) {
 		return
 	}
-	if sample, ok := e.sample(tick, p.clock.GameTime(), p.maxCoord); ok {
+	if sample, ok := e.sampleWithBounds(tick, p.clock.GameTime(), p.coordBounds()); ok {
+		p.applyControllerHealth(e, &sample)
 		if !p.eventOnly {
 			p.pendingSamples = append(p.pendingSamples, sample)
 		}
@@ -1183,7 +1339,7 @@ func (p *Parser) appendTrooperSample(tick uint32, e *Entity) {
 	if last, ok := p.trooperLastSample[epoch]; ok && tick-last < trooperSampleTicks {
 		return
 	}
-	sample, ok := e.sample(tick, p.clock.GameTime(), p.maxCoord)
+	sample, ok := e.sampleWithBounds(tick, p.clock.GameTime(), p.coordBounds())
 	if !ok || !sample.HasPosition {
 		return
 	}
@@ -1219,7 +1375,7 @@ func (p *Parser) appendProjectileSample(tick uint32, e *Entity) {
 	if last, ok := p.projectileLastSample[epoch]; ok && tick-last < projectileSampleTicks {
 		return
 	}
-	sample, ok := e.sample(tick, p.clock.GameTime(), p.maxCoord)
+	sample, ok := e.sampleWithBounds(tick, p.clock.GameTime(), p.coordBounds())
 	if !ok || !sample.HasPosition {
 		return
 	}
@@ -1325,7 +1481,13 @@ func (p *Parser) appendAbilityChargeEvent(tick uint32, e *Entity) {
 	if p.chargeLastSeen == nil {
 		p.chargeLastSeen = make(map[entityEpoch]int32)
 	}
-	if last, seen := p.chargeLastSeen[epoch]; seen && last == charges {
+	last, seen := p.chargeLastSeen[epoch]
+	// Non-charge abilities also send m_iRemainingCharges == 0; treat an ability
+	// as charge-based only after its remaining charges have first exceeded 0.
+	if !seen && charges <= 0 {
+		return
+	}
+	if seen && last == charges {
 		return
 	}
 	p.chargeLastSeen[epoch] = charges
@@ -1551,7 +1713,8 @@ func (p *Parser) activeWorldEntitySamples(tick uint32) ([]EntitySample, error) {
 		if entity == nil || !entity.active || entity.class == nil {
 			continue
 		}
-		sample, _ := entity.sample(tick, float64(tick)*p.clock.TickInterval(), p.maxCoord)
+		sample, _ := entity.sampleWithBounds(tick, float64(tick)*p.clock.TickInterval(), p.coordBounds())
+		p.applyControllerHealth(entity, &sample)
 		if err := validateWorldEntitySample(sample); err != nil {
 			return nil, err
 		}

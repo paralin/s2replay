@@ -175,17 +175,23 @@ priv const SOURCE_AXIS: u8 = 16
 /// CELL_UNITS is the width of a cell of the world.
 priv const CELL_UNITS: i32 = 512
 
-/// DEFAULT_MAX_COORD is half the width of the world in demos whose server does not say.
-priv const DEFAULT_MAX_COORD: f32 = 16384.0
+/// DEFAULT_MAX_COORD is half the width of the world in demos whose server does not say (cell 64 * 512).
+priv const DEFAULT_MAX_COORD: f32 = 32768.0
 
 /// read_position returns the place of an entity. The source of an axis holds the member of the cell and the member of the offset.
-priv fn read_position(e: s2replay.demo.entity.Entity, c: ClassFields, max_coord: f32) -> Triple {
+priv fn read_position(e: s2replay.demo.entity.Entity, c: ClassFields, max_coord: f32, origin_cells: Option<[i32; 3]>) -> Triple {
     let out = Triple { has: [true; 3] }
-    let edge = (if max_coord > 0.0 { max_coord } else { DEFAULT_MAX_COORD }).to_i32()
     for i in 0u64..3 {
         // A place needs every part. Each comes from the first member that has it.
         let .Some((cell, cell_tick, cell_from)) = read_part(e, c.cells[i]) else { return Triple {} }
         let .Some((offset, offset_tick, offset_from)) = read_part(e, c.offsets[i]) else { return Triple {} }
+        let edge = if max_coord > 0.0 {
+            max_coord.to_i32()
+        } else if origin_cells is .Some(cells) {
+            cells[i].wrapping_mul(CELL_UNITS)
+        } else {
+            DEFAULT_MAX_COORD.to_i32()
+        }
         out.values[i] = cell.to_i32().wrapping_mul(CELL_UNITS).wrapping_sub(edge).to_f32() + offset
         out.ticks[i] = std.num.min(cell_tick, offset_tick)
         out.sources[i] = cell_from * 4 + offset_from
@@ -231,7 +237,7 @@ pub fn Fields.team(f: Fields, world: s2replay.demo.World, index: u32) -> i32 {
 pub fn Fields.position(f: Fields, world: s2replay.demo.World, index: u32) -> Option<s2replay.wire.Vec3> {
     let e: view s2replay.demo.entity.Entity = world.entities.at(index)
     let .Some(c) = f.classes[e.class.to_u64()] else { return .None }
-    let at = read_position(e, c, world.max_coord)
+    let at = read_position(e, c, world.max_coord, world.origin_cells)
     if at.is_whole() { .Some(s2replay.wire.Vec3 { x: at.values[0], y: at.values[1], z: at.values[2] }) } else { .None }
 }
 
@@ -240,14 +246,49 @@ pub fn Fields.position(f: Fields, world: s2replay.demo.World, index: u32) -> Opt
 pub fn Fields.sample(f: Fields, world: s2replay.demo.World, index: u32) -> Sample {
     // A class without known fields has a sample without values.
     let e: view s2replay.demo.entity.Entity = world.entities.at(index)
-    let .Some(c) = f.classes[e.class.to_u64()] else { return read_sample(e, ClassFields {}, world.max_coord) }
-    let s = read_sample(e, c, world.max_coord)
+    let .Some(c) = f.classes[e.class.to_u64()] else { return read_sample(e, ClassFields {}, world.max_coord, world.origin_cells) }
+    let s = read_sample(e, c, world.max_coord, world.origin_cells)
+    if world.classes.at(e.class).name == "CCitadelPlayerPawn" { apply_controller_health(f, world, mut s) }
     drop_invalid(mut s)
     s
 }
 
+/// apply_controller_health overrides a hero pawn sample's health and max health with its owner
+/// CCitadelPlayerController.m_PlayerDataGlobal values and applies death zeroing.
+priv fn apply_controller_health(f: Fields, world: s2replay.demo.World, mut s: Sample) {
+    let pawn_dead = s.max_health.is_set && s.max_health.value > 0.0 && s.health.is_set && s.health.value <= 0.0
+    let ctrl_dead = false
+    if s.owner.is_set {
+        if world.entities.index_of(s.owner.value) is .Some(ctrl_idx) {
+            let ctrl: view s2replay.demo.entity.Entity = world.entities.at(ctrl_idx)
+            if (ctrl.phase is .Active) && world.classes.at(ctrl.class).name.contains("CitadelPlayerController") {
+                if ctrl.class.to_u64() < f.classes.len() {
+                    if f.classes[ctrl.class.to_u64()] is .Some(cc) {
+                        let ch = read_f32(ctrl, cc.ctrl_health)
+                        let cm = read_f32(ctrl, cc.ctrl_max_health)
+                        if ch.is_set && cm.is_set && cm.value > 0.0 {
+                            s.health = ch
+                            s.max_health = cm
+                        }
+                        if read_bool(ctrl, cc.ctrl_alive) is .Some(alive) {
+                            if !alive { ctrl_dead = true }
+                        } else {
+                            let alive_u = read_u32(ctrl, cc.ctrl_alive)
+                            if alive_u.is_set && alive_u.value == 0 { ctrl_dead = true }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if ctrl_dead || pawn_dead {
+        s.health.value = 0.0
+        s.health.is_set = true
+    }
+}
+
 /// read_sample reads every field of a sample.
-priv fn read_sample(e: s2replay.demo.entity.Entity, c: ClassFields, max_coord: f32) -> Sample {
+priv fn read_sample(e: s2replay.demo.entity.Entity, c: ClassFields, max_coord: f32, origin_cells: Option<[i32; 3]>) -> Sample {
     // The ground is a handle, and the entity stands on something when the handle names it.
     let ground = read_u32(e, c.ground)
     let slot = read_i32(e, c.own_slot)
@@ -285,7 +326,7 @@ priv fn read_sample(e: s2replay.demo.entity.Entity, c: ClassFields, max_coord: f
         camera: read_angles(e, c.camera),
         facing: read_angles(e, c.facing),
         velocity: read_angles(e, c.velocity),
-        position: read_position(e, c, max_coord),
+        position: read_position(e, c, max_coord, origin_cells),
         grounded: if ground.is_set { .Some(is_handle(ground.value)) } else { .None },
         crouching: read_bool(e, c.ducked),
         own_slot: if slot.is_set && slot.value >= 0 { slot.value } else { -1 },

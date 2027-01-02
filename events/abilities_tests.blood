@@ -102,3 +102,18 @@ test "casts ask for the game rules" {
     assert mask_for(Kinds.of([.AbilityCast])).wants_class(RULES_CLASS)
     assert !mask_for(Kinds.of([.Damage])).wants_class(RULES_CLASS)
 }
+
+test "ability rank bitmask and cooldown vs charge recharge conversion" {
+    assert ability_rank(0x0000_0000) == 0
+    assert ability_rank(0x0000_ffff) == 0
+    assert ability_rank(0x0001_0000) == 1
+    assert ability_rank(0x0003_0000) == 2
+    assert ability_rank(0x0007_0000) == 3
+    assert ability_rank(0x000f_0000) == 4
+    assert ability_rank(0x001f_0000) == 4
+
+    let recharge = ability_cooldown_end_match_time(120.0, 200.0, true, 0, 198.0, 202.0, 199.0, 215.0)
+    assert recharge == .Some(135.0)
+    let normal = ability_cooldown_end_match_time(120.0, 200.0, true, 1, 198.0, 202.0, 199.0, 215.0)
+    assert normal == .Some(122.0)
+}

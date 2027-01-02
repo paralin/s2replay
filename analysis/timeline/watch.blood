@@ -137,10 +137,30 @@ priv fn add_cast(mut t: Timeline, world: s2replay.demo.World, now: f64, entity: 
     }
     for name in QUIET_CLASSES { if m.class_name == name { return } }
 
-    // The timers run on the clock of the server. Their distance is the cooldown.
-    let cooldown = (m.cooldown_end - m.cooldown_start).to_f64()
+    // Select between normal cooldown and charge recharge, converting unpaused game time to match time.
+    let game_time_s = m.cooldown_start.to_f64()
+    let has_charges = false
+    let charges: i32 = 0
+    let recharge_start: f32 = 0.0
+    let recharge_end: f32 = 0.0
+    if world.entities.has(entity) {
+        let ab: view s2replay.demo.entity.Entity = world.entities.at(entity)
+        if world.classes.slot(world.schema, ab.class, "m_iRemainingCharges") is .Some(cs) {
+            if ab.i32(cs) is .Some(cval) { charges = cval }
+        }
+        if world.classes.slot(world.schema, ab.class, "m_flChargeRechargeStart") is .Some(rs) {
+            recharge_start = ab.f32(rs) ?? 0.0
+        }
+        if world.classes.slot(world.schema, ab.class, "m_flChargeRechargeEnd") is .Some(re) {
+            recharge_end = ab.f32(re) ?? 0.0
+        }
+        if recharge_end > 0.0 { has_charges = true }
+    }
+    let cooldown_end = s2replay.events.ability_cooldown_end_match_time(
+        now, game_time_s, has_charges, charges, m.cooldown_start, m.cooldown_end, recharge_start, recharge_end,
+    ) ?? 0.0
     t.out.ability_casts.push(s2replay.analysis.TimelineAbilityCast {
-        seconds: now, player, class_name: m.class_name.clone(), ability_id: m.subclass_id, cooldown_end: if cooldown > 0.0 { now + cooldown } else { 0.0 },
+        seconds: now, player, class_name: m.class_name.clone(), ability_id: m.subclass_id, cooldown_end,
     })
 }
 

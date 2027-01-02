@@ -26,6 +26,8 @@ pub enum Codec {
     Handle,
     /// Signed is a zigzag varint of at most 32 bits.
     Signed,
+    /// MinusOne is an unsigned varint of at most 32 bits whose decoded value is raw minus one.
+    MinusOne,
     /// Wide is a varint of at most 64 bits.
     Wide,
     /// FixedWide is eight bytes.
@@ -66,7 +68,16 @@ priv fn lanes(c: Codec) -> u32 {
 }
 
 /// codec_of returns the codec of a type name with the settings of its field.
-priv fn codec_of(mut encodings: Vec<s2replay.wire.Quantized>, base: str, encoder: str, field: s2replay.protocol.ProtoFlattenedSerializerField_t) -> Codec {
+priv fn codec_of(
+    mut encodings: Vec<s2replay.wire.Quantized>, base: str, encoder: str, var_serializer: str, field: s2replay.protocol.ProtoFlattenedSerializerField_t,
+) -> Codec {
+    // Serializer symbols override signed zigzag integer decoding.
+    match var_serializer {
+        "minusone" => return .MinusOne,
+        "animTimeSerializer" | "simulationTimeSerializer" => return if base == "float32" { .Float(.SimTime) } else { .Unsigned },
+        _ => {},
+    }
+
     // One encoder overrides the type.
     let is_signed = base is "int8" | "int16" | "int32" | "int64"
     if encoder == "fixed8" { return if is_signed { .SignedByte } else { .Byte } }
@@ -130,6 +141,7 @@ priv fn read_lanes(encodings: [s2replay.wire.Quantized], codec: Codec, mut r: s2
         .Bool => out[0] = r.bits(data, 1)?.to_u64(),
         .Unsigned | .Handle => out[0] = r.uvarint32(data)?.to_u64(),
         .Signed => out[0] = r.varint32(data)?.to_i64().to_u64(),
+        .MinusOne => out[0] = r.uvarint32(data)?.to_i32().wrapping_sub(1).to_i64().to_u64(),
         .Wide => out[0] = r.uvarint64(data)?,
         .FixedWide => out[0] = r.fixed64(data)?,
         .Byte => out[0] = r.bits(data, 8)?.to_u64(),

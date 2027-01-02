@@ -123,7 +123,8 @@ priv fn place_field(
 
     // Parts and lengths need no codec. A list has the codec of its elements.
     let base = if shape is .List { parse_type(typ.element).base } else { typ.base.clone() }
-    let codec: Codec = if shape is .Member(_) | .Rows(_) { .Unsigned } else { codec_of(mut s.encodings, base, encoder, raw) }
+    let var_serializer = symbol(tables, raw.var_serializer_sym)
+    let codec: Codec = if shape is .Member(_) | .Rows(_) { .Unsigned } else { codec_of(mut s.encodings, base, encoder, var_serializer, raw) }
     layout.fields.push(Field { shape, codec, cell: layout.cells, link: layout.links })
     let node = symbol(tables, raw.send_node_sym)
     layout.names.push(if node.is_empty() || node == "(root)" { name } else { "$node.$name" })

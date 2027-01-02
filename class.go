@@ -86,6 +86,7 @@ func (p *Parser) applyServerInfo(msg *protocol.CSVCMsg_ServerInfo) {
 	p.serverMap = msg.GetMapName()
 	if cfg := msg.GetGameSessionConfig(); cfg != nil && cfg.GetMaxCoord() > 0 {
 		p.maxCoord = cfg.GetMaxCoord()
+		p.serverMaxCoordSet = true
 	}
 	if maxClasses := msg.GetMaxClasses(); maxClasses > 0 {
 		p.classIDBits = bitsForClassLimit(maxClasses)

@@ -233,9 +233,6 @@ type timelinePlayer struct {
 	// scoreboard.
 	netWorth int32
 	stats    s2replay.ControllerSample
-	// damagedMaxHealth is the hero's maximum health from damage events, which
-	// includes items where the pawn's own field does not.
-	damagedMaxHealth float32
 	// frame is the hero's latest state; seen is false until the hero appears.
 	frame timelineFrame
 	seen  bool
@@ -489,10 +486,27 @@ func (b *timelineBuilder) acceptAbilityCast(t float64, entity int32, c *s2replay
 		return
 	}
 	cast := &TimelineAbilityCast{Seconds: t, ClassName: c.ClassName, AbilityId: c.SubclassID}
-	// The entity's timers run on the server clock; their difference is the
-	// cooldown the game applied, which places the end on the match clock.
-	if c.CooldownEnd > c.CooldownStart {
-		cast.CooldownEnd = t + float64(c.CooldownEnd-c.CooldownStart)
+	// Select between normal cooldown and charge recharge, converting unpaused
+	// game time to match time.
+	gameTimeS := float64(c.CooldownStart)
+	var hasCharges bool
+	var charges int32
+	var rechargeStart, rechargeEnd float32
+	if b.parser != nil {
+		if gt, ok := b.parser.UnpausedGameTime(); ok {
+			gameTimeS = gt
+		}
+		if e := b.parser.FindEntity(entity); e != nil {
+			hasCharges = b.parser.AbilityHasCharges(e)
+			charges, _ = e.Int32("m_iRemainingCharges")
+			rechargeStart, _ = e.Float32("m_flChargeRechargeStart")
+			rechargeEnd, _ = e.Float32("m_flChargeRechargeEnd")
+		}
+	}
+	if _, _, matchEnd, ok := s2replay.AbilityCooldownEndMatchTime(
+		t, gameTimeS, hasCharges, charges, c.CooldownStart, c.CooldownEnd, rechargeStart, rechargeEnd,
+	); ok {
+		cast.CooldownEnd = matchEnd
 	}
 	b.abilityCasts = append(b.abilityCasts, timelineAbilityCast{pl, cast})
 }
@@ -654,9 +668,12 @@ func (b *timelineBuilder) acceptPawn(t float64, s *s2replay.EntitySample) {
 		f.x, f.y, f.z = s.PositionX, s.PositionY, s.PositionZ
 	}
 	if s.HasHealth {
-		f.health, f.maxHealth = s.Health, max(s.MaxHealth, pl.damagedMaxHealth, s.Health)
+		f.health, f.maxHealth = s.Health, s.MaxHealth
 	}
-	f.alive = !s.HasLifeState || s.LifeState == 0
+	f.alive = (!s.HasLifeState || s.LifeState == 0) && !(s.HasHealth && s.MaxHealth > 0 && s.Health <= 0)
+	if !f.alive {
+		f.health = 0
+	}
 	if s.HasFacing {
 		f.yaw = s.FacingY
 	} else if s.HasCameraAngles[1] {
@@ -676,9 +693,6 @@ func (b *timelineBuilder) acceptPawn(t float64, s *s2replay.EntitySample) {
 // damage to farm and objectives.
 func (b *timelineBuilder) acceptDamage(t float64, tick uint32, d *s2replay.DamageEvent) {
 	attacker, victim := b.byPawn[d.Attacker], b.byPawn[d.Victim]
-	if victim != nil && d.VictimHealthMax > 0 {
-		victim.damagedMaxHealth = float32(d.VictimHealthMax)
-	}
 	if d.VictimClass == trooperClass || d.VictimClass == neutralClass {
 		b.wounded[d.Victim] = woundedFarm{attacker, d.VictimClass == neutralClass}
 	}
@@ -870,7 +884,56 @@ func (b *timelineBuilder) finish() *MatchTimeline {
 		b.trackSamples = int(b.out.DurationSeconds/step) + 1
 		b.fillTracks()
 	}
+	b.out.Troopers = trimIdleTimelineTroopers(b.out.Troopers)
 	return b.publish()
+}
+
+// trimIdleTimelineTroopers drops trailing identical (X, Y) runs exceeding 6 s
+// per (Entity, Serial) from lane trooper paths to remove empty zipline capsules.
+func trimIdleTimelineTroopers(troopers []*TimelineTrooper) []*TimelineTrooper {
+	if len(troopers) < 2 {
+		return troopers
+	}
+	type key struct {
+		entity uint32
+		serial int32
+	}
+	type run struct {
+		startIdx int
+		startSec float64
+		lastSec  float64
+		x, y     float32
+	}
+	runs := make(map[key]*run)
+	for i, tr := range troopers {
+		k := key{entity: tr.Entity, serial: tr.Serial}
+		r := runs[k]
+		if r == nil || r.x != tr.X || r.y != tr.Y {
+			runs[k] = &run{startIdx: i, startSec: tr.Seconds, lastSec: tr.Seconds, x: tr.X, y: tr.Y}
+			continue
+		}
+		r.lastSec = tr.Seconds
+	}
+	var drop map[key]int
+	for k, r := range runs {
+		if r.lastSec-r.startSec > s2replay.TrooperIdleTrimSeconds {
+			if drop == nil {
+				drop = make(map[key]int)
+			}
+			drop[k] = r.startIdx
+		}
+	}
+	if len(drop) == 0 {
+		return troopers
+	}
+	kept := make([]*TimelineTrooper, 0, len(troopers))
+	for i, tr := range troopers {
+		if cut, ok := drop[key{entity: tr.Entity, serial: tr.Serial}]; ok && i >= cut {
+			continue
+		}
+		kept = append(kept, tr)
+	}
+	return kept
 }
 
 // publish brings the output up to the events read so far: it lists the players

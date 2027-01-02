@@ -114,7 +114,46 @@ priv fn put_entities<C: Consumer>(
     mut w: World, message: [u8], tick: u32, mut c: C,
 ) fails { s2replay.wire.Error, proto.Error, s2replay.demo.entity.Error } {
     let frame = s2replay.demo.entity.Frame.open(message)?
-    while w.entities.next(mut w.classes, w.schema, mut frame, message, tick)? is .Some((index, change)) { c.on_entity(w, index, change) }
+    while w.entities.next(mut w.classes, w.schema, mut frame, message, tick)? is .Some((index, change)) {
+        if index == 0 && (change is .Created | .Updated) { observe_world_origin(mut w) }
+        c.on_entity(w, index, change)
+    }
+}
+
+/// WORLD_ORIGINS holds the members that can hold CWorld's origin cell and local vector.
+priv const WORLD_ORIGINS: [str; 4] = [
+    "CBodyComponent.m_skeletonInstance.m_vecOrigin", "m_CBodyComponent.m_skeletonInstance.m_vecOrigin", "CBodyComponent", "m_CBodyComponent",
+]
+
+/// observe_world_origin captures CWorld's (entity 0) per-axis origin cell when its local offset vector is zero.
+priv fn observe_world_origin(mut w: World) {
+    if !w.entities.has(0) { return }
+    let e: view s2replay.demo.entity.Entity = w.entities.at(0)
+    if world_class_name(w, e.class) != "CWorld" { return }
+    let cells: [i32; 3] = [0; 3]
+    let axes: [str; 3] = ["X", "Y", "Z"]
+    for i in 0u64..3 {
+        let cell: Option<f32> = .None
+        let vec: Option<f32> = .None
+        for base in WORLD_ORIGINS {
+            if cell is .None {
+                if w.classes.slot(w.schema, e.class, "$base.m_cell${axes[i]}") is .Some(slot) { cell = e.f32(slot) }
+            }
+            if vec is .None {
+                if w.classes.slot(w.schema, e.class, "$base.m_vec${axes[i]}") is .Some(slot) { vec = e.f32(slot) }
+            }
+        }
+        let .Some(cval) = cell else { return }
+        let .Some(vval) = vec else { return }
+        if vval != 0.0 { return }
+        cells[i] = cval.to_i32()
+    }
+    w.origin_cells = .Some(cells)
+}
+
+/// world_class_name returns the name of a class by index.
+priv fn world_class_name(w: World, class: u32) -> str {
+    w.classes.at(class).name.clone()
 }
 
 /// unwrap_message passes on the user message inside an encoded CSVCMsg_UserMessage.

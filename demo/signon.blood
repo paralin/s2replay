@@ -1,5 +1,11 @@
 namespace s2replay.demo
 
+/// put_file_header applies an encoded CDemoFileHeader.
+priv fn put_file_header(mut w: World, payload: [u8]) fails { proto.Error } {
+    let header = s2replay.protocol.CDemoFileHeader.decode(payload, wide(payload))?
+    if header.server_start_tick is .Some(tick) { w.clock.server_start_tick = .Some(tick) }
+}
+
 /// put_server_info applies an encoded CSVCMsg_ServerInfo.
 priv fn put_server_info(mut w: World, message: [u8]) fails { proto.Error } {
     // Take the tick interval and the map.

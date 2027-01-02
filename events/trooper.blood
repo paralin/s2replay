@@ -1,0 +1,51 @@
+namespace s2replay.events
+
+/// LANE_TROOPER_CLASS is the entity class for lane troopers (and empty zipline capsules).
+pub const LANE_TROOPER_CLASS: str = "CNPC_Trooper"
+
+/// NEUTRAL_TROOPER_CLASS is the entity class for jungle creeps, which stand idle at camps and must never be trimmed.
+pub const NEUTRAL_TROOPER_CLASS: str = "CNPC_TrooperNeutral"
+
+/// TROOPER_IDLE_TRIM_SECONDS is the duration threshold above which a trailing identical (position, health_pct, yaw)
+/// run on CNPC_Trooper is trimmed as an empty zipline capsule.
+pub const TROOPER_IDLE_TRIM_SECONDS: f64 = 6.0
+
+/// TrooperPoint is one sampled state along a trooper path used for idle capsule trimming.
+@derive(Copy, Eq, Show)
+pub struct TrooperPoint {
+    /// seconds is the sample timestamp in seconds.
+    pub seconds: f64
+    /// x is the world X coordinate.
+    pub x: f32
+    /// y is the world Y coordinate.
+    pub y: f32
+    /// z is the world Z coordinate.
+    pub z: f32
+    /// health_pct is health / max_health (or 0 when max_health <= 0).
+    pub health_pct: f32
+    /// yaw is the trooper's facing yaw angle.
+    pub yaw: f32
+}
+
+/// trim_idle_trooper_len returns the number of leading samples to keep after trimming any trailing identical
+/// (position, health_pct, yaw) run exceeding 6 seconds from CNPC_Trooper paths.
+/// CNPC_TrooperNeutral and all other classes are never trimmed.
+pub fn trim_idle_trooper_len(class_name: str, samples: [TrooperPoint]) -> u64 {
+    let n = samples.len()
+    if class_name != LANE_TROOPER_CLASS || n < 2 { return n }
+    let last = n - 1
+    let run_start = last
+    while run_start > 0 && same_trooper_point(samples[run_start - 1], samples[last]) {
+        run_start -= 1
+    }
+    if samples[last].seconds - samples[run_start].seconds > TROOPER_IDLE_TRIM_SECONDS {
+        run_start
+    } else {
+        n
+    }
+}
+
+/// same_trooper_point says whether two trooper samples share identical position, health percentage, and yaw.
+priv fn same_trooper_point(a: TrooperPoint, b: TrooperPoint) -> bool {
+    a.x == b.x && a.y == b.y && a.z == b.z && a.health_pct == b.health_pct && a.yaw == b.yaw
+}

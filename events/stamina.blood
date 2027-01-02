@@ -1,0 +1,247 @@
+namespace s2replay.events
+
+/// MAX_STAMINA_REGEN_PER_TICK caps reconstructed stamina regeneration at 0.01 charges/tick.
+priv const MAX_STAMINA_REGEN_PER_TICK: f64 = 0.01
+
+/// STAMINA_WHOLE_TOLERANCE is the epsilon used to detect whole-number pre-spend charges.
+priv const STAMINA_WHOLE_TOLERANCE: f64 = 0.001
+
+/// STAMINA_REGEN_WINDOW is the half-width in latches for the median usual_regen window.
+priv const STAMINA_REGEN_WINDOW: u64 = 5
+
+/// STAMINA_CAP_ALLOWANCE is the tolerance when checking whether a Spent cap is reachable.
+priv const STAMINA_CAP_ALLOWANCE: f64 = 0.05
+
+/// StaminaLatchKind classifies why the server emitted a stamina latch.
+@derive(Copy, Eq, Show)
+pub enum StaminaLatchKind {
+    /// Spent marks a latch emitted when the hero spent one charge.
+    Spent,
+    /// Retimed marks a latch emitted one tick earlier to update regen rate without spending a charge.
+    Retimed,
+    /// Respawned marks a latch emitted when the hero transitioned from dead to alive.
+    Respawned,
+}
+
+/// StaminaLatchInput is one raw m_ResourceStamina observation on a hero pawn.
+@derive(Copy, Eq, Show)
+pub struct StaminaLatchInput {
+    /// game_tick is the unpaused game tick: frame_tick + server_start_tick - m_nTotalPausedTicks.
+    pub game_tick: i64
+    /// latch_time is m_flLatchTime in unpaused game seconds.
+    pub latch_time: f32
+    /// latch_value is m_flLatchValue (stamina charges at latch_time).
+    pub latch_value: f32
+    /// was_alive says whether the hero was alive immediately before this observation.
+    pub was_alive: bool
+    /// health is the hero's health at this observation.
+    pub health: f32
+}
+
+/// StaminaSegment is the reconstructed stamina state starting at one latch and extending until the next latch.
+@derive(Copy, Eq, Show)
+pub struct StaminaSegment {
+    /// kind is the classified reason for this latch.
+    pub kind: StaminaLatchKind
+    /// game_tick is the unpaused game tick when the latch was observed.
+    pub game_tick: i64
+    /// latch_tick is round(m_flLatchTime / tick_interval).
+    pub latch_tick: i64
+    /// charges is m_flLatchValue at latch_tick.
+    pub charges: f64
+    /// regen_per_tick is the reconstructed linear regeneration rate in charges per tick.
+    pub regen_per_tick: f64 = 0.0
+    /// max_stamina is the reconstructed maximum stamina charges (1..=25), or zero when unknown.
+    pub max_stamina: i32 = 0
+    /// has_max_stamina says whether max_stamina was reconstructed from observed caps.
+    pub has_max_stamina: bool = false
+}
+
+/// StaminaInterval holds intermediate measurements between latches i and i+1.
+@derive(Copy, Eq, Show)
+priv struct StaminaInterval {
+    /// before is the pre-spend charge count right before latch i+1.
+    priv before: f64
+    /// regen_ticks is the number of regeneration ticks between latches i and i+1.
+    priv regen_ticks: i64
+    /// maybe_full says whether charges likely capped on a whole number before latch i+1.
+    priv maybe_full: bool
+    /// measured is the directly measured regen rate (charges/tick).
+    priv measured: f64
+    /// has_measured says whether measured is valid.
+    priv has_measured: bool
+}
+
+/// StaminaMaxMark records one candidate maximum stamina observation at a latch index.
+@derive(Copy, Eq, Show)
+priv struct StaminaMaxMark {
+    /// latch_index is the index of the latch where the cap was observed.
+    priv latch_index: u64
+    /// max is the candidate maximum stamina in 1..=25.
+    priv max: i32
+}
+
+/// StaminaTransition marks where a new maximum stamina takes effect.
+@derive(Copy, Eq, Show)
+priv struct StaminaTransition {
+    /// start is the first latch index where max applies.
+    priv start: u64
+    /// max is the maximum stamina value.
+    priv max: i32
+}
+
+/// classify_stamina_latch classifies a latch observation into Respawned, Retimed, or Spent.
+pub fn classify_stamina_latch(game_tick: i64, latch_tick: i64, was_alive: bool, health: f32) -> StaminaLatchKind {
+    if !was_alive && health > 0.0 { return .Respawned }
+    if game_tick - latch_tick == 1 { return .Retimed }
+    .Spent
+}
+
+/// stamina_at_tick evaluates the interpolated stamina charges at unpaused game_tick.
+pub fn StaminaSegment.stamina_at_tick(s: StaminaSegment, game_tick: i64) -> f64 {
+    let dt = if game_tick > s.latch_tick { game_tick - s.latch_tick } else { 0 }
+    let val = s.charges + s.regen_per_tick * dt.to_f64()
+    if s.has_max_stamina && val > s.max_stamina.to_f64() { s.max_stamina.to_f64() } else { val }
+}
+
+/// reconstruct_stamina reconstructs per-latch regeneration rate (charges/tick) and maximum stamina from a hero's
+/// m_ResourceStamina latch stream.
+pub fn reconstruct_stamina(latches: [StaminaLatchInput], tick_interval: f64) -> Vec<StaminaSegment> {
+    let n = latches.len()
+    let segs: Vec<StaminaSegment> = []
+    if n == 0 || !(tick_interval > 0.0) || !tick_interval.is_finite() { return segs }
+
+    // Step 1 & 2: convert latch times to ticks and classify each latch.
+    for i in 0..n {
+        let input = latches[i]
+        let latch_tick = (input.latch_time.to_f64() / tick_interval).round().to_i64()
+        segs.push(StaminaSegment {
+            kind: classify_stamina_latch(input.game_tick, latch_tick, input.was_alive, input.health),
+            game_tick: input.game_tick,
+            latch_tick,
+            charges: input.latch_value.to_f64(),
+        })
+    }
+    if n == 1 { return segs }
+
+    // Step 3, 4 & 5a: compute pre-spend charges, regen ticks, full-cap flags, and measured rates.
+    let intervals: Vec<StaminaInterval> = []
+    let all_measured: Vec<f64> = []
+    for i in 0..(n - 1) {
+        let from = segs[i]
+        let to = segs[i + 1]
+        let before = if to.kind is .Spent { to.charges + 1.0 } else { to.charges }
+        let dt = to.latch_tick - from.latch_tick - (if to.kind is .Spent { 1 } else { 0 })
+        let regen_ticks = if dt > 0 { dt } else { 0 }
+        let maybe_full = (before - before.round()).abs() < STAMINA_WHOLE_TOLERANCE
+            && (before - from.charges).abs() >= STAMINA_WHOLE_TOLERANCE
+        let gained = before - from.charges
+        let has_measured = !maybe_full && !(to.kind is .Respawned) && regen_ticks > 0
+            && gained >= 0.0 && gained <= MAX_STAMINA_REGEN_PER_TICK * regen_ticks.to_f64()
+        let measured = if has_measured { gained / regen_ticks.to_f64() } else { 0.0 }
+        if has_measured { all_measured.push(measured) }
+        intervals.push(StaminaInterval { before, regen_ticks, maybe_full, measured, has_measured })
+    }
+    let global_median = median_f64(all_measured[0..all_measured.len()])
+
+    // Step 5b & 5c: compute ±5-latch median usual_regen and per-segment regen rates.
+    let usual_regen: Vec<f64> = []
+    let window: Vec<f64> = []
+    for i in 0..n {
+        window.clear()
+        let lo = if i > STAMINA_REGEN_WINDOW { i - STAMINA_REGEN_WINDOW } else { 0 }
+        let hi = std.num.min(n - 2, i + STAMINA_REGEN_WINDOW)
+        for j in lo..(hi + 1) {
+            if intervals[j].has_measured { window.push(intervals[j].measured) }
+        }
+        let u = if window.len() > 0 { median_f64(window[0..window.len()]) } else { global_median }
+        usual_regen.push(u)
+    }
+    for i in 0..(n - 1) {
+        let iv = intervals[i]
+        if iv.maybe_full && iv.regen_ticks > 0 {
+            let needed = (iv.before - segs[i].charges) / iv.regen_ticks.to_f64()
+            let r = std.num.max(usual_regen[i], needed)
+            segs[i].regen_per_tick = std.num.min(MAX_STAMINA_REGEN_PER_TICK, r)
+        } else if iv.has_measured {
+            segs[i].regen_per_tick = iv.measured
+        } else {
+            segs[i].regen_per_tick = usual_regen[i]
+        }
+    }
+    segs[n - 1].regen_per_tick = usual_regen[n - 1]
+
+    // Step 6a: collect candidate maximum stamina marks from full-cap intervals.
+    let marks: Vec<StaminaMaxMark> = []
+    for i in 0..(n - 1) {
+        let iv = intervals[i]
+        if !iv.maybe_full { continue }
+        let to = segs[i + 1]
+        let accept = (to.kind is .Retimed)
+            || ((to.kind is .Spent) && iv.before <= segs[i].charges + usual_regen[i] * iv.regen_ticks.to_f64() + STAMINA_CAP_ALLOWANCE)
+        if !accept { continue }
+        let cand = iv.before.round().to_i32()
+        if cand >= 1 && cand <= 25 { marks.push(StaminaMaxMark { latch_index: i + 1, max: cand }) }
+    }
+
+    // Step 6b: discard lone interior outliers where marks[i-1].max == marks[i+1].max != marks[i].max.
+    let filtered: Vec<StaminaMaxMark> = []
+    for i in 0..marks.len() {
+        if i > 0 && i + 1 < marks.len() && marks[i - 1].max == marks[i + 1].max && marks[i].max != marks[i - 1].max {
+            continue
+        }
+        filtered.push(marks[i])
+    }
+    if filtered.len() == 0 { return segs }
+
+    // Step 6c: apply each new maximum retroactively from the last Retimed latch before it.
+    let transitions: Vec<StaminaTransition> = [StaminaTransition { start: 0, max: filtered[0].max }]
+    for i in 1..filtered.len() {
+        let m = filtered[i]
+        let last_idx = transitions.len() - 1
+        if m.max == transitions[last_idx].max { continue }
+        let start = m.latch_index
+        let r = m.latch_index
+        while true {
+            if segs[r].kind is .Retimed {
+                start = r
+                break
+            }
+            if r == 0 { break }
+            r -= 1
+        }
+        if start <= transitions[last_idx].start {
+            transitions[last_idx].max = m.max
+        } else {
+            transitions.push(StaminaTransition { start, max: m.max })
+        }
+    }
+    for t in 0..transitions.len() {
+        let end = if t + 1 < transitions.len() { transitions[t + 1].start } else { n }
+        for i in transitions[t].start..end {
+            segs[i].max_stamina = transitions[t].max
+            segs[i].has_max_stamina = true
+        }
+    }
+    segs
+}
+
+/// median_f64 returns the median of vals.
+priv fn median_f64(vals: [f64]) -> f64 {
+    let n = vals.len()
+    if n == 0 { return 0.0 }
+    let buf: Vec<f64> = []
+    for i in 0..n { buf.push(vals[i]) }
+    // Insertion sort is simple and fast for small windows (<= 11 elements).
+    for i in 1..n {
+        let key = buf[i]
+        let j = i
+        while j > 0 && buf[j - 1] > key {
+            buf[j] = buf[j - 1]
+            j -= 1
+        }
+        buf[j] = key
+    }
+    let mid = n / 2
+    if n % 2 == 1 { buf[mid] } else { 0.5 * (buf[mid - 1] + buf[mid]) }
+}

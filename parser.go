@@ -92,6 +92,12 @@ type Parser struct {
 	// 32768 in a later build, which moves the cell origin; world coordinates
 	// are reconstructed relative to it.
 	maxCoord float32
+	// serverMaxCoordSet reports whether ServerInfo supplied a positive max_coord.
+	serverMaxCoordSet bool
+	// originCells holds the per-axis origin cell observed on CWorld (entity 0).
+	originCells [3]int32
+	// hasOriginCells reports whether CWorld provided a zero-offset origin cell.
+	hasOriginCells bool
 	// classesByID maps class ids to their class records.
 	classesByID map[int32]*entityClass
 	// classesByName maps class names to their class records.

@@ -58,7 +58,7 @@ pub fn Demo.finish(d: Demo) fails { Error } {
 /// is_played says whether a command changes the state.
 priv fn is_played(kind: u32) -> bool {
     match kind {
-        DEM_SEND_TABLES | DEM_CLASS_INFO | DEM_STRING_TABLES | DEM_PACKET | DEM_SIGNON_PACKET | DEM_FULL_PACKET => true,
+        DEM_FILE_HEADER | DEM_SEND_TABLES | DEM_CLASS_INFO | DEM_STRING_TABLES | DEM_PACKET | DEM_SIGNON_PACKET | DEM_FULL_PACKET => true,
         DEM_SPAWN_GROUPS | DEM_RECOVERY => true,
         _ => false,
     }
@@ -70,6 +70,7 @@ priv fn play_command<C: Consumer>(
 ) fails { s2replay.wire.Error, proto.Error, s2replay.demo.entity.Error, s2replay.demo.table.Error } {
     // Three commands hold a message of their own.
     match kind {
+        DEM_FILE_HEADER => return put_file_header(mut w, payload)?,
         DEM_SEND_TABLES => return put_send_tables(mut w, payload)?,
         DEM_CLASS_INFO => return put_demo_classes(mut w, mask, payload)?,
         DEM_STRING_TABLES => return put_tables(mut w, mut s, mask, payload, mut c)?,

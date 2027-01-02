@@ -1,0 +1,18 @@
+namespace s2replay.events
+
+test "objective timer helpers handle Mid Boss schedule, Rejuvenator pre-June-2026 fallback, clock conversion, and KOTH spawner" {
+    assert mid_boss_respawn_seconds(1) == 420.0
+    assert mid_boss_respawn_seconds(2) == 360.0
+    assert mid_boss_respawn_seconds(3) == 300.0
+    assert mid_boss_respawn_seconds(6) == 300.0
+
+    assert rejuvenator_active(3, .Some(820.5), 800.0)
+    assert !rejuvenator_active(3, .Some(820.5), 825.0)
+    assert rejuvenator_active(2, .None, 9999.0)
+    assert !rejuvenator_active(0, .None, 100.0)
+
+    assert (unpaused_game_time_to_match_time(120.0, 200.0, 260.0) - 180.0).abs() < 0.000001
+    assert !koth_spawner_position_valid(0, false)
+    assert koth_spawner_position_valid(0, true)
+    assert koth_spawner_position_valid(1, false)
+}

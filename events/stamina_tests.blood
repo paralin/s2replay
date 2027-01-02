@@ -1,0 +1,49 @@
+namespace s2replay.events
+
+test "stamina latch classification distinguishes respawn, retime, and spend" {
+    assert classify_stamina_latch(100, 100, false, 550.0) == .Respawned
+    assert classify_stamina_latch(101, 100, true, 550.0) == .Retimed
+    assert classify_stamina_latch(100, 100, true, 550.0) == .Spent
+}
+
+test "stamina reconstructor recovers regen rate, cap, and retroactive max from retime" {
+    let interval: f64 = 1.0 / 64.0
+    let rate: f64 = 0.003125
+    let latches: [StaminaLatchInput; 8] = [
+        StaminaLatchInput { game_tick: 100, latch_time: (100.0 * interval).to_f32(), latch_value: 3.0, was_alive: false, health: 600.0 },
+        StaminaLatchInput { game_tick: 200, latch_time: (200.0 * interval).to_f32(), latch_value: 2.0, was_alive: true, health: 600.0 },
+        StaminaLatchInput { game_tick: 301, latch_time: (301.0 * interval).to_f32(), latch_value: 1.3125, was_alive: true, health: 600.0 },
+        StaminaLatchInput { game_tick: 402, latch_time: (402.0 * interval).to_f32(), latch_value: 0.625, was_alive: true, health: 600.0 },
+        StaminaLatchInput { game_tick: 1403, latch_time: (1403.0 * interval).to_f32(), latch_value: 2.0, was_alive: true, health: 600.0 },
+        StaminaLatchInput { game_tick: 1500, latch_time: (1499.0 * interval).to_f32(), latch_value: 2.3, was_alive: true, health: 600.0 },
+        StaminaLatchInput { game_tick: 2500, latch_time: (2500.0 * interval).to_f32(), latch_value: 3.0, was_alive: true, health: 600.0 },
+        StaminaLatchInput { game_tick: 3500, latch_time: (3500.0 * interval).to_f32(), latch_value: 3.0, was_alive: true, health: 600.0 },
+    ]
+    let segs = reconstruct_stamina(latches, interval)
+    assert segs.len() == 8
+    assert segs[0].kind == .Respawned
+    assert segs[1].kind == .Spent
+    assert segs[5].kind == .Retimed
+    assert (segs[1].regen_per_tick - rate).abs() < 0.00001
+    for i in 0u64..5 {
+        assert segs[i].has_max_stamina && segs[i].max_stamina == 3
+    }
+    for i in 5u64..8 {
+        assert segs[i].has_max_stamina && segs[i].max_stamina == 4
+    }
+    assert segs[5].stamina_at_tick(3000) == 4.0
+}
+
+test "stamina reconstructor drops lone interior max outlier" {
+    let interval: f64 = 1.0 / 64.0
+    let latches: [StaminaLatchInput; 4] = [
+        StaminaLatchInput { game_tick: 100, latch_time: (100.0 * interval).to_f32(), latch_value: 2.0, was_alive: true, health: 600.0 },
+        StaminaLatchInput { game_tick: 1001, latch_time: (1000.0 * interval).to_f32(), latch_value: 3.0, was_alive: true, health: 600.0 },
+        StaminaLatchInput { game_tick: 2001, latch_time: (2000.0 * interval).to_f32(), latch_value: 5.0, was_alive: true, health: 600.0 },
+        StaminaLatchInput { game_tick: 3001, latch_time: (3000.0 * interval).to_f32(), latch_value: 3.0, was_alive: true, health: 600.0 },
+    ]
+    let segs = reconstruct_stamina(latches, interval)
+    for i in 0..segs.len() {
+        assert segs[i].has_max_stamina && segs[i].max_stamina == 3
+    }
+}

@@ -3,14 +3,52 @@ namespace s2replay.events
 /// RULES_CLASS is the class of the entity with the rules of the match.
 pub const RULES_CLASS: str = "CCitadelGameRulesProxy"
 
+/// unpaused_game_tick returns frame_tick + server_start_tick - total_paused_ticks.
+pub fn unpaused_game_tick(frame_tick: u32, server_start_tick: i32, total_paused_ticks: u32) -> i64 {
+    frame_tick.to_i64() + server_start_tick.to_i64() - total_paused_ticks.to_i64()
+}
+
+/// match_tick returns the unpaused match tick from m_flMatchClockAtLastUpdate, m_nMatchClockUpdateTick, and
+/// CDemoFileHeader.server_start_tick. Returns nothing while paused (pause frames produce no match-time samples),
+/// falling back to match_seconds / interval when the update fields are absent.
+pub fn match_tick(world: s2replay.demo.World, rules: u32) -> Option<i64> {
+    if !world.clock.is_exact || !world.entities.has(rules) { return .None }
+    let e: view s2replay.demo.entity.Entity = world.entities.at(rules)
+    if world.classes.at(e.class).name != RULES_CLASS { return .None }
+    if world.classes.slot(world.schema, e.class, "m_pGameRules.m_bGamePaused") is .Some(pslot) {
+        if e.bool(pslot) == .Some(true) { return .None }
+    }
+    if match_tick_from_update(world, e) is .Some(t) { return .Some(t) }
+    let sec = match_seconds(world, rules)?
+    .Some((sec / world.clock.interval).round().to_i64())
+}
+
+/// match_tick_from_update computes the unpaused match tick when m_flMatchClockAtLastUpdate, m_nMatchClockUpdateTick,
+/// and server_start_tick are all present.
+priv fn match_tick_from_update(world: s2replay.demo.World, e: s2replay.demo.entity.Entity) -> Option<i64> {
+    let server_start = world.clock.server_start_tick?
+    let at_last = e.f32(world.classes.slot(world.schema, e.class, "m_pGameRules.m_flMatchClockAtLastUpdate")?)?
+    let update_tick = e.i32(world.classes.slot(world.schema, e.class, "m_pGameRules.m_nMatchClockUpdateTick")?)?
+    if !at_last.is_finite() { return .None }
+    if world.classes.slot(world.schema, e.class, "m_pGameRules.m_bGamePaused") is .Some(pslot) {
+        if e.bool(pslot) == .Some(true) { return .None }
+    }
+    let base_tick = (at_last.to_f64() / world.clock.interval).round().to_i64()
+    .Some(base_tick + (world.clock.tick.to_i64() + server_start.to_i64()) - update_tick.to_i64() + 1)
+}
+
 /// match_seconds returns the time on the match clock, which starts with the match and stops while it is paused. The entity at
 /// rules must be the game rules. It returns nothing while they or the server's clock are unknown.
 pub fn match_seconds(world: s2replay.demo.World, rules: u32) -> Option<f64> {
     // A demo has its own time, which is not that of the match.
-    let server = world.clock.server?
     if !world.clock.is_exact || !world.entities.has(rules) { return .None }
     let e: view s2replay.demo.entity.Entity = world.entities.at(rules)
     if world.classes.at(e.class).name != RULES_CLASS { return .None }
+
+    // Prefer m_flMatchClockAtLastUpdate + m_nMatchClockUpdateTick when unpaused and server_start_tick is known.
+    if match_tick_from_update(world, e) is .Some(t) { return .Some(t.to_f64() * world.clock.interval) }
+
+    let server = world.clock.server?
 
     // The rules say how the server's clock and the match belong together.
     let start = e.f32(world.classes.slot(world.schema, e.class, "m_pGameRules.m_flGameStartTime")?)?

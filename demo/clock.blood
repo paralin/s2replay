@@ -22,6 +22,8 @@ pub struct Clock {
     pub is_exact: bool = false
     /// server is the last tick that the server sent after the signon.
     pub server: Option<ServerTick> = .None
+    /// server_start_tick is the server start tick from CDemoFileHeader.
+    pub server_start_tick: Option<i32> = .None
 }
 
 /// seconds returns the time of the current tick since the start of the demo.

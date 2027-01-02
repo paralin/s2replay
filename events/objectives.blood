@@ -1,0 +1,137 @@
+namespace s2replay.events
+
+/// KOTH_SPAWNER_CLASS is the entity class for the Unstable Rift spawner marker.
+/// The first spawner of a match omits its real world position on initial creation until resent in the next full packet.
+pub const KOTH_SPAWNER_CLASS: str = "CCitadelItemKothSpawner"
+
+/// NeutralCampTimer describes one neutral camp slot from CCitadelGameRules's parallel timer arrays (match time).
+/// Note: 44 of 51 camps spawn within 1.5 s of next_spawn_time while 7 camps rarely or never match their timer.
+@derive(Copy, Eq, Show)
+pub struct NeutralCampTimer {
+    /// origin is the camp world position from m_vecNeutralCampTimerOrigins.
+    pub origin: [f32; 3] = [0.0; 3]
+    /// next_spawn_time is m_vecNeutralCampNextSpawnTimes in match seconds (-1 while alive).
+    pub next_spawn_time: f32 = -1.0
+    /// is_mid_boss is m_vecNeutralCampTimerIsMidBoss for this slot.
+    pub is_mid_boss: bool = false
+    /// alive says whether the camp is currently alive (next_spawn_time < 0).
+    pub alive: bool = true
+}
+
+/// ObjectiveTimers holds objective timer state read from CCitadelGameRulesProxy.
+/// Match time: mid_boss_next_spawn_time, neutral_camps[].next_spawn_time.
+/// Unpaused game time: rejuv expire times, koth cash-in and give-up times.
+@derive(Eq, Show)
+pub struct ObjectiveTimers {
+    /// mid_boss_next_spawn_time is m_tNextMidBossSpawnTime in match seconds (retains prior value while alive).
+    pub mid_boss_next_spawn_time: Option<f32> = .None
+    /// amber_rejuv_count is m_iAmberRejuvCount (Hidden King team).
+    pub amber_rejuv_count: Option<i32> = .None
+    /// amber_rejuv_expire_time is m_tAmberRejuvExpireTime in unpaused game seconds (absent through June 2026).
+    pub amber_rejuv_expire_time: Option<f32> = .None
+    /// sapphire_rejuv_count is m_iSapphireRejuvCount (Archmother team).
+    pub sapphire_rejuv_count: Option<i32> = .None
+    /// sapphire_rejuv_expire_time is m_tSapphireRejuvExpireTime in unpaused game seconds (absent through June 2026).
+    pub sapphire_rejuv_expire_time: Option<f32> = .None
+    /// koth_cash_in_started is m_timeKothCashInStarted in unpaused game seconds.
+    pub koth_cash_in_started: Option<f32> = .None
+    /// koth_give_up is m_timeKothGiveUp in unpaused game seconds (unset until a hero enters, then counts down 60 s).
+    pub koth_give_up: Option<f32> = .None
+    /// koth_scoring_team is m_nKothScoringTeam (-1 while open, 2 or 3 when won).
+    pub koth_scoring_team: Option<i32> = .None
+    /// koth_cash_in_location is m_vKothCashInCurrentLocation in world coordinates.
+    pub koth_cash_in_location: Option<[f32; 3]> = .None
+    /// neutral_camps holds the parallel jungle camp timer slots in match seconds.
+    pub neutral_camps: Vec<NeutralCampTimer> = []
+}
+
+/// read_objective_timers extracts Mid Boss, Rejuvenator, Unstable Rift, and neutral camp timer fields
+/// from a CCitadelGameRulesProxy entity.
+pub fn read_objective_timers(world: s2replay.demo.World, rules: u32) -> Option<ObjectiveTimers> {
+    if !world.entities.has(rules) { return .None }
+    let e: view s2replay.demo.entity.Entity = world.entities.at(rules)
+    if !(e.phase is .Active) || world.classes.at(e.class).name != RULES_CLASS { return .None }
+
+    let out = ObjectiveTimers {}
+    if world.classes.slot(world.schema, e.class, "m_pGameRules.m_tNextMidBossSpawnTime") is .Some(s) {
+        out.mid_boss_next_spawn_time = e.f32(s)
+    }
+    if world.classes.slot(world.schema, e.class, "m_pGameRules.m_iAmberRejuvCount") is .Some(s) {
+        out.amber_rejuv_count = e.i32(s)
+    }
+    if world.classes.slot(world.schema, e.class, "m_pGameRules.m_tAmberRejuvExpireTime") is .Some(s) {
+        out.amber_rejuv_expire_time = e.f32(s)
+    }
+    if world.classes.slot(world.schema, e.class, "m_pGameRules.m_iSapphireRejuvCount") is .Some(s) {
+        out.sapphire_rejuv_count = e.i32(s)
+    }
+    if world.classes.slot(world.schema, e.class, "m_pGameRules.m_tSapphireRejuvExpireTime") is .Some(s) {
+        out.sapphire_rejuv_expire_time = e.f32(s)
+    }
+    if world.classes.slot(world.schema, e.class, "m_pGameRules.m_timeKothCashInStarted") is .Some(s) {
+        out.koth_cash_in_started = e.f32(s)
+    }
+    if world.classes.slot(world.schema, e.class, "m_pGameRules.m_timeKothGiveUp") is .Some(s) {
+        out.koth_give_up = e.f32(s)
+    }
+    if world.classes.slot(world.schema, e.class, "m_pGameRules.m_nKothScoringTeam") is .Some(s) {
+        out.koth_scoring_team = e.i32(s)
+    }
+    if world.classes.slot(world.schema, e.class, "m_pGameRules.m_vKothCashInCurrentLocation") is .Some(s) {
+        if e.vec3(s) is .Some(v) { out.koth_cash_in_location = .Some([v.x, v.y, v.z]) }
+    }
+
+    if world.classes.slot(world.schema, e.class, "m_pGameRules.m_vecNeutralCampNextSpawnTimes") is .Some(ls) {
+        if e.u32(ls) is .Some(count) {
+            for i in 0..count {
+                let idx = pad4(i)
+                let spawn_time: f32 = if world.classes.slot(world.schema, e.class, "m_pGameRules.m_vecNeutralCampNextSpawnTimes.$idx") is .Some(ss) {
+                    e.f32(ss) ?? -1.0
+                } else {
+                    -1.0
+                }
+                let origin: [f32; 3] = [0.0; 3]
+                if world.classes.slot(world.schema, e.class, "m_pGameRules.m_vecNeutralCampTimerOrigins.$idx") is .Some(os) {
+                    if e.vec3(os) is .Some(v) { origin = [v.x, v.y, v.z] }
+                }
+                let is_mid_boss = false
+                if world.classes.slot(world.schema, e.class, "m_pGameRules.m_vecNeutralCampTimerIsMidBoss.$idx") is .Some(ms) {
+                    if e.bool(ms) is .Some(b) {
+                        is_mid_boss = b
+                    } else if e.u32(ms) is .Some(u) {
+                        is_mid_boss = u != 0
+                    }
+                }
+                out.neutral_camps.push(NeutralCampTimer { origin, next_spawn_time: spawn_time, is_mid_boss, alive: spawn_time < 0.0 })
+            }
+        }
+    }
+    .Some(out)
+}
+
+/// mid_boss_respawn_seconds returns the empirical Mid Boss respawn delay after kill_number (1-based):
+/// 420 s after the first kill, 360 s after the second, and 300 s after every subsequent kill.
+pub fn mid_boss_respawn_seconds(kill_number: u32) -> f64 {
+    if kill_number <= 1 { 420.0 } else if kill_number == 2 { 360.0 } else { 300.0 }
+}
+
+/// rejuvenator_active says whether a team's Rejuvenator buff is active at unpaused_game_time_s.
+/// Replays through June 2026 omit expiration timestamps; when expire_time is None, count > 0 alone indicates active.
+pub fn rejuvenator_active(count: i32, expire_time: Option<f32>, unpaused_game_time_s: f64) -> bool {
+    if count <= 0 { return false }
+    match expire_time {
+        .None => true,
+        .Some(exp) => if exp <= 0.0 { true } else { unpaused_game_time_s < exp.to_f64() },
+    }
+}
+
+/// unpaused_game_time_to_match_time converts a target unpaused game-time timestamp to match time.
+pub fn unpaused_game_time_to_match_time(match_time_s: f64, unpaused_game_time_s: f64, target_game_time_s: f64) -> f64 {
+    match_time_s + (target_game_time_s - unpaused_game_time_s)
+}
+
+/// koth_spawner_position_valid says whether a CCitadelItemKothSpawner's world position can be trusted.
+/// The first spawner of a match (spawner_index == 0) lacks its real world position until resent in a full packet.
+pub fn koth_spawner_position_valid(spawner_index: u32, resent_in_full_packet: bool) -> bool {
+    if spawner_index == 0 { resent_in_full_packet } else { true }
+}

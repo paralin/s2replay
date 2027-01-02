@@ -17,6 +17,13 @@ func MatchClock(rules *Entity, clock *Clock) (float64, error) {
 	if rules == nil || rules.ClassName() != "CCitadelGameRulesProxy" || clock == nil || !clock.TickIntervalKnown() {
 		return 0, errors.New("match clock requires game rules and an observed tick interval")
 	}
+
+	// Prefer m_flMatchClockAtLastUpdate + m_nMatchClockUpdateTick when unpaused
+	// and CDemoFileHeader.server_start_tick is known.
+	if tick, unpaused, ok := matchTickFromUpdate(rules, clock); ok && unpaused {
+		return float64(tick) * clock.TickInterval(), nil
+	}
+
 	serverTick, _, known := clock.ServerTick()
 	if !known {
 		return 0, errors.New("match clock requires an observed network tick")
@@ -42,6 +49,50 @@ func MatchClock(rules *Entity, clock *Clock) (float64, error) {
 		return 0, errors.New("paused tick count exceeds the network clock")
 	}
 	return float64(serverTick-pausedTicks)*clock.TickInterval() - float64(start), nil
+}
+
+// MatchTick computes the unpaused match tick from m_flMatchClockAtLastUpdate,
+// m_nMatchClockUpdateTick, and CDemoFileHeader.server_start_tick. While the
+// match is paused it returns (0, false, nil) because pause frames produce no
+// match-time samples. When the update fields or server_start_tick are absent,
+// it falls back to MatchClock divided by tick_interval.
+func MatchTick(rules *Entity, clock *Clock) (int64, bool, error) {
+	if rules == nil || rules.ClassName() != "CCitadelGameRulesProxy" || clock == nil || !clock.TickIntervalKnown() {
+		return 0, false, errors.New("match tick requires game rules and an observed tick interval")
+	}
+	if paused, hasPaused := rules.Get("m_pGameRules.m_bGamePaused").(bool); hasPaused && paused {
+		return 0, false, nil
+	}
+	if tick, unpaused, ok := matchTickFromUpdate(rules, clock); ok {
+		return tick, unpaused, nil
+	}
+	sec, err := MatchClock(rules, clock)
+	if err != nil {
+		return 0, false, err
+	}
+	return int64(math.Round(sec / clock.TickInterval())), true, nil
+}
+
+// matchTickFromUpdate computes the unpaused match tick when
+// m_flMatchClockAtLastUpdate, m_nMatchClockUpdateTick, and server_start_tick
+// are all present.
+func matchTickFromUpdate(rules *Entity, clock *Clock) (tick int64, unpaused bool, ok bool) {
+	serverStart, hasStart := clock.ServerStartTick()
+	if !hasStart {
+		return 0, false, false
+	}
+	atLast, hasAtLast := rules.Float32("m_pGameRules.m_flMatchClockAtLastUpdate")
+	updateTick, hasUpdateTick := rules.Int32("m_pGameRules.m_nMatchClockUpdateTick")
+	paused, hasPaused := rules.Get("m_pGameRules.m_bGamePaused").(bool)
+	if !hasAtLast || !hasUpdateTick || math.IsNaN(float64(atLast)) || math.IsInf(float64(atLast), 0) {
+		return 0, false, false
+	}
+	if hasPaused && paused {
+		return 0, false, true
+	}
+	baseTick := int64(math.Round(float64(atLast) / clock.TickInterval()))
+	matchTick := baseTick + (int64(clock.Tick()) + int64(serverStart)) - int64(updateTick) + 1
+	return matchTick, true, true
 }
 
 // TickAtMatchClock advances the parser to the first tick whose match clock

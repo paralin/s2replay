@@ -35,10 +35,8 @@ priv fn column_of(target: u32) -> Option<Column> {
 
 /// add_damage adds a hit between enemies, or damage to or from the map.
 priv fn add_damage(mut t: Timeline, now: f64, m: s2replay.protocol.ReplayDamage) {
-    // The game reports the full health of the victim with each hit.
     let attacker = if m.attacker < 0 { NOBODY } else { lookup(t.pawns, m.attacker.to_u32()) }
     let victim = if m.victim < 0 { NOBODY } else { lookup(t.pawns, m.victim.to_u32()) }
-    if victim != NOBODY && m.victim_health_max > 0 { t.players[victim.to_u64()].damaged_max_health = m.victim_health_max.to_f32() }
     let amount = m.health_lost.wrapping_add(m.damage_absorbed.to_i32())
 
     // Only the troopers matter among the attackers that are not heroes.

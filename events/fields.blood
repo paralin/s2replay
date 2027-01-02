@@ -62,6 +62,12 @@ priv struct ClassFields {
     priv health: Pick = Pick {}
     /// max_health is the full health.
     priv max_health: Pick = Pick {}
+    /// ctrl_health is m_PlayerDataGlobal.m_iHealth on a player controller.
+    priv ctrl_health: Pick = Pick {}
+    /// ctrl_max_health is m_PlayerDataGlobal.m_iHealthMax on a player controller.
+    priv ctrl_max_health: Pick = Pick {}
+    /// ctrl_alive is m_PlayerDataGlobal.m_bAlive on a player controller.
+    priv ctrl_alive: Pick = Pick {}
     /// shield is the shield.
     priv shield: Pick = Pick {}
     /// max_shield is the full shield.
@@ -179,6 +185,9 @@ pub fn Fields.learn(mut f: Fields, world: s2replay.demo.World, class: u32) {
     c.life_state = pick(world, class, ["m_lifeState"])
     c.health = pick(world, class, ["m_iHealth", "m_iCurrentHealth", "m_flHealth", "m_CCitadelHealthComponent.m_iHealth"])
     c.max_health = pick(world, class, ["m_iMaxHealth", "m_flMaxHealth", "m_CCitadelHealthComponent.m_iMaxHealth"])
+    c.ctrl_health = pick(world, class, ["m_PlayerDataGlobal.m_iHealth"])
+    c.ctrl_max_health = pick(world, class, ["m_PlayerDataGlobal.m_iHealthMax"])
+    c.ctrl_alive = pick(world, class, ["m_PlayerDataGlobal.m_bAlive"])
     c.shield = pick(world, class, ["m_iShield", "m_flShield", "m_CCitadelHealthComponent.m_iShield"])
     c.max_shield = pick(world, class, ["m_iMaxShield", "m_flMaxShield", "m_CCitadelHealthComponent.m_iMaxShield"])
     c.hero_id = pick(world, class, ["m_CCitadelHeroComponent.m_spawnedHero.m_nHeroID", "m_CCitadelHeroComponent.m_loadingHero.m_nHeroID"])

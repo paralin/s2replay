@@ -1,0 +1,18 @@
+namespace s2replay.events
+
+test "idle CNPC_Trooper trailing runs over 6 seconds are trimmed while CNPC_TrooperNeutral stays untrimmed" {
+    let samples: Vec<TrooperPoint> = [
+        TrooperPoint { seconds: 10.0, x: 100.0, y: 200.0, z: 50.0, health_pct: 1.0, yaw: 90.0 },
+        TrooperPoint { seconds: 10.5, x: 150.0, y: 200.0, z: 50.0, health_pct: 1.0, yaw: 90.0 },
+    ]
+    for i in 0u64..15 {
+        samples.push(TrooperPoint { seconds: 11.0 + i.to_f64() * 0.5, x: 200.0, y: 200.0, z: 50.0, health_pct: 1.0, yaw: 90.0 })
+    }
+    assert trim_idle_trooper_len(LANE_TROOPER_CLASS, samples[0..samples.len()]) == 2
+    assert trim_idle_trooper_len(NEUTRAL_TROOPER_CLASS, samples[0..samples.len()]) == 17
+    // Exactly 6.0 s is kept.
+    assert trim_idle_trooper_len(LANE_TROOPER_CLASS, samples[0..15]) == 15
+    // Changing yaw resets the trailing idle run.
+    samples[16].yaw = 180.0
+    assert trim_idle_trooper_len(LANE_TROOPER_CLASS, samples[0..samples.len()]) == 17
+}

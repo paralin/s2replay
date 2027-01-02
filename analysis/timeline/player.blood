@@ -16,8 +16,6 @@ priv struct Player {
     priv frame: Frame = Frame {}
     /// is_seen says whether the hero has appeared.
     priv is_seen: bool = false
-    /// damaged_max_health is the full health in the last damage to the hero. It counts items, which the hero's own value may not.
-    priv damaged_max_health: f32 = 0.0
 }
 
 /// Board is the scoreboard of a player.
@@ -106,9 +104,10 @@ priv fn add_pawn(mut t: Timeline, world: s2replay.demo.World, fields: s2replay.e
     if s.position.is_whole() { f.position = s.position.values }
     if s.health.is_set {
         f.health = s.health.value
-        f.max_health = std.num.max(std.num.max(s.max_health.value, t.players[at].damaged_max_health), s.health.value)
+        f.max_health = s.max_health.value
     }
-    f.alive = s.life_state.value == 0
+    f.alive = s.life_state.value == 0 && !(s.health.is_set && s.max_health.value > 0.0 && s.health.value <= 0.0)
+    if !f.alive { f.health = 0.0 }
     if s.velocity.is_whole() { f.speed = length(s.velocity.values[0], s.velocity.values[1]) }
 
     // The camera and the hero stand in for each other.

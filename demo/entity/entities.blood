@@ -73,13 +73,19 @@ pub fn Entities.next(
     }
 
     // A new entity names its class. Any other must exist.
+    // A full-packet resend with unchanged (index, class, serial) continues the existing entity.
     let is_new = command & 2 != 0
+    let is_same = false
     if is_new {
         let (class, serial) = read_identity(mut frame.r, data, classes)?
         reserve_entity(mut e, at)
-        e.items[at].class = class
-        e.items[at].serial = serial
-        drop_values(mut e.items[at].state)
+        if e.items[at].phase != .Absent && e.items[at].class == class && e.items[at].serial == serial {
+            is_same = true
+        } else {
+            e.items[at].class = class
+            e.items[at].serial = serial
+            drop_values(mut e.items[at].state)
+        }
     } else if !e.has(index) {
         fail .UnknownEntity
     }
@@ -89,12 +95,13 @@ pub fn Entities.next(
     let class = e.items[at].class.to_u64()
     let is_wanted = classes.items[class].is_wanted
     let known = field_bits(mut frame, message)
+    let change: Change = if is_new && !is_same { .Created } else { .Updated }
     if !is_wanted && known is .Some(bits) {
         frame.r.skip(bits)?
-        return .Some((index, if is_new { .Created } else { .Updated }))
+        return .Some((index, change))
     }
     let .Some(layout) = classes.items[class].layout else { fail .UnknownClass }
-    if is_new && is_wanted { start_from_baseline(mut e, mut classes, schema, class, layout, at)? }
+    if is_new && !is_same && is_wanted { start_from_baseline(mut e, mut classes, schema, class, layout, at)? }
 
     // Follow the fields even when nobody keeps them, to find the next entry.
     let from = frame.r.position()
@@ -103,7 +110,7 @@ pub fn Entities.next(
 
     // A list of lengths that is wrong once cannot be used to skip.
     if known is .Some(bits) && frame.r.position() - from != bits { frame.lengths = .None }
-    .Some((index, if is_new { .Created } else { .Updated }))
+    .Some((index, change))
 }
 
 /// reserve_entity makes room for an index.

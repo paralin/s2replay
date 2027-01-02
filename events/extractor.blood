@@ -41,7 +41,7 @@ pub fn Extractor.player_slot<S: Sink>(c: Extractor<S>, entity: u32) -> i32 {
 /// modifier. Entities always include the controllers, which tell the players apart.
 pub fn mask_for(kinds: Kinds) -> s2replay.demo.ConsumerMask {
     // Most messages have a kind of their own.
-    let mask = s2replay.demo.ConsumerMask { is_modifiers: kinds.has(.Modifier), class_parts: ["CitadelPlayerController", "CitadelPlayerPawn"] }
+    let mask = s2replay.demo.ConsumerMask { is_modifiers: kinds.has(.Modifier), classes: ["CWorld"], class_parts: ["CitadelPlayerController", "CitadelPlayerPawn"] }
     for (kind, message) in MESSAGE_KINDS { if kinds.has(kind) { mask.messages.add(message) } }
 
     // The rest comes from entities.

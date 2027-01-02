@@ -24,6 +24,7 @@ type field struct {
 	sendNode       string
 	serializerName string
 	encoder        string
+	varSerializer  string
 	encodeFlags    *int32
 	bitCount       *int32
 	lowValue       *float32
@@ -69,6 +70,7 @@ func newField(msg *protocol.CSVCMsg_FlattenedSerializer, f *protocol.ProtoFlatte
 		sendNode:       resolve(f.SendNodeSym),
 		serializerName: resolve(f.FieldSerializerNameSym),
 		encoder:        resolve(f.VarEncoderSym),
+		varSerializer:  resolve(f.VarSerializerSym),
 		encodeFlags:    f.EncodeFlags,
 		bitCount:       f.BitCount,
 		lowValue:       f.LowValue,
@@ -301,6 +303,15 @@ func padFieldIndex(i int) string {
 }
 
 func findFieldDecoder(f *field) fieldDecoder {
+	switch f.varSerializer {
+	case "minusone":
+		return minusOneDecoder
+	case "animTimeSerializer", "simulationTimeSerializer":
+		if f.fieldType.baseType == "float32" {
+			return simulationTimeDecoder
+		}
+		return uintDecoder
+	}
 	if f.encoder == "fixed8" {
 		switch f.fieldType.baseType {
 		case "int8", "int16", "int32", "int64":
@@ -525,6 +536,13 @@ func abilitySlotDecoder(r *packetReader) (any, error) {
 
 func uintDecoder(r *packetReader) (any, error) {
 	return r.readUvarint32()
+}
+
+// minusOneDecoder reads a field tagged with the "minusone" var_serializer:
+// an unsigned varint32 whose logical value is raw - 1 (-1 when unset).
+func minusOneDecoder(r *packetReader) (any, error) {
+	v, err := r.readUvarint32()
+	return int32(v) - 1, err
 }
 
 // fixed8Decoder reads a field tagged with the "fixed8" encoder: exactly eight

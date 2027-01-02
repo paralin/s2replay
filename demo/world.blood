@@ -17,6 +17,8 @@ pub struct World {
     pub game_dir: str = ""
     /// max_coord is half the width of the world, from which cells count, or zero when the server does not say.
     pub max_coord: f32 = 0.0
+    /// origin_cells is the per-axis origin cell observed on CWorld (entity 0) with zero local offset.
+    pub origin_cells: Option<[i32; 3]> = .None
     /// schema holds the send tables.
     pub schema: s2replay.demo.entity.Schema
     /// classes holds the classes of the entities.

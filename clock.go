@@ -10,12 +10,14 @@ const DefaultTickInterval = 1.0 / 64.0
 // DefaultTickInterval and is replaced by the exact server value when known;
 // callers read GameTime and never depend on the placeholder interval.
 type Clock struct {
-	tick             uint32
-	interval         float64
-	exact            bool
-	serverTick       uint32
-	serverTickSource uint32
-	serverTickKnown  bool
+	tick                 uint32
+	interval             float64
+	exact                bool
+	serverTick           uint32
+	serverTickSource     uint32
+	serverTickKnown      bool
+	serverStartTick      int32
+	serverStartTickKnown bool
 }
 
 func newClock() *Clock { return &Clock{interval: DefaultTickInterval} }
@@ -41,6 +43,22 @@ func (c *Clock) SetInterval(seconds float64) {
 		c.interval = seconds
 		c.exact = true
 	}
+}
+
+// ServerStartTick returns the server start tick from CDemoFileHeader.
+func (c *Clock) ServerStartTick() (int32, bool) {
+	return c.serverStartTick, c.serverStartTickKnown
+}
+
+// SetServerStartTick records the server start tick from CDemoFileHeader.
+func (c *Clock) SetServerStartTick(tick int32) {
+	c.serverStartTick = tick
+	c.serverStartTickKnown = true
+}
+
+// UnpausedGameTick returns frame_tick + server_start_tick - total_paused_ticks.
+func UnpausedGameTick(frameTick uint32, serverStartTick int32, totalPausedTicks uint32) int64 {
+	return int64(frameTick) + int64(serverStartTick) - int64(totalPausedTicks)
 }
 
 // ServerTick returns the last observed network tick and its enclosing demo tick.

@@ -339,3 +339,75 @@ priv fn apply_warm_up(mut f: Fixture, bytes: [u8]) fails { s2replay.wire.Error, 
     let frame = Frame.open(bytes)?
     while f.entities.next(mut f.classes, f.schema, mut frame, bytes, 1)?.is_some() {}
 }
+
+/// add_var_serializer_field adds a field with a var_serializer_sym to the next serializer.
+priv fn add_var_serializer_field(mut b: TableBuilder, typ: str, name: str, vsym: str) {
+    let field = s2replay.protocol.ProtoFlattenedSerializerField_t {}
+    field.var_type_sym = .Some(symbol_number(mut b, typ))
+    field.var_name_sym = .Some(symbol_number(mut b, name))
+    field.var_serializer_sym = .Some(symbol_number(mut b, vsym))
+    b.open.push(b.tables.fields.len().to_i32())
+    b.tables.fields.push(field)
+}
+
+test "var_serializer_sym decodes minusone and time serializers" {
+    let b = TableBuilder {}
+    add_var_serializer_field(mut b, "int32", "m_iClip", "minusone")
+    add_var_serializer_field(mut b, "int32", "m_nAnimTick", "animTimeSerializer")
+    add_var_serializer_field(mut b, "int32", "m_nSimTick", "simulationTimeSerializer")
+    add_var_serializer_field(mut b, "float32", "m_flCustomSim", "simulationTimeSerializer")
+    add_serializer(mut b, "CWeapon", 0)
+
+    let schema = Schema.new()
+    schema.add(b.tables)?
+    let classes = Classes.new()
+    classes.name_class(1, "CWeapon", true)?
+    classes.set_limit(15)
+    classes.bind(schema)
+    let f = Fixture { schema, classes, entities: Entities.new() }
+
+    // Raw 0 decodes as -1 for minusone; 5 stays unsigned 5 for time serializers; 30 becomes 1.0 s for float32.
+    let e = EntityWriter {}
+    add_create(mut e, 0, 1, 1)
+    add_paths(mut e.data, ["0", "1", "2", "3"])
+    e.data.uvarint32(0)
+    e.data.uvarint32(5)
+    e.data.uvarint32(7)
+    e.data.uvarint32(30)
+    let _ = apply(mut f, message_of(e, false), 1)?
+    let ent: view Entity = f.entities.at(0)
+    assert ent.i32(slot_of(f, "m_iClip")) == .Some(-1)
+    assert ent.u32(slot_of(f, "m_iClip")).is_none()
+    assert ent.u32(slot_of(f, "m_nAnimTick")) == .Some(5)
+    assert ent.u32(slot_of(f, "m_nSimTick")) == .Some(7)
+    assert ent.f32(slot_of(f, "m_flCustomSim")) == .Some(1.0)
+
+    // Raw 25 decodes as clip 24.
+    let upd = EntityWriter {}
+    add_entry(mut upd, 0, 0)
+    add_paths(mut upd.data, ["0"])
+    upd.data.uvarint32(25)
+    let _ = apply(mut f, message_of(upd, false), 2)?
+    assert f.entities.at(0).i32(slot_of(f, "m_iClip")) == .Some(24)
+}
+
+test "full-packet cmd 2 resend preserves entity state when identity matches" {
+    let f = new_fixture()?
+    let first = EntityWriter {}
+    add_create(mut first, 5, 1, 20)
+    add_paths(mut first.data, [OWNER, COUNT])
+    first.data.uvarint32(7 | (900 << 14))
+    first.data.uvarint32(6)
+    assert apply(mut f, message_of(first, false), 10)? == "5 Change.Created;"
+
+    // Resend with identical (index=5, class=1, serial=20) updates in place and keeps prior fields.
+    let resend = EntityWriter {}
+    add_create(mut resend, 5, 1, 20)
+    add_paths(mut resend.data, [COUNT])
+    resend.data.uvarint32(9)
+    assert apply(mut f, message_of(resend, false), 20)? == "5 Change.Updated;"
+    assert f.entities.at(5).u32(slot_of(f, "m_hOwner")) == .Some(7 | (900 << 14))
+    assert f.entities.at(5).tick(slot_of(f, "m_hOwner")) == .Some(10)
+    assert f.entities.at(5).u32(slot_of(f, "m_nCount")) == .Some(9)
+    assert f.entities.at(5).tick(slot_of(f, "m_nCount")) == .Some(20)
+}

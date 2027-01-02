@@ -125,13 +125,16 @@ priv fn jump_i32(e: s2replay.demo.entity.Entity, p: Pick) -> Option<i32> {
 }
 
 /// watch_charges reports the charges of an ability when they are new or differ from the last report.
+/// Non-charge abilities also send m_iRemainingCharges == 0; suppress zero until charges have first exceeded zero.
 priv fn watch_charges(world: s2replay.demo.World, r: Roster, mut marks: Marks, c: ClassFields, index: u32) -> Option<Event> {
     // Most abilities have no charges, or the same as before.
     let e: view s2replay.demo.entity.Entity = world.entities.at(index)
     let charges = read_i32(e, c.remaining_charges)
     if !charges.is_set { return .None }
     let bits = charges.value.to_u32()
-    if last(marks.charges, index, e.serial) is .Some(old) { if old == bits { return .None } }
+    let prev = last(marks.charges, index, e.serial)
+    if prev is .None && charges.value <= 0 { return .None }
+    if prev is .Some(old) && old == bits { return .None }
     note(mut marks.charges, index, e.serial, bits)
 
     // The owner names the player.
@@ -184,4 +187,84 @@ priv fn simulation_seconds(world: s2replay.demo.World, rules: Option<u32>) -> Op
     let server = world.clock.server?
     if !world.clock.is_exact { return .None }
     .Some((server.tick.to_f64() - paused_ticks(world, rules).to_f64()) * world.clock.interval)
+}
+
+/// ability_rank decodes an ability's rank from m_nUpgradeInfo via popcount((info >> 16) & 0xF).
+pub fn ability_rank(upgrade_info: u32) -> u32 {
+    let bits = (upgrade_info >> 16) & 0xf
+    let count: u32 = 0
+    for i in 0u32..4 { if (bits >> i) & 1 != 0 { count += 1 } }
+    count
+}
+
+/// ability_cooldown_end_match_time selects between normal cooldown and charge recharge when
+/// has_charges && charges <= 0 && charge_recharge_end > cooldown_end, converting the chosen
+/// unpaused game-time end timestamp to match time via match_time_s + (end - game_time_s).
+pub fn ability_cooldown_end_match_time(
+    match_time_s: f64, game_time_s: f64, has_charges: bool, charges: i32,
+    cooldown_start: f32, cooldown_end: f32, charge_recharge_start: f32, charge_recharge_end: f32,
+) -> Option<f64> {
+    let use_recharge = has_charges && charges <= 0 && charge_recharge_end > cooldown_end
+    let start = if use_recharge { charge_recharge_start } else { cooldown_start }
+    let end = if use_recharge { charge_recharge_end } else { cooldown_end }
+    if !(end > start) { return .None }
+    .Some(match_time_s + (end.to_f64() - game_time_s))
+}
+
+/// ABILITY_VECTOR_BASES holds the field paths that can hold a hero pawn's m_vecAbilities handle list.
+priv const ABILITY_VECTOR_BASES: [str; 2] = ["m_CCitadelAbilityComponent.m_vecAbilities", "m_vecAbilities"]
+
+/// signature_abilities resolves a hero pawn's four signature abilities (slots 0..=3) from m_vecAbilities.
+/// Slot collisions pick the higher-rank entity, breaking ties by lower entity index.
+pub fn signature_abilities(world: s2replay.demo.World, pawn_index: u32) -> [Option<u32>; 4] {
+    let slots: [Option<u32>; 4] = [.None; 4]
+    let ranks: [u32; 4] = [0; 4]
+    if !world.entities.has(pawn_index) { return slots }
+    let pawn: view s2replay.demo.entity.Entity = world.entities.at(pawn_index)
+    if !(pawn.phase is .Active) { return slots }
+
+    for base in ABILITY_VECTOR_BASES {
+        let .Some(len_slot) = world.classes.slot(world.schema, pawn.class, base) else { continue }
+        let .Some(count) = pawn.u32(len_slot) else { continue }
+        for i in 0..count {
+            let elem_name = "$base.${pad4(i)}"
+            let .Some(elem_slot) = world.classes.slot(world.schema, pawn.class, elem_name) else { continue }
+            let .Some(handle) = pawn.u32(elem_slot) else { continue }
+            if !is_handle(handle) { continue }
+            let idx = if world.entities.index_of(handle) is .Some(found) {
+                found
+            } else {
+                let raw_idx = s2replay.demo.entity.handle_index(handle)
+                if !world.entities.has(raw_idx) { continue }
+                raw_idx
+            }
+            let ab: view s2replay.demo.entity.Entity = world.entities.at(idx)
+            if !(ab.phase is .Active) { continue }
+            let .Some(slot_field) = world.classes.slot(world.schema, ab.class, "m_eAbilitySlot") else { continue }
+            let .Some(ab_slot) = ab.u32(slot_field) else { continue }
+            if ab_slot > 3 { continue }
+            let upg: u32 = if world.classes.slot(world.schema, ab.class, "m_nUpgradeInfo") is .Some(uf) { ab.u32(uf) ?? 0 } else { 0 }
+            let rank = ability_rank(upg)
+            let s = ab_slot.to_u64()
+            let replace = match slots[s] {
+                .None => true,
+                .Some(prev_idx) => rank > ranks[s] || (rank == ranks[s] && idx < prev_idx),
+            }
+            if replace {
+                slots[s] = .Some(idx)
+                ranks[s] = rank
+            }
+        }
+        break
+    }
+    slots
+}
+
+/// pad4 formats a non-negative integer as four zero-padded decimal digits.
+priv fn pad4(n: u32) -> str {
+    let d3 = (n / 1000) % 10
+    let d2 = (n / 100) % 10
+    let d1 = (n / 10) % 10
+    let d0 = n % 10
+    "$d3$d2$d1$d0"
 }

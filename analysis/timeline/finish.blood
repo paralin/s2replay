@@ -6,15 +6,84 @@ pub fn Timeline.finish(move t: Timeline) -> s2replay.analysis.MatchTimeline {
         t.track_samples = (t.out.duration_seconds / t.out.track_step_seconds).to_u64() + 1
         fill_tracks(mut t)
     }
+    trim_idle_troopers(mut t.out.troopers)
     let Timeline { out, players, samples, .. } = move t
     publish(move out, move players, samples)
+}
+
+/// TrooperRun tracks the trailing constant-position run of one lane trooper entity incarnation.
+@derive(Copy, Eq, Show)
+priv struct TrooperRun {
+    /// entity is the trooper entity index.
+    priv entity: u32
+    /// serial is the trooper entity serial.
+    priv serial: i32
+    /// start_idx is the first index in troopers of the current constant-position run.
+    priv start_idx: u64
+    /// start_sec is the timestamp of start_idx.
+    priv start_sec: f64
+    /// last_sec is the timestamp of the latest sample in this run.
+    priv last_sec: f64
+    /// x is the constant X coordinate of this run.
+    priv x: f32
+    /// y is the constant Y coordinate of this run.
+    priv y: f32
+}
+
+/// trim_idle_troopers drops trailing identical (x, y) runs exceeding 6 seconds per (entity, serial)
+/// from lane trooper paths to remove empty zipline capsules.
+priv fn trim_idle_troopers(mut troopers: Vec<s2replay.analysis.TimelineTrooper>) {
+    if troopers.len() < 2 { return }
+    let runs: Vec<TrooperRun> = []
+    for i in 0..troopers.len() {
+        let tr = troopers[i]
+        let found: Option<u64> = .None
+        for r in 0..runs.len() {
+            if runs[r].entity == tr.entity && runs[r].serial == tr.serial {
+                found = .Some(r)
+                break
+            }
+        }
+        match found {
+            .Some(r) => {
+                if runs[r].x == tr.x && runs[r].y == tr.y {
+                    runs[r].last_sec = tr.seconds
+                } else {
+                    runs[r] = TrooperRun { entity: tr.entity, serial: tr.serial, start_idx: i, start_sec: tr.seconds, last_sec: tr.seconds, x: tr.x, y: tr.y }
+                }
+            },
+            .None => runs.push(TrooperRun { entity: tr.entity, serial: tr.serial, start_idx: i, start_sec: tr.seconds, last_sec: tr.seconds, x: tr.x, y: tr.y }),
+        }
+    }
+    let has_drop = false
+    for r in 0..runs.len() {
+        if runs[r].last_sec - runs[r].start_sec > s2replay.events.TROOPER_IDLE_TRIM_SECONDS {
+            has_drop = true
+            break
+        }
+    }
+    if !has_drop { return }
+    let orig = std.mem.replace(mut troopers, [])
+    for i in 0..orig.len() {
+        let tr = orig[i].clone()
+        let drop = false
+        for r in 0..runs.len() {
+            if runs[r].entity == tr.entity && runs[r].serial == tr.serial {
+                if runs[r].last_sec - runs[r].start_sec > s2replay.events.TROOPER_IDLE_TRIM_SECONDS && i >= runs[r].start_idx {
+                    drop = true
+                }
+                break
+            }
+        }
+        if !drop { troopers.push(tr) }
+    }
 }
 
 /// snapshot returns the timeline up to now, and leaves the original as it is.
 pub fn Timeline.snapshot(t: Timeline) -> s2replay.analysis.MatchTimeline {
     let players: Vec<Player> = []
     for p in t.players {
-        players.push(Player { row: p.row.clone(), board: p.board, frame: p.frame, is_seen: p.is_seen, damaged_max_health: p.damaged_max_health })
+        players.push(Player { row: p.row.clone(), board: p.board, frame: p.frame, is_seen: p.is_seen })
     }
     publish(t.out.clone(), move players, t.samples)
 }

@@ -144,6 +144,10 @@ func (p *Parser) appendMessage(tick uint32, decoded decodedMessage) {
 // applyDecodedMessage dispatches a decoded message to its state handler.
 func (p *Parser) applyDecodedMessage(tick uint32, msg decodedProto) error {
 	switch m := msg.(type) {
+	case *protocol.CDemoFileHeader:
+		if m.ServerStartTick != nil {
+			p.clock.SetServerStartTick(*m.ServerStartTick)
+		}
 	case *protocol.CNETMsg_Tick:
 		if m.Tick != nil {
 			p.clock.observeServerTick(*m.Tick, tick)
